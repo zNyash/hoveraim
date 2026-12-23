@@ -11,7 +11,8 @@ from synth import START, make_play, osu_path
 MD5 = "m" * 32
 
 
-def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None, replay=True, tosu=False, extra_replays=True):
+def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None, replay=True, tosu=False, extra_replays=True,
+            tosu_end_ms=58000):
     log, rep = make_play()
     osu = tmp_path / "osu"
     (osu / "Songs" / "f").mkdir(parents=True)
@@ -37,7 +38,8 @@ def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None, replay=
         plays.mkdir()
         t0 = START.timestamp() + 0.137 + 0.030  # tosu sees song time ~30 ms late
         rows = [{"t": t0 + s / 1000, "state": 2, "md5": MD5, "live": s, "mods": 0, "rate": 1.0,
-                 "failed": s >= 57000, "paused": False, "mode": 0, "player": "NYASH"} for s in range(0, 58000, 150)]
+                 "failed": s >= tosu_end_ms - 1000, "paused": False, "mode": 0, "player": "NYASH"}
+                for s in range(0, tosu_end_ms, 150)]
         rows.append(dict(rows[-1], state=0, t=rows[-1]["t"] + 2))
         (plays / "tosu-2026-12-23.jsonl").write_text("\n".join(json.dumps(x) for x in rows) + "\n")
     logs = tmp_path / "logs"
@@ -107,3 +109,12 @@ def test_analyze_does_not_double_count_replay_and_tosu(tmp_path):
     osu, logs = _osu_dir(tmp_path, replay=True, tosu=True, extra_replays=False)
     res = analyze(osu, logs, plays_dir=tmp_path / "plays")
     assert [p.source for p in res.good_plays] == ["replay"]
+
+
+def test_tosu_failed_play_is_measured_only_up_to_the_fail(tmp_path):
+    # pen keeps moving after the fail (menus, next map); notes after the fail must not be scored
+    osu, logs = _osu_dir(tmp_path, replay=False, tosu=True, extra_replays=False, tosu_end_ms=25000)
+    res = analyze(osu, logs, plays_dir=tmp_path / "plays")
+    (p,) = res.good_plays
+    times = [p.beatmap.objects[m.i].time_ms for m in res.movements]
+    assert len(times) > 40 and max(times) <= 25000

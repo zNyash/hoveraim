@@ -87,7 +87,7 @@ def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLo
 DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
 
 
-def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = DEFAULT_PLAYS) -> AnalysisResult:
+def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None) -> AnalysisResult:
     res = AnalysisResult()
     logs = []
     for lp in sorted(Path(logs_dir).glob("*.haim")):
@@ -199,6 +199,8 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict)
             res.skipped.append(f"{label}: could not be synced ({e})")
             continue
         sync.replay_path = tp.source
+        # only the notes actually played: after a fail/quit the pen is in menus or another map
+        bm = replace(bm, objects=[o for o in bm.objects if tp.song_start_ms <= o.time_ms <= tp.song_end_ms])
         res.plays.append(Play(None, None, log, bm, sync, (tp.song_start_ms, tp.song_end_ms), "tosu", tp.failed, label))
 
 

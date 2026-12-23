@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from .analyze import AnalysisResult, analyze  # noqa: F401  (re-exported)
+from .analyze import DEFAULT_PLAYS, AnalysisResult, analyze  # noqa: F401  (re-exported)
 
 HOME = Path.home()
 DEFAULT_OSU = HOME / "Games" / "osu!"
@@ -19,10 +19,12 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("analyze", help="sync logs to replays and write the HTML report")
     a.add_argument("--osu", type=Path, default=DEFAULT_OSU)
     a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
+    a.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     a.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     f = sub.add_parser("fit", help="analyze, then fit filter values and write params.json + report")
     f.add_argument("--osu", type=Path, default=DEFAULT_OSU)
     f.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
+    f.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS)
     f.add_argument("--sim", type=Path, default=None)
@@ -33,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "analyze":
         from .report import write_report
-        res = analyze(args.osu, args.logs)
+        res = analyze(args.osu, args.logs, args.plays)
         out = write_report(res, args.out)
         print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
               f"{len(res.skipped)} skipped. Report: {out}")
@@ -60,7 +62,7 @@ def _fit(args) -> int:
     if not sim.exists():
         print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release")
         return 1
-    res = analyze(args.osu, args.logs)
+    res = analyze(args.osu, args.logs, args.plays)
     if not res.good_plays:
         print("No synced plays yet: play some maps with the HoverAim Logger on, then run again.")
         write_report(res, args.out)
