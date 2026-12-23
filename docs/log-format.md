@@ -1,0 +1,24 @@
+# HoverAim log format (`.haim`, version 1)
+
+All numbers little-endian.
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0 | 4 bytes ASCII | magic `HAIM` |
+| 4 | uint16 | version = 1 |
+| 6 | uint32 | header JSON length N |
+| 10 | N bytes UTF-8 | header JSON (PascalCase keys): `Version, TabletName, DigitizerWidthMm, DigitizerHeightMm, DigitizerMaxX, DigitizerMaxY, StartUtcTicks, OtdSettingsJson` |
+| 10+N | 20-byte records | until end of file; a partial last record is ignored |
+
+Record (20 bytes):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | int64 | UTC time in .NET ticks (100 ns since 0001-01-01) |
+| 8 | float32 | x, tablet units |
+| 12 | float32 | y, tablet units |
+| 16 | uint16 | pressure |
+| 18 | uint8 | flags: 1 NearProximity, 2 Tip, 4 Button1, 8 Button2, 128 FilteredOutput |
+| 19 | uint8 | hover distance, 255 = unknown |
+
+Raw records come from the logger (before any filter). `FilteredOutput` records come from the HoverAim filter (its output position, still in tablet units).
