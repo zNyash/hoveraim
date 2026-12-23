@@ -9,7 +9,7 @@ import numpy as np
 from .beatmap import Beatmap, apply_mods, parse_osu
 from .haimlog import HaimLog, join_tracks, read_haim
 from .mapping import area_from_header
-from .metrics import Movement, ideal_area, movements, shake
+from .metrics import Movement, hover_profile, ideal_area, movements, shake
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync
@@ -32,6 +32,7 @@ class AnalysisResult:
     ideal_area: dict = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
     hours_logged: float = 0.0
+    hover_profiles: dict = field(default_factory=dict)  # kind -> rows of hover distance around hits
 
     @property
     def good_plays(self) -> list[Play]:
@@ -125,6 +126,9 @@ def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
         try:
             res.movements += movements(p.log, p.sync, p.beatmap)
             shakes.append(shake(p.log, p.sync, p.beatmap))
+            for k, rows in hover_profile(p.log, p.sync, p.beatmap).items():
+                prev = res.hover_profiles.get(k)
+                res.hover_profiles[k] = rows if prev is None else np.vstack([prev, rows])
         except Exception as e:  # noqa: BLE001
             res.skipped.append(f"{p.replay_path.name}: measuring failed ({e})")
     res.shake = _merge_shake(shakes)

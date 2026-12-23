@@ -15,6 +15,8 @@ STREAM_GAP_MS = 120.0
 HOLD_WINDOW_MS = 60.0
 HOLD_MIN_NEXT_MS = 250.0
 HOVER_BUCKET = 2
+UNKNOWN_HOVER = 255
+OFFSETS_MS = np.arange(-150, 151, 10)
 SMOOTH_WINDOW_S = 0.035   # local quadratic fit window for shake
 AXIS_WINDOW_S = 0.10      # motion-axis averaging window
 STILL_MAX_MM_S = 15.0
@@ -32,6 +34,11 @@ class Movement:
     across: float           # osu!px, perpendicular
     err_x_mm: float         # error on the screen x axis in tablet mm, + = overaim in the movement's x direction
     err_y_mm: float
+    hover: float = float("nan")  # pen hover distance at the hit time (NaN if the tablet doesn't report it)
+
+    @property
+    def landing_osupx(self) -> float:
+        return float(np.hypot(self.along, self.across))
 
 
 def classify(gap_ms: float, dist: float, diameter: float) -> str:
@@ -92,8 +99,44 @@ def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
         return []
     times = np.array([o.time_ms for o in bm.objects])
     targets = np.array([[o.x, o.y] for o in bm.objects])
-    return movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync),
+    movs = movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync),
                           kinds=[o.kind for o in bm.objects])
+    if movs:
+        hv = hover_at(log, sync.wall_of_song(np.array([times[m.i] for m in movs])))
+        for m, h in zip(movs, hv):
+            m.hover = float(h)
+    return movs
+
+
+def hover_at(log: HaimLog, wall_t: np.ndarray) -> np.ndarray:
+    """Hover distance of the nearest raw report (within 20 ms); NaN if unknown or in a gap."""
+    t = log.raw["t"].astype(float)
+    hv = log.raw["hover"].astype(float)
+    hv[log.raw["hover"] == UNKNOWN_HOVER] = np.nan
+    q = np.asarray(wall_t, float)
+    if len(t) == 0:
+        return np.full(q.shape, np.nan)
+    i = np.clip(np.searchsorted(t, q), 1, len(t) - 1)
+    j = np.where(np.abs(t[i] - q) < np.abs(t[i - 1] - q), i, i - 1)
+    out = hv[j]
+    out[np.abs(t[j] - q) > 0.020] = np.nan
+    return out
+
+
+def hover_profile(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict[str, np.ndarray]:
+    """Per movement kind: rows of hover distance from -150 to +150 ms around each note's hit time."""
+    if not bm.objects or not (log.raw["hover"] != UNKNOWN_HOVER).any():
+        return {}
+    times = np.array([o.time_ms for o in bm.objects])
+    targets = np.array([[o.x, o.y] for o in bm.objects])
+    movs = movements_from(targets, times, targets.copy(), bm.radius_osupx, np.ones(2),
+                          kinds=[o.kind for o in bm.objects])
+    out: dict[str, list[np.ndarray]] = {}
+    for m in movs:
+        row = hover_at(log, sync.wall_of_song(times[m.i] + OFFSETS_MS))
+        if np.isfinite(row).sum() >= len(row) // 2:
+            out.setdefault(m.kind, []).append(row)
+    return {k: np.vstack(v) for k, v in out.items()}
 
 
 def _window(t: np.ndarray, seconds: float, minimum: int = 5) -> int:

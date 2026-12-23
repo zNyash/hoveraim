@@ -74,6 +74,44 @@ def _stream_chart(res: AnalysisResult) -> str:
                        f"<th>mean</th></tr>{rows}</table>"
 
 
+KIND_LABELS = {"jump": "jumps", "stream": "streams", "spaced_stream": "spaced streams", "slider": "after sliders",
+               "other": "other"}
+
+
+def _hover_section(res: AnalysisResult) -> str:
+    from .metrics import HOVER_BUCKET, OFFSETS_MS
+    if not res.hover_profiles:
+        return "<p class=note>No hover distance data yet (or the tablet does not report it).</p>"
+    fig, ax = plt.subplots(figsize=(8, 4.2))
+    for k in ("jump", "stream", "spaced_stream", "slider", "other"):
+        rows = res.hover_profiles.get(k)
+        if rows is None or len(rows) < 5:
+            continue
+        med = np.nanmedian(rows, axis=0)
+        ax.plot(OFFSETS_MS, med, "-o", ms=3, label=f"{KIND_LABELS[k]} ({len(rows)})")
+        if k == "jump":
+            ax.fill_between(OFFSETS_MS, np.nanpercentile(rows, 25, axis=0), np.nanpercentile(rows, 75, axis=0),
+                            alpha=0.15)
+    ax.axvline(0, color="#888", lw=0.8)
+    ax.set(title="Hover distance around notes (median; band = middle half of jumps)",
+           xlabel="ms from the note's hit time", ylabel="hover distance (tablet units)")
+    ax.legend()
+    out = _png(fig)
+    groups: dict[int, list[float]] = {}
+    for m in res.movements:
+        if m.kind in ("jump", "stream", "spaced_stream") and np.isfinite(m.hover):
+            groups.setdefault(int(m.hover) // HOVER_BUCKET * HOVER_BUCKET, []).append(m.landing_osupx)
+    groups = {k: v for k, v in sorted(groups.items()) if len(v) >= 10}
+    if groups:
+        fig, ax = plt.subplots(figsize=(8, 4))
+        ax.boxplot(list(groups.values()), tick_labels=[f"{k}–{k + HOVER_BUCKET - 1}" for k in groups], showfliers=False)
+        ax.set(title="Distance from circle centre at the hit, by hover distance at that moment",
+               xlabel="hover distance at the hit", ylabel="landing distance (osu!px)")
+        out += _png(fig)
+    return out + ("<p class=note>A dip at 0 ms means you get closer to the pad (or touch it) as you hit. "
+                  "Lower boxes on the right chart mean that distance is where you aim best.</p>")
+
+
 def _fmt(v: float, unit="mm") -> str:
     return "–" if v is None or not np.isfinite(v) else f"{v:.3f} {unit}"
 
@@ -105,6 +143,7 @@ def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
 <table><tr><td>Hovering on circles</td><td>{_fmt(sh.get("hold"))}</td></tr>
 <tr><td>During streams</td><td>{_fmt(sh.get("stream"))}</td></tr></table>
 <h3>By hover height</h3><table>{hover}</table>
+<h2>Hover distance around notes</h2>{_hover_section(res)}
 <h2>Ideal area (for information only)</h2>{area}
 {extra_sections}
 <h2>Skipped</h2><ul>{skipped}</ul>
