@@ -11,7 +11,7 @@ import numpy as np
 
 from .analyze import Play
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .metrics import Movement, hold_stream_masks, jitter_rms
+from .metrics import Movement, _smooth, across_jitter_rms, hold_stream_masks, jitter_rms, still_mask
 
 # Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
 BASE_DEFAULTS = {
@@ -53,17 +53,52 @@ def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray
     return out
 
 
-def _lag_ms(t: np.ndarray, sim_mm: np.ndarray, raw_t: np.ndarray, raw_mm: np.ndarray, band: tuple[float, float]) -> float:
-    rx = np.interp(t, raw_t, raw_mm[:, 0])
-    ry = np.interp(t, raw_t, raw_mm[:, 1])
-    raw = np.column_stack([rx, ry])
-    vel = np.gradient(raw, t, axis=0)
+RAW_VEL_WINDOW_S = 0.020
+SLOW_BAND = (10.0, 60.0)
+SLOW_MIN_RUN_S = 0.050
+RISING_TOL_MM_S2 = 500.0
+
+
+def _raw_motion(t, raw_t, raw_mm):
+    """Raw pen position, smoothed velocity, speed and d(speed)/dt, at times t."""
+    v = _smooth(raw_t, raw_mm, RAW_VEL_WINDOW_S, deriv=1)
+    pos = np.column_stack([np.interp(t, raw_t, raw_mm[:, j]) for j in range(2)])
+    vel = np.column_stack([np.interp(t, raw_t, v[:, j]) for j in range(2)])
     sp = np.linalg.norm(vel, axis=1)
-    m = (sp > band[0]) & (sp <= band[1])
+    acc = np.gradient(sp, t)
+    return pos, vel, sp, acc
+
+
+def _lag(pos, vel, sp, sim_mm, m) -> float:
     if m.sum() < 20:
         return float("nan")
     u = vel[m] / sp[m, None]
-    return float(np.median(np.sum((raw[m] - sim_mm[m]) * u, axis=1) / sp[m]) * 1000.0)
+    return float(np.median(np.sum((pos[m] - sim_mm[m]) * u, axis=1) / sp[m]) * 1000.0)
+
+
+def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
+    """Added lag at jump speeds while speeding up or steady (braking adds weight on purpose, so it is left out)."""
+    pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
+    return _lag(pos, vel, sp, sim_mm, (sp > min_speed) & (acc >= -RISING_TOL_MM_S2))
+
+
+def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
+    """Added lag during real slow motion: smoothed speed in 10-60 mm/s for at least 50 ms in a row."""
+    pos, vel, sp, _ = _raw_motion(t, raw_t, raw_mm)
+    band = (sp > SLOW_BAND[0]) & (sp <= SLOW_BAND[1])
+    keep = np.zeros(len(t), bool)
+    i = 0
+    while i < len(t):
+        if band[i]:
+            j = i
+            while j < len(t) and band[j]:
+                j += 1
+            if t[j - 1] - t[i] >= SLOW_MIN_RUN_S:
+                keep[i:j] = True
+            i = j
+        else:
+            i += 1
+    return _lag(pos, vel, sp, sim_mm, keep)
 
 
 def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play) -> Metrics:
@@ -78,23 +113,49 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play) -> Metrics:
     mm = units / upmm
     raw_t = log.raw["t"].astype(float)
     raw_mm = np.column_stack([log.raw["x"], log.raw["y"]]) / upmm
-    raw_speed = np.linalg.norm(np.gradient(raw_mm, raw_t, axis=0), axis=1)
-    fast_cut = max(FAST_MIN_MM_S, float(np.percentile(raw_speed[(raw_t >= w0) & (raw_t <= w1)], 75)))
+    in_play = (raw_t >= w0) & (raw_t <= w1)
+    raw_speed = np.linalg.norm(_smooth(raw_t, raw_mm, RAW_VEL_WINDOW_S, deriv=1), axis=1)
+    fast_cut = max(FAST_MIN_MM_S, float(np.percentile(raw_speed[in_play], 75)))
     hold, stream = hold_stream_masks(t, sync, bm)
+    raw_still = still_mask(raw_t, raw_mm)
+    hold &= np.interp(t, raw_t, raw_still.astype(float)) > 0.5
 
     song_ms = (t - sync.start_wall - sync.offset_s) / (1 + sync.drift) * sync.speed * 1000.0
     cursor = screen_to_osu(sync.pf, tablet_to_screen(am, units))
-    jumps = [(o, p) for p, o in zip(bm.objects, bm.objects[1:])
-             if np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
-    errs = stop_errors(song_ms, cursor, np.array([[o.x, o.y] for o, _ in jumps]).reshape(-1, 2),
-                       np.array([o.time_ms for o, _ in jumps]))
+    objs = bm.objects
+    jumps = [o for p, o in zip(objs, objs[1:])
+             if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
+    errs = stop_errors(song_ms, cursor, np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2),
+                       np.array([o.time_ms for o in jumps]))
     return {
         "jitter_hold_mm": jitter_rms(t, mm, hold),
-        "jitter_stream_mm": jitter_rms(t, mm, stream),
-        "lag_fast_ms": _lag_ms(t, mm, raw_t, raw_mm, (fast_cut, np.inf)),
-        "lag_slow_ms": _lag_ms(t, mm, raw_t, raw_mm, (10.0, 60.0)),
+        "jitter_stream_mm": across_jitter_rms(t, mm, stream),
+        "stream_shape_mm": _stream_shape(t, mm, raw_t, raw_mm, sync, bm),
+        "lag_fast_ms": lag_fast_ms(t, mm, raw_t, raw_mm, fast_cut),
+        "lag_slow_ms": lag_slow_ms(t, mm, raw_t, raw_mm),
         "stop_error_osupx": float(np.nanmedian(errs)) if np.isfinite(errs).any() else float("nan"),
     }
+
+
+def _stream_shape(t, sim_mm, raw_t, raw_mm, sync, bm) -> float:
+    """Median along-path distance (mm) between filter output and the hand at stream note times: rounding-off."""
+    objs = bm.objects
+    hits = [o.time_ms for p, o in zip(objs, objs[1:])
+            if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
+    if not hits:
+        return float("nan")
+    wt = sync.wall_of_song(hits)
+    ok = (wt >= t[0]) & (wt <= t[-1])
+    if not ok.any():
+        return float("nan")
+    wt = wt[ok]
+    pos, vel, sp, _ = _raw_motion(wt, raw_t, raw_mm)
+    sim = np.column_stack([np.interp(wt, t, sim_mm[:, j]) for j in range(2)])
+    moving = sp > 1.0
+    if not moving.any():
+        return float("nan")
+    u = vel[moving] / sp[moving, None]
+    return float(np.median(np.abs(np.sum((pos[moving] - sim[moving]) * u, axis=1))))
 
 
 def _mean_metrics(ms: list[Metrics]) -> Metrics:
@@ -131,7 +192,12 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM) -> Callable[
         ms = []
         for log_path, ps in by_log.items():
             w = [p.sync.wall_of_song([p.replay.frames[0, 0], p.replay.frames[-1, 0]]) for p in ps]
-            t, units = run_sim(sim_path, log_path, params, min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0)
+            t0, t1 = min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0
+            parts = [run_sim(sim_path, fp, params, t0, t1) for fp in ps[0].log.paths]
+            t = np.concatenate([pt for pt, _ in parts])
+            units = np.concatenate([pu for _, pu in parts]) if parts else np.zeros((0, 2))
+            order = np.argsort(t, kind="stable")
+            t, units = t[order], units[order]
             ms += [s for s in (score(t, units, p) for p in ps) if s]
         return _mean_metrics(ms)
 
@@ -146,7 +212,7 @@ def objective(m: Metrics) -> float:
     if m.get("lag_fast_ms", 0) > LAG_FAST_MAX_MS or m.get("lag_slow_ms", 0) > LAG_SLOW_MAX_MS:
         return np.inf
     return sum(v for v in (m.get("jitter_hold_mm", 0.0), m.get("jitter_stream_mm", 0.0),
-                           0.02 * m.get("stop_error_osupx", 0.0)) if np.isfinite(v))
+                           m.get("stream_shape_mm", 0.0), 0.02 * m.get("stop_error_osupx", 0.0)) if np.isfinite(v))
 
 
 def fit_habit_curve(movs: list[Movement]) -> list[dict]:

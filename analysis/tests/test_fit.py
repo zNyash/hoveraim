@@ -74,3 +74,4 @@ def test_evaluator_scores_synthetic_play_with_real_sim(tmp_path):
     assert np.isnan(m["lag_fast_ms"])
     assert 0 < m["lag_slow_ms"] <= 8.0
     assert np.isfinite(m["jitter_hold_mm"])
+    assert "stream_shape_mm" in m

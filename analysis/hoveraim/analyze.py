@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from .beatmap import Beatmap, apply_mods, parse_osu
-from .haimlog import HaimLog, read_haim
+from .haimlog import HaimLog, join_tracks, read_haim
 from .mapping import area_from_header
 from .metrics import Movement, ideal_area, movements, shake
 from .osr import Replay, filetime_from_name, read_osr
@@ -38,52 +38,67 @@ class AnalysisResult:
         return [p for p in self.plays if p.sync.ok]
 
 
-def _candidates(rdir: Path, spans: list[tuple[HaimLog, float, float]]):
-    """Replays whose filename timestamp (play end) falls inside a log session. Cheap: no decompression."""
+MIN_LOGGED_FRACTION = 0.8
+NEAR_SESSION_S = 600.0
+
+
+def _candidates(rdir: Path, tracks: list[HaimLog]) -> list[Path]:
+    """Replays whose filename timestamp (play end) is near a log track. Cheap: no decompression."""
     out = []
     for rp in sorted(rdir.glob("*.osr")):
         try:
             end = filetime_from_name(rp).timestamp()
         except (ValueError, IndexError):
             continue
-        for log, s0, s1 in spans:
-            if s0 - MATCH_SLACK_S <= end <= s1 + MATCH_SLACK_S:
-                out.append((rp, log))
-                break
+        if any(tr.span[0] - MATCH_SLACK_S <= end <= tr.span[1] + NEAR_SESSION_S for tr in tracks):
+            out.append(rp)
     return out
+
+
+def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLog | None, float]:
+    best, frac = None, 0.0
+    for tr in tracks:
+        s0, s1 = tr.span
+        f = max(0.0, min(end, s1 + MATCH_SLACK_S) - max(start, s0 - MATCH_SLACK_S)) / max(end - start, 1e-9)
+        if f > frac:
+            best, frac = tr, min(f, 1.0)
+    return best, frac
 
 
 def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
     res = AnalysisResult()
-    spans = []
+    logs = []
     for lp in sorted(Path(logs_dir).glob("*.haim")):
         try:
             log = read_haim(lp)
         except (ValueError, OSError) as e:
             res.skipped.append(f"{lp.name}: unreadable log ({e})")
             continue
-        if len(log.raw) < 2:
-            continue
-        s0, s1 = log.span
-        res.hours_logged += (s1 - s0) / 3600.0
-        spans.append((log, s0, s1))
+        if len(log.raw) >= 2:
+            res.hours_logged += (log.span[1] - log.span[0]) / 3600.0
+            logs.append(log)
+    tracks = join_tracks(logs)
 
-    cands = _candidates(Path(osu_dir) / "Data" / "r", spans)
-    db = load_osudb(Path(osu_dir) / "osu!.db") if cands else {}
+    cands = _candidates(Path(osu_dir) / "Data" / "r", tracks)
+    try:
+        db = load_osudb(Path(osu_dir) / "osu!.db") if cands else {}
+    except Exception as e:  # noqa: BLE001
+        res.skipped.append(f"osu!.db could not be read ({e})")
+        return res
 
-    for rp, log in cands:
+    for rp in cands:
         try:
             rep = read_osr(rp)
-        except Exception as e:  # corrupt replay
+        except Exception as e:  # noqa: BLE001  corrupt replay
             res.skipped.append(f"{rp.name}: unreadable replay ({e})")
             continue
         if rep.mode != 0:
             res.skipped.append(f"{rp.name}: mode {rep.mode} is not osu!standard")
             continue
-        start = coarse_start(rep)
-        s0, s1 = log.span
-        if not (s0 - MATCH_SLACK_S <= start):
-            res.skipped.append(f"{rp.name}: play started before its log session")
+        start, end = coarse_start(rep), rep.end_utc.timestamp()
+        log, frac = _best_track(start, end, tracks)
+        if log is None or frac < MIN_LOGGED_FRACTION:
+            res.skipped.append(f"{rp.name}: only {frac:.0%} of the play was logged")
             continue
         path = db.get(rep.beatmap_md5)
         if path is None:
@@ -92,15 +107,26 @@ def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
         if not path.is_file():
             res.skipped.append(f"{rp.name}: beatmap file missing ({path})")
             continue
-        bm = apply_mods(parse_osu(path), rep.mods)
-        sync = fine_sync(log, rep, start)
+        try:
+            bm = apply_mods(parse_osu(path), rep.mods)
+        except Exception as e:  # noqa: BLE001
+            res.skipped.append(f"{rp.name}: beatmap could not be read ({e})")
+            continue
+        try:
+            sync = fine_sync(log, rep, start)
+        except Exception as e:  # noqa: BLE001
+            res.skipped.append(f"{rp.name}: sync failed ({e})")
+            continue
         sync.replay_path = rp
         res.plays.append(Play(rp, rep, log, bm, sync))
 
     shakes = []
     for p in res.good_plays:
-        res.movements += movements(p.log, p.sync, p.beatmap)
-        shakes.append(shake(p.log, p.sync, p.beatmap))
+        try:
+            res.movements += movements(p.log, p.sync, p.beatmap)
+            shakes.append(shake(p.log, p.sync, p.beatmap))
+        except Exception as e:  # noqa: BLE001
+            res.skipped.append(f"{p.replay_path.name}: measuring failed ({e})")
     res.shake = _merge_shake(shakes)
     if res.good_plays:
         am = area_from_header(res.good_plays[0].log.header)

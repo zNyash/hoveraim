@@ -29,9 +29,11 @@ class AreaMap:
 def area_from_header(header: dict) -> AreaMap:
     settings = json.loads(header.get("OtdSettingsJson") or "{}")
     profiles = settings.get("Profiles") or []
-    if not profiles or "AbsoluteModeSettings" not in profiles[0]:
+    name = header.get("TabletName")
+    usable = [pr for pr in profiles if "AbsoluteModeSettings" in pr]
+    if not usable:
         raise ValueError("log header has no OTD absolute-mode area settings")
-    a = profiles[0]["AbsoluteModeSettings"]
+    a = next((pr for pr in usable if pr.get("Tablet") == name), usable[0])["AbsoluteModeSettings"]
     d, t = a["Display"], a["Tablet"]
     return AreaMap(
         float(t["Width"]), float(t["Height"]), float(t["X"]), float(t["Y"]), float(t.get("Rotation", 0.0)),

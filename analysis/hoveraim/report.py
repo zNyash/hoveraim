@@ -120,7 +120,8 @@ def write_report(res: AnalysisResult, out_path: Path, extra_sections: str = "") 
 
 SLIDERS = [("ShakeSmoothingHz", "Shake smoothing (Hz)"), ("SpeedRelease", "Speed release"),
            ("BrakingWeight", "Braking weight"), ("StreamSteadiness", "Stream steadiness")]
-METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Shake left in streams (mm)"),
+METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Sideways shake left in streams (mm)"),
+           ("stream_shape_mm", "Stream notes rounded off (mm)"),
            ("lag_fast_ms", "Added lag, fast moves (ms, max 2)"), ("lag_slow_ms", "Added lag, slow moves (ms, max 8)"),
            ("stop_error_osupx", "Stop distance from circle centre (osu!px)")]
 
@@ -139,4 +140,4 @@ Habit correction and prediction are never changed by fitting.</p>
 <table><tr><th>Slider</th><th>Default</th><th>Fitted</th></tr>{sl}</table>
 <h3>Simulated on your logged plays</h3>
 <table><tr><th>Measure</th><th>Default</th><th>Fitted</th></tr>{mt}</table>
-<p>Habit curve (used only if you raise Habit correction): {html.escape(curve)}</p>"""
+<p>Habit curve (used only if you raise Habit correction in OTD): {html.escape(curve)}</p>"""

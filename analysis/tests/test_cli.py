@@ -11,7 +11,7 @@ from synth import START, make_play, osu_path
 MD5 = "m" * 32
 
 
-def _osu_dir(tmp_path):
+def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None):
     log, rep = make_play()
     osu = tmp_path / "osu"
     (osu / "Songs" / "f").mkdir(parents=True)
@@ -19,8 +19,8 @@ def _osu_dir(tmp_path):
     times = np.arange(2000, 58000, 400.0)
     pts = osu_path(times)
     lines = [f"{x:.1f},{y:.1f},{t:.0f},1,0,0:0:0:0:" for (x, y), t in zip(pts, times)]
-    (osu / "Songs" / "f" / "map.osu").write_text("osu file format v14\n\n[Difficulty]\nCircleSize:4\n\n[HitObjects]\n"
-                                                 + "\n".join(lines) + "\n")
+    (osu / "Songs" / "f" / "map.osu").write_text(osu_text or ("osu file format v14\n\n[Difficulty]\nCircleSize:4\n\n"
+                                                 "[HitObjects]\n" + "\n".join(lines) + "\n"))
     write_osudb(osu / "osu!.db", [(MD5, "f", "map.osu")])
     r = osu / "Data" / "r"
     text = frames_text([tuple(f) for f in rep.frames])
@@ -33,7 +33,15 @@ def _osu_dir(tmp_path):
     logs.mkdir()
     recs = [(int(round(t * 1e7)) + UNIX_EPOCH_TICKS, x, y, 0, 1, 255)
             for t, x, y in zip(log.raw["t"], log.raw["x"], log.raw["y"])]
-    write_haim(logs / "s.haim", recs, header=log.header)
+    start_ticks = int(round((START.timestamp() + 0.137) * 1e7)) + UNIX_EPOCH_TICKS
+    if log_until_ms is not None:  # pen leaves range near the end of the map and never comes back
+        recs = [r for r in recs if r[0] < start_ticks + log_until_ms * 10_000]
+    if split_gap is not None:  # a long break with the pen out of range: the logger starts a new file
+        g0, g1 = (start_ticks + split_gap[0] * 10_000, start_ticks + split_gap[1] * 10_000)
+        write_haim(logs / "a.haim", [r for r in recs if r[0] < g0], header=log.header)
+        write_haim(logs / "b.haim", [r for r in recs if r[0] >= g1], header=log.header)
+    else:
+        write_haim(logs / "s.haim", recs, header=log.header)
     return osu, logs
 
 
@@ -55,3 +63,22 @@ def test_report_is_self_contained(tmp_path):
     assert '<img src="data:image/png;base64,' in html
     assert "<script src=\"http" not in html and "<link" not in html
     assert "for information only" in html
+
+
+def test_analyze_joins_sessions_split_by_a_break(tmp_path):
+    osu, logs = _osu_dir(tmp_path, split_gap=(20_000, 27_000))
+    res = analyze(osu, logs)
+    assert len(res.good_plays) == 1, res.skipped
+
+
+def test_analyze_uses_play_when_pen_left_range_before_the_end(tmp_path):
+    osu, logs = _osu_dir(tmp_path, log_until_ms=52_000)
+    res = analyze(osu, logs)
+    assert len(res.good_plays) == 1, res.skipped
+
+
+def test_analyze_skips_malformed_beatmap(tmp_path):
+    osu, logs = _osu_dir(tmp_path, osu_text="osu file format v14\n\n[Difficulty]\nCircleSize:abc\n\n[HitObjects]\nx,y,z,w\n")
+    res = analyze(osu, logs)
+    assert res.good_plays == []
+    assert any("could not be read" in s for s in res.skipped)

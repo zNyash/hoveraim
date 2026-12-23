@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.signal import savgol_filter
 
 from .beatmap import Beatmap
 from .haimlog import HaimLog
@@ -13,7 +14,9 @@ from .sync import PlaySync, _sample
 STREAM_GAP_MS = 120.0
 HOLD_WINDOW_MS = 60.0
 HOLD_MIN_NEXT_MS = 250.0
-SMOOTH_WINDOW_S = 0.025
+SMOOTH_WINDOW_S = 0.035   # local quadratic fit window for shake
+AXIS_WINDOW_S = 0.10      # motion-axis averaging window
+STILL_MAX_MM_S = 15.0
 
 
 @dataclass
@@ -39,7 +42,9 @@ def classify(gap_ms: float, dist: float, diameter: float) -> str:
 
 
 def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, radius: float,
-                   mm_per_osupx: np.ndarray) -> list[Movement]:
+                   mm_per_osupx: np.ndarray, kinds: list[str] | None = None) -> list[Movement]:
+    """kinds: object kinds; a movement leaving a slider is measured from its head, so it gets kind "slider"
+    and stays out of jump statistics."""
     out = []
     for i in range(1, len(targets)):
         if not np.all(np.isfinite(cursor[i])):
@@ -54,8 +59,10 @@ def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, r
         across = float(e[0] * -u[1] + e[1] * u[0])
         sx = np.sign(d[0]) if abs(d[0]) > 1e-9 else 0.0
         sy = np.sign(d[1]) if abs(d[1]) > 1e-9 else 0.0
+        kind = "slider" if kinds is not None and kinds[i - 1] == "slider" else \
+            classify(float(times[i] - times[i - 1]), dist, 2 * radius)
         out.append(Movement(
-            i, classify(float(times[i] - times[i - 1]), dist, 2 * radius), dist,
+            i, kind, dist,
             abs(d[0]) * mm_per_osupx[0], abs(d[1]) * mm_per_osupx[1], float(times[i] - times[i - 1]),
             along, across,
             e[0] * sx * mm_per_osupx[0], e[1] * sy * mm_per_osupx[1]))
@@ -84,23 +91,76 @@ def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
         return []
     times = np.array([o.time_ms for o in bm.objects])
     targets = np.array([[o.x, o.y] for o in bm.objects])
-    return movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync))
+    return movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync),
+                          kinds=[o.kind for o in bm.objects])
+
+
+def _window(t: np.ndarray, seconds: float, minimum: int = 5) -> int:
+    rate = (len(t) - 1) / max(t[-1] - t[0], 1e-9)
+    return max(minimum, int(round(seconds * rate)) | 1)
+
+
+def _smooth(t: np.ndarray, xy: np.ndarray, seconds: float = SMOOTH_WINDOW_S, deriv: int = 0) -> np.ndarray:
+    w = _window(t, seconds)
+    if len(t) < w:
+        return np.full_like(xy, np.nan, dtype=float)
+    dt = (t[-1] - t[0]) / max(len(t) - 1, 1)
+    return savgol_filter(xy, w, 2, deriv=deriv, delta=dt, axis=0, mode="interp")
+
+
+def _residual(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """Path minus a local quadratic fit (~35 ms): what is left is shake, not the path's shape."""
+    return np.asarray(xy, float) - _smooth(t, np.asarray(xy, float))
+
+
+def _valid(mask: np.ndarray, t: np.ndarray) -> np.ndarray:
+    pad = _window(t, SMOOTH_WINDOW_S) // 2
+    v = mask.copy()
+    v[:pad] = False
+    v[len(v) - pad:] = False
+    return v
 
 
 def jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
-    """RMS distance between the path and its centred ~25 ms moving average, over masked samples."""
-    if len(t) < 5 or mask.sum() == 0:
+    """RMS of the residual from a local quadratic fit, over masked samples (both axes)."""
+    if len(t) < 7 or mask.sum() == 0:
         return float("nan")
-    rate = (len(t) - 1) / max(t[-1] - t[0], 1e-9)
-    k = max(3, int(round(SMOOTH_WINDOW_S * rate)) | 1)
-    kern = np.ones(k) / k
-    pad = k // 2
-    sm = np.column_stack([np.convolve(np.pad(xy_mm[:, j], pad, mode="edge"), kern, mode="valid") for j in range(2)])
-    valid = mask.copy()
-    valid[:pad] = valid[len(valid) - pad:] = False
-    if valid.sum() == 0:
+    r = _residual(t, xy_mm)
+    v = _valid(mask, t)
+    if v.sum() == 0:
         return float("nan")
-    return float(np.sqrt(np.mean(np.sum((xy_mm[valid] - sm[valid]) ** 2, axis=1))))
+    return float(np.sqrt(np.mean(np.sum(r[v] ** 2, axis=1))))
+
+
+def motion_axis_normal(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """Unit normal to the local motion axis (sign-free orientation averaged over ~100 ms)."""
+    v = _smooth(t, np.asarray(xy, float), deriv=1)
+    w = _window(t, AXIS_WINDOW_S)
+    k = np.ones(w) / w
+    mxx = np.convolve(v[:, 0] * v[:, 0], k, mode="same")
+    mxy = np.convolve(v[:, 0] * v[:, 1], k, mode="same")
+    myy = np.convolve(v[:, 1] * v[:, 1], k, mode="same")
+    th = 0.5 * np.arctan2(2 * mxy, mxx - myy)
+    return np.column_stack([-np.sin(th), np.cos(th)])
+
+
+def across_jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
+    """Sideways shake only (the direction stream steadiness works on); ignores turns along the path."""
+    if len(t) < 7 or mask.sum() == 0:
+        return float("nan")
+    r = np.sum(_residual(t, xy_mm) * motion_axis_normal(t, xy_mm), axis=1)
+    v = _valid(mask, t)
+    if v.sum() == 0:
+        return float("nan")
+    return float(np.sqrt(np.mean(r[v] ** 2)))
+
+
+def still_mask(t: np.ndarray, xy_mm: np.ndarray, max_speed: float = STILL_MAX_MM_S) -> np.ndarray:
+    """Samples where the (smoothed) pen is nearly still: holds count only these, not braking motion."""
+    if len(t) < 7:
+        return np.zeros(len(t), bool)
+    sp = np.linalg.norm(_smooth(t, np.asarray(xy_mm, float), deriv=1), axis=1)
+    return sp < max_speed
 
 
 def hold_stream_masks(t: np.ndarray, sync: PlaySync, bm: Beatmap) -> tuple[np.ndarray, np.ndarray]:
@@ -128,13 +188,14 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
     t = raw["t"].astype(float)
     mm = np.column_stack([raw["x"] / am.units_per_mm_x, raw["y"] / am.units_per_mm_y])
     hold, stream = hold_stream_masks(t, sync, bm)
+    hold &= still_mask(t, mm)
     by_hover = {}
     known = raw["hover"] != 255
     for b in np.unique(raw["hover"][known] // 8):
         m = known & (raw["hover"] // 8 == b) & (hold | stream)
         if m.sum() >= 20:
             by_hover[int(b) * 8] = jitter_rms(t, mm, m)
-    return {"hold": jitter_rms(t, mm, hold), "stream": jitter_rms(t, mm, stream), "by_hover": by_hover}
+    return {"hold": jitter_rms(t, mm, hold), "stream": across_jitter_rms(t, mm, stream), "by_hover": by_hover}
 
 
 def ideal_area(movs: list[Movement], area_w_mm: float, area_h_mm: float) -> dict:
