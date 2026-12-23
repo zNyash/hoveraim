@@ -15,7 +15,7 @@ public class AimFilterTests
         {
             var raw = path(t) + (noise?.Invoke(t) ?? Vector2.Zero);
             f.Push(t, raw);
-            res.Add((t, path(t), f.Sample(t)));
+            res.Add((t, path(t), f.FilteredPosition));  // the smoothing itself; the glide between reports is tested in UpsamplingTests
         }
         return res.ToArray();
     }

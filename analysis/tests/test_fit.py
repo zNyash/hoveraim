@@ -75,3 +75,30 @@ def test_evaluator_scores_synthetic_play_with_real_sim(tmp_path):
     assert 0 < m["lag_slow_ms"] <= 8.0
     assert np.isfinite(m["jitter_hold_mm"])
     assert "stream_shape_mm" in m
+
+
+def test_stop_error_ignores_brief_pauses_mid_jump():
+    # a jerky cursor (moves 4 ms, holds 4 ms, like 133 Hz reports) must not "stop" mid-jump
+    t = np.arange(0, 1000, 1.0)
+    target = np.array([300.0, 200.0])
+    smooth_x = np.where(t < 500, 100 + 205 * (1 - np.exp(-(t / 100))), 305.0)
+    held = (t.astype(int) % 8) >= 4
+    x = smooth_x.copy()
+    for i in np.flatnonzero(held):
+        x[i] = x[i - 1]
+    cursor = np.column_stack([x, np.full_like(t, 200.0)])
+    errs = stop_errors(t, cursor, np.array([target]), np.array([500.0]))
+    assert errs[0] == pytest.approx(5.0, abs=1.0)
+
+
+def test_evaluator_lag_is_what_smoothing_adds(tmp_path):
+    # with smoothing switched off the filter only glides between reports: that is the zero point
+    from hoveraim.fit import DEFAULT_SIM, PASSTHROUGH, make_evaluator
+    if not DEFAULT_SIM.exists():
+        pytest.skip("HoverAim.Sim not built")
+    from test_cli import _osu_dir
+    from hoveraim.cli import analyze
+    res = analyze(*_osu_dir(tmp_path))
+    ev = make_evaluator(res.good_plays)
+    assert abs(ev(dict(BASE_DEFAULTS, **PASSTHROUGH))["lag_slow_ms"]) < 0.5
+    assert ev(dict(BASE_DEFAULTS))["lag_slow_ms"] > 0.5

@@ -30,6 +30,12 @@ SEARCH = {  # name: (low, high)
 LAG_FAST_MAX_MS = 2.0
 LAG_SLOW_MAX_MS = 8.0
 STOP_WINDOW_MS = 80.0
+STOP_SPEED_WINDOW_S = 0.020
+# Smoothing switched off: the filter then only glides between reports. Lag is measured against this,
+# so the limits are about what the sliders add (the glide's own ~4 ms is a fixed cost).
+PASSTHROUGH = {"ShakeSmoothingHz": 10000.0, "SpeedRelease": 0.0, "BrakingWeight": 0.0, "StreamSteadiness": 0.0,
+               "PredictionEnabled": False, "PredictionMs": 0.0}
+LAG_KEYS = ("lag_fast_ms", "lag_slow_ms")
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
 HABIT_BUCKETS = [(0, 25), (25, 50), (50, 100), (100, 400)]
 DEFAULT_SIM = Path(__file__).resolve().parents[2] / "src" / "HoverAim.Sim" / "bin" / "Release" / "net8.0" / "HoverAim.Sim"
@@ -42,7 +48,8 @@ Metrics = dict[str, float]
 def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray, hit_ms: np.ndarray) -> np.ndarray:
     """For each target: distance from its centre where the cursor is slowest within ±80 ms of the hit time."""
     out = np.full(len(targets), np.nan)
-    v = np.linalg.norm(np.gradient(cursor_osu, song_ms, axis=0), axis=1)
+    # 20 ms-smoothed speed: a few ms of standing still between tablet reports is not a stop
+    v = np.linalg.norm(_smooth(np.asarray(song_ms, float) / 1000.0, cursor_osu, STOP_SPEED_WINDOW_S, deriv=1), axis=1)
     for i, (tg, h) in enumerate(zip(targets, hit_ms)):
         m = (song_ms >= h - STOP_WINDOW_MS) & (song_ms <= h + STOP_WINDOW_MS) & np.isfinite(v)
         if m.sum() < 3:
@@ -188,7 +195,7 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM) -> Callable[
     for p in plays:
         by_log.setdefault(p.log.path, []).append(p)
 
-    def evaluate(params: dict) -> Metrics:
+    def run(params: dict) -> list[Metrics]:
         ms = []
         for log_path, ps in by_log.items():
             w = [p.sync.wall_of_song(list(p.song_range)) for p in ps]
@@ -198,8 +205,20 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM) -> Callable[
             units = np.concatenate([pu for _, pu in parts]) if parts else np.zeros((0, 2))
             order = np.argsort(t, kind="stable")
             t, units = t[order], units[order]
-            ms += [s for s in (score(t, units, p) for p in ps) if s]
-        return _mean_metrics(ms)
+            ms += [score(t, units, p) for p in ps]
+        return ms
+
+    baseline: list[Metrics] = []
+
+    def evaluate(params: dict) -> Metrics:
+        if not baseline:
+            baseline.extend(run(dict(params, **PASSTHROUGH)))
+        ms = run(params)
+        for m, b in zip(ms, baseline):
+            for k in LAG_KEYS:
+                if k in m and k in b:
+                    m[k] = m[k] - b[k]
+        return _mean_metrics([m for m in ms if m])
 
     return evaluate
 

@@ -58,4 +58,49 @@ public class UpsamplingTests
         var rawRms = Math.Sqrt(noise.Values.Select(v => (double)v.LengthSquared()).Average());
         Assert.True(outRms <= 0.4 * rawRms, $"out {outRms:F4} vs raw {rawRms:F4}");
     }
+
+    // Real CTL-472 report spacing seen in the logs: mostly 8 ms, sometimes 6 ms.
+    private static List<(double T, Vector2 Out)> RunAt1kHzIrregular(AimFilter f, Func<double, Vector2> raw, double seconds)
+    {
+        var gaps = new[] { 0.008, 0.008, 0.008, 0.006 };
+        var outp = new List<(double, Vector2)>();
+        var next = 0.0;
+        var g = 0;
+        for (var k = 0; k < seconds * 1000; k++)
+        {
+            var T = k / 1000.0;
+            while (next <= T) { f.Push(next, raw(next)); next += gaps[g++ % gaps.Length]; }
+            outp.Add((T, f.Sample(T)));
+        }
+        return outp;
+    }
+
+    [Fact]
+    public void NoDeadStopsDuringSteadyFastMotion()
+    {
+        // 300 mm/s straight line: every 1 kHz frame must move on (no catch-up-then-wait bursts)
+        var o = RunAt1kHzIrregular(new AimFilter(new FilterParams()), t => new Vector2((float)(300 * t), 0), 0.5);
+        var steps = o.Skip(150).Zip(o.Skip(151), (a, b) => b.Out.X - a.Out.X).ToList();
+        Assert.True(steps.Min() >= 0.25 * 0.3, $"slowest 1 ms step {steps.Min():F3} mm (expected ~0.3)");
+        Assert.True(steps.Max() <= 2.0 * 0.3, $"biggest 1 ms step {steps.Max():F3} mm (expected ~0.3)");
+    }
+
+    [Fact]
+    public void GlideCostsAboutHalfAReportGap()
+    {
+        // vs jumping to each new filtered point as it arrives: averaged over 1 kHz frames the glide adds
+        // ~0.5-0.6 of a report gap (~4 ms at 133 Hz), never a whole one
+        const double v = 800;
+        var f = new AimFilter(new FilterParams());
+        var behind = new List<double>();
+        var next = 0.0;
+        for (var k = 0; k < 400; k++)
+        {
+            var T = k / 1000.0;
+            while (next <= T) { f.Push(next, new Vector2((float)(v * next), 0)); next += Dt; }
+            if (T > 0.1) behind.Add((f.FilteredPosition.X - f.Sample(T).X) / v * 1000);
+        }
+        var ms = behind.Average();
+        Assert.True(ms is > 2.5 and < 5.5, $"glide adds {ms:F2} ms on average");
+    }
 }

@@ -29,6 +29,9 @@ public sealed class AimFilter
     private double _accel;         // smoothed d|v|/dt, mm/s²
     private double _travel;
     private double _interval = 1.0 / 133.0;
+    private Vector2 _glideFrom;    // where the cursor was when the latest report arrived
+    // Glide a little longer than the average report gap so a late report never leaves the cursor waiting.
+    private const double GlideStretch = 1.15;
     private double _mxx, _mxy, _myy;  // smoothed motion orientation tensor (sign-free: reversals keep the same axis)
     private readonly Queue<(double T, Vector2 Dir, Vector2 Pos, double Speed)> _hist = new();
 
@@ -59,11 +62,13 @@ public sealed class AimFilter
             _mxx = _mxy = _myy = 0;
             _tLast = t;
             _xLast = x;
+            _glideFrom = x;
             LastCutoffHz = _p.ShakeSmoothingHz;
             LastSpeedMmS = 0;
             return;
         }
 
+        _glideFrom = Glide(t);
         _interval += (dt - _interval) * 0.05;
 
         var av = (float)Alpha(VelocityCutoffHz, dt);
@@ -153,22 +158,26 @@ public sealed class AimFilter
     /// Position at time T between reports: the filtered position carried on by its own velocity, for at most
     /// one report interval, and never past the latest real pen position along the direction of travel.
     /// </summary>
+    /// <summary>
+    /// Output between reports: glide in a straight line from where the cursor was when the latest report
+    /// arrived to the new filtered point, over about one report gap. Never overshoots and never stops dead
+    /// mid-move; costs about half a report gap of delay compared with jumping to each report.
+    /// </summary>
+    /// <summary>The smoothed point at the latest report (what the glide heads to). For tests and diagnostics.</summary>
+    public Vector2 FilteredPosition => _pos;
+
     public Vector2 Sample(double t)
     {
         if (!_started) return Vector2.Zero;
-        var e = (float)Math.Clamp(t - _tLast, 0, _interval);
-        // below ~10-30 mm/s the "motion" is mostly hover noise: hold instead of extrapolating it
-        var g = (float)Math.Clamp((LastSpeedMmS - 10.0) / 20.0, 0, 1);
-        var outp = _pos + _posVel * (e * g);
-        var sp = _posVel.Length();
-        if (sp > 1e-6f)
-        {
-            var u = _posVel / sp;
-            var past = Vector2.Dot(outp - _xLast, u);
-            if (past > 0) outp -= past * u;
-        }
+        var outp = Glide(t);
         if (_p.PredictionEnabled && _p.PredictionMs > 0)
             outp += _posVel * (float)(Math.Clamp(_p.PredictionMs, 0, 10) / 1000.0);
         return outp;
+    }
+
+    private Vector2 Glide(double t)
+    {
+        var e = (float)Math.Clamp((t - _tLast) / (GlideStretch * _interval), 0, 1);
+        return Vector2.Lerp(_glideFrom, _pos, e);
     }
 }
