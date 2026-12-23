@@ -11,7 +11,7 @@ from synth import START, make_play, osu_path
 MD5 = "m" * 32
 
 
-def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None):
+def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None, replay=True, tosu=False, extra_replays=True):
     log, rep = make_play()
     osu = tmp_path / "osu"
     (osu / "Songs" / "f").mkdir(parents=True)
@@ -24,11 +24,22 @@ def _osu_dir(tmp_path, split_gap=None, log_until_ms=None, osu_text=None):
     write_osudb(osu / "osu!.db", [(MD5, "f", "map.osu")])
     r = osu / "Data" / "r"
     text = frames_text([tuple(f) for f in rep.frames])
-    write_osr(r / filetime_name(MD5, rep.end_utc), text, end_utc=rep.end_utc, md5=MD5)
-    end2 = rep.end_utc - timedelta(seconds=1)
-    write_osr(r / filetime_name("x" * 32, end2), text, end_utc=end2, md5="x" * 32)
-    end3 = rep.end_utc - timedelta(seconds=2)
-    write_osr(r / filetime_name(MD5, end3), text, end_utc=end3, md5=MD5, mode=1)
+    if replay:
+        write_osr(r / filetime_name(MD5, rep.end_utc), text, end_utc=rep.end_utc, md5=MD5)
+    if extra_replays:
+        end2 = rep.end_utc - timedelta(seconds=1)
+        write_osr(r / filetime_name("x" * 32, end2), text, end_utc=end2, md5="x" * 32)
+        end3 = rep.end_utc - timedelta(seconds=2)
+        write_osr(r / filetime_name(MD5, end3), text, end_utc=end3, md5=MD5, mode=1)
+    if tosu:
+        import json
+        plays = tmp_path / "plays"
+        plays.mkdir()
+        t0 = START.timestamp() + 0.137 + 0.030  # tosu sees song time ~30 ms late
+        rows = [{"t": t0 + s / 1000, "state": 2, "md5": MD5, "live": s, "mods": 0, "rate": 1.0,
+                 "failed": s >= 57000, "paused": False, "mode": 0, "player": "NYASH"} for s in range(0, 58000, 150)]
+        rows.append(dict(rows[-1], state=0, t=rows[-1]["t"] + 2))
+        (plays / "tosu-2026-12-23.jsonl").write_text("\n".join(json.dumps(x) for x in rows) + "\n")
     logs = tmp_path / "logs"
     logs.mkdir()
     recs = [(int(round(t * 1e7)) + UNIX_EPOCH_TICKS, x, y, 0, 1, 255)
@@ -82,3 +93,17 @@ def test_analyze_skips_malformed_beatmap(tmp_path):
     res = analyze(osu, logs)
     assert res.good_plays == []
     assert any("could not be read" in s for s in res.skipped)
+
+
+def test_analyze_uses_tosu_play_when_there_is_no_replay(tmp_path):
+    osu, logs = _osu_dir(tmp_path, replay=False, tosu=True, extra_replays=False)
+    res = analyze(osu, logs, plays_dir=tmp_path / "plays")
+    (p,) = res.good_plays
+    assert p.source == "tosu" and p.failed
+    assert len(res.movements) > 50
+
+
+def test_analyze_does_not_double_count_replay_and_tosu(tmp_path):
+    osu, logs = _osu_dir(tmp_path, replay=True, tosu=True, extra_replays=False)
+    res = analyze(osu, logs, plays_dir=tmp_path / "plays")
+    assert [p.source for p in res.good_plays] == ["replay"]

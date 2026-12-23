@@ -121,7 +121,7 @@ def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
     sh, ia = res.shake, res.ideal_area
     hover = "".join(f"<tr><td>{k}–{k + 1}</td><td>{_fmt(v)}</td></tr>" for k, v in sh.get("by_hover", {}).items()) \
         or "<tr><td colspan=2 class=note>Tablet does not report hover height.</td></tr>"
-    flagged_rows = "".join(f"<li>{html.escape(p.replay_path.name)}: sync residual {p.sync.residual_osupx:.1f} osu!px</li>"
+    flagged_rows = "".join(f"<li>{html.escape(p.name)}: sync residual {p.sync.residual_osupx:.1f} osu!px</li>"
                            for p in flagged)
     skipped = "".join(f"<li>{html.escape(s)}</li>" for s in res.skipped) or "<li>none</li>"
     area = (f"<p>Fitted from {ia['n']} jumps. Overaim factor X {ia['k_x']:+.3f}, Y {ia['k_y']:+.3f}.</p>"
@@ -132,7 +132,7 @@ def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
 <h1>HoverAim report</h1>
 <h2>Summary</h2>
 <table><tr><td>Hours logged</td><td>{res.hours_logged:.2f}</td></tr>
-<tr><td>Plays used</td><td>{len(good)}</td></tr>
+<tr><td>Plays used</td><td>{len(good)} ({sum(p.source == "tosu" for p in good)} from tosu, {sum(p.failed for p in good)} failed)</td></tr>
 <tr><td>Plays flagged (bad sync, left out)</td><td>{len(flagged)}</td></tr>
 <tr><td>Replays skipped</td><td>{len(res.skipped)}</td></tr>
 <tr><td>Movements measured</td><td>{len(res.movements)}</td></tr></table>

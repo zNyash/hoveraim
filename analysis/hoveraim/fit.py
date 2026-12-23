@@ -105,7 +105,7 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play) -> Metrics:
     log, sync, bm = play.log, play.sync, play.beatmap
     am = area_from_header(log.header)
     upmm = np.array([am.units_per_mm_x, am.units_per_mm_y])
-    w0, w1 = sync.wall_of_song([play.replay.frames[0, 0], play.replay.frames[-1, 0]])
+    w0, w1 = sync.wall_of_song(list(play.song_range))
     m = (sim_t >= w0) & (sim_t <= w1)
     t, units = sim_t[m], sim_units[m]
     if len(t) < 100:
@@ -191,7 +191,7 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM) -> Callable[
     def evaluate(params: dict) -> Metrics:
         ms = []
         for log_path, ps in by_log.items():
-            w = [p.sync.wall_of_song([p.replay.frames[0, 0], p.replay.frames[-1, 0]]) for p in ps]
+            w = [p.sync.wall_of_song(list(p.song_range)) for p in ps]
             t0, t1 = min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0
             parts = [run_sim(sim_path, fp, params, t0, t1) for fp in ps[0].log.paths]
             t = np.concatenate([pt for pt, _ in parts])

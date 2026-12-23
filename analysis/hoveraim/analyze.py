@@ -1,27 +1,45 @@
 """Glue: find logged plays, sync them, measure."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from .beatmap import Beatmap, apply_mods, parse_osu
 from .haimlog import HaimLog, join_tracks, read_haim
-from .mapping import area_from_header
+from .mapping import Playfield, area_from_header
 from .metrics import Movement, hover_profile, ideal_area, movements, shake
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync
+from .tosu import fine_sync_objects, read_tosu_plays, tosu_sync
 
 
 @dataclass
 class Play:
-    replay_path: Path
-    replay: Replay
+    replay_path: Path | None
+    replay: Replay | None
     log: HaimLog
     beatmap: Beatmap
     sync: PlaySync
+    song_range: tuple[float, float] = (0.0, 0.0)
+    source: str = "replay"   # "replay" (Data/r) or "tosu" (recorder; includes failed/quit plays)
+    failed: bool = False
+    label: str = ""
+
+    def __post_init__(self):
+        if self.replay is not None and self.song_range == (0.0, 0.0) and len(self.replay.frames):
+            self.song_range = (float(self.replay.frames[0, 0]), float(self.replay.frames[-1, 0]))
+
+    @property
+    def name(self) -> str:
+        return self.label or (self.replay_path.name if self.replay_path else "?")
+
+    @property
+    def wall_range(self) -> tuple[float, float]:
+        a, b = self.sync.wall_of_song(list(self.song_range))
+        return float(a), float(b)
 
 
 @dataclass
@@ -66,7 +84,10 @@ def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLo
     return best, frac
 
 
-def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
+DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
+
+
+def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = DEFAULT_PLAYS) -> AnalysisResult:
     res = AnalysisResult()
     logs = []
     for lp in sorted(Path(logs_dir).glob("*.haim")):
@@ -81,8 +102,14 @@ def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
     tracks = join_tracks(logs)
 
     cands = _candidates(Path(osu_dir) / "Data" / "r", tracks)
+    tosu_plays = []
+    if plays_dir is not None and Path(plays_dir).is_dir() and tracks:
+        try:
+            tosu_plays = read_tosu_plays(sorted(Path(plays_dir).glob("tosu-*.jsonl")))
+        except OSError as e:
+            res.skipped.append(f"tosu recordings unreadable ({e})")
     try:
-        db = load_osudb(Path(osu_dir) / "osu!.db") if cands else {}
+        db = load_osudb(Path(osu_dir) / "osu!.db") if cands or tosu_plays else {}
     except Exception as e:  # noqa: BLE001
         res.skipped.append(f"osu!.db could not be read ({e})")
         return res
@@ -121,6 +148,8 @@ def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
         sync.replay_path = rp
         res.plays.append(Play(rp, rep, log, bm, sync))
 
+    _add_tosu_plays(res, tosu_plays, tracks, db)
+
     shakes = []
     for p in res.good_plays:
         try:
@@ -136,6 +165,41 @@ def analyze(osu_dir: Path, logs_dir: Path) -> AnalysisResult:
         am = area_from_header(res.good_plays[0].log.header)
         res.ideal_area = ideal_area(res.movements, am.tablet_w_mm, am.tablet_h_mm)
     return res
+
+
+def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict) -> None:
+    """Plays seen by the tosu recorder that have no Data/r replay (failed, quit, retried)."""
+    pf = Playfield()
+    good = res.good_plays
+    if good:
+        pf = replace(pf, x0=float(np.median([p.sync.pf.x0 for p in good])),
+                     y0=float(np.median([p.sync.pf.y0 for p in good])))
+    covered = [p.wall_range for p in res.plays]
+    for tp in plays:
+        if tp.mode != 0:
+            continue
+        start = tp.start_wall + tp.song_start_ms / tp.speed / 1000.0
+        end = tp.start_wall + tp.song_end_ms / tp.speed / 1000.0
+        if any(min(end, b) - max(start, a) > 0.5 * (end - start) for a, b in covered):
+            continue  # the replay already covers this play
+        label = f"tosu {tp.name}{' (failed)' if tp.failed else ''}"
+        log, frac = _best_track(start, end, tracks)
+        if log is None or frac < MIN_LOGGED_FRACTION:
+            res.skipped.append(f"{label}: only {frac:.0%} of the play was logged")
+            continue
+        path = db.get(tp.md5)
+        if path is None or not path.is_file():
+            res.skipped.append(f"{label}: beatmap {tp.md5} not found")
+            continue
+        try:
+            bm = apply_mods(parse_osu(path), tp.mods)
+            sync = fine_sync_objects(log, bm, tosu_sync(tp.start_wall, tp.speed, tp.drift, pf),
+                                     (tp.song_start_ms, tp.song_end_ms))
+        except Exception as e:  # noqa: BLE001
+            res.skipped.append(f"{label}: could not be synced ({e})")
+            continue
+        sync.replay_path = tp.source
+        res.plays.append(Play(None, None, log, bm, sync, (tp.song_start_ms, tp.song_end_ms), "tosu", tp.failed, label))
 
 
 def _merge_shake(shakes: list[dict]) -> dict:

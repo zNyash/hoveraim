@@ -26,6 +26,9 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS)
     f.add_argument("--sim", type=Path, default=None)
+    rec = sub.add_parser("record", help="record play state from tosu (needs tosu running) so failed plays count too")
+    rec.add_argument("--url", default=None)
+    rec.add_argument("--out", type=Path, default=None)
     args = ap.parse_args(argv)
 
     if args.cmd == "analyze":
@@ -34,6 +37,14 @@ def main(argv: list[str] | None = None) -> int:
         out = write_report(res, args.out)
         print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
               f"{len(res.skipped)} skipped. Report: {out}")
+    elif args.cmd == "record":
+        import asyncio
+
+        from .recorder import DEFAULT_DIR, DEFAULT_URL, record
+        try:
+            asyncio.run(record(args.url or DEFAULT_URL, args.out or DEFAULT_DIR))
+        except KeyboardInterrupt:
+            pass
     elif args.cmd == "fit":
         return _fit(args)
     return 0
