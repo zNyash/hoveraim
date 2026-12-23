@@ -1,0 +1,118 @@
+"""Self-contained HTML report (charts inlined as PNG)."""
+from __future__ import annotations
+
+import base64
+import html
+import io
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+from .analyze import AnalysisResult  # noqa: E402
+
+CSS = """body{font:15px/1.5 system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}
+h1{font-size:1.6rem}h2{margin-top:2.2rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}
+table{border-collapse:collapse}td,th{padding:.25rem .8rem;border-bottom:1px solid #eee;text-align:left}
+img{max-width:100%}.note{color:#666}"""
+
+
+def _png(fig) -> str:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
+    plt.close(fig)
+    return f'<img src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}">'
+
+
+def _binned(ax, x, y, bins=10, label=None):
+    x, y = np.asarray(x), np.asarray(y)
+    ax.scatter(x, y, s=4, alpha=0.25)
+    if len(x) >= bins:
+        edges = np.quantile(x, np.linspace(0, 1, bins + 1))
+        mids, meds = [], []
+        for a, b in zip(edges[:-1], edges[1:]):
+            m = (x >= a) & (x <= b)
+            if m.sum() >= 3:
+                mids.append(x[m].mean())
+                meds.append(np.median(y[m]))
+        ax.plot(mids, meds, "-o", color="C3", label=label or "median")
+    ax.axhline(0, color="#888", lw=0.8)
+
+
+def _aim_charts(res: AnalysisResult) -> str:
+    jumps = [m for m in res.movements if m.kind == "jump"]
+    if not jumps:
+        return "<p class=note>No jumps measured yet.</p>"
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    _binned(axes[0], [m.distance_osupx for m in jumps], [m.along for m in jumps])
+    axes[0].set(title="Jumps: over(+)/under(−)aim vs distance", xlabel="distance (osu!px)", ylabel="along error (osu!px)")
+    _binned(axes[1], [m.distance_mm_x for m in jumps], [m.err_x_mm for m in jumps])
+    axes[1].set(title="Screen X axis", xlabel="hand distance x (mm)", ylabel="overaim x (mm)")
+    _binned(axes[2], [m.distance_mm_y for m in jumps], [m.err_y_mm for m in jumps])
+    axes[2].set(title="Screen Y axis", xlabel="hand distance y (mm)", ylabel="overaim y (mm)")
+    out = _png(fig)
+    fig, ax = plt.subplots(figsize=(7, 4))
+    _binned(ax, [m.distance_osupx / m.gap_ms * 1000 for m in jumps], [m.along for m in jumps])
+    ax.set(title="Over/underaim vs jump speed", xlabel="speed (osu!px/s)", ylabel="along error (osu!px)")
+    return out + _png(fig)
+
+
+def _stream_chart(res: AnalysisResult) -> str:
+    groups = {k: [m.across for m in res.movements if m.kind == k] for k in ("stream", "spaced_stream", "jump")}
+    groups = {k: v for k, v in groups.items() if v}
+    if not groups:
+        return "<p class=note>No streams measured yet.</p>"
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.boxplot(list(groups.values()), tick_labels=list(groups.keys()), showfliers=False)
+    ax.set(title="Sideways error at each note", ylabel="across error (osu!px)")
+    rows = "".join(f"<tr><td>{k}</td><td>{len(v)}</td><td>{np.std(v):.2f}</td><td>{np.mean(v):+.2f}</td></tr>"
+                   for k, v in groups.items())
+    return _png(fig) + f"<table><tr><th>kind</th><th>notes</th><th>sideways spread (osu!px)</th>" \
+                       f"<th>mean</th></tr>{rows}</table>"
+
+
+def _fmt(v: float, unit="mm") -> str:
+    return "–" if v is None or not np.isfinite(v) else f"{v:.3f} {unit}"
+
+
+def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
+    good, flagged = res.good_plays, [p for p in res.plays if not p.sync.ok]
+    sh, ia = res.shake, res.ideal_area
+    hover = "".join(f"<tr><td>{k}–{k + 7}</td><td>{_fmt(v)}</td></tr>" for k, v in sh.get("by_hover", {}).items()) \
+        or "<tr><td colspan=2 class=note>Tablet does not report hover height.</td></tr>"
+    flagged_rows = "".join(f"<li>{html.escape(p.replay_path.name)}: sync residual {p.sync.residual_osupx:.1f} osu!px</li>"
+                           for p in flagged)
+    skipped = "".join(f"<li>{html.escape(s)}</li>" for s in res.skipped) or "<li>none</li>"
+    area = (f"<p>Fitted from {ia['n']} jumps. Overaim factor X {ia['k_x']:+.3f}, Y {ia['k_y']:+.3f}.</p>"
+            f"<p>Suggested area: <b>{ia['width_mm']:.1f} × {ia['height_mm']:.1f} mm</b>.</p>") if ia else \
+        "<p class=note>No data yet.</p>"
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>HoverAim report</title>
+<style>{CSS}</style></head><body>
+<h1>HoverAim report</h1>
+<h2>Summary</h2>
+<table><tr><td>Hours logged</td><td>{res.hours_logged:.2f}</td></tr>
+<tr><td>Plays used</td><td>{len(good)}</td></tr>
+<tr><td>Plays flagged (bad sync, left out)</td><td>{len(flagged)}</td></tr>
+<tr><td>Replays skipped</td><td>{len(res.skipped)}</td></tr>
+<tr><td>Movements measured</td><td>{len(res.movements)}</td></tr></table>
+{f"<ul>{flagged_rows}</ul>" if flagged_rows else ""}
+<h2>Over/underaim</h2>{_aim_charts(res)}
+<h2>Stream stability</h2>{_stream_chart(res)}
+<h2>Shake</h2>
+<table><tr><td>Hovering on circles</td><td>{_fmt(sh.get("hold"))}</td></tr>
+<tr><td>During streams</td><td>{_fmt(sh.get("stream"))}</td></tr></table>
+<h3>By hover height</h3><table>{hover}</table>
+<h2>Ideal area (for information only)</h2>{area}
+{extra_sections}
+<h2>Skipped</h2><ul>{skipped}</ul>
+</body></html>"""
+
+
+def write_report(res: AnalysisResult, out_path: Path, extra_sections: str = "") -> Path:
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(report_html(res, extra_sections), encoding="utf-8")
+    return out_path

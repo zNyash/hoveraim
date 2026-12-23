@@ -55,7 +55,7 @@ def frames_text(song_points: list[tuple[float, float, float, int]]) -> str:
     out = ["0|256|-500|0", "16486|256|-500|0"]
     prev = 16486.0
     for t, x, y, k in song_points:
-        out.append(f"{t - prev:g}|{x:g}|{y:g}|{k}")
+        out.append(f"{t - prev:g}|{x:g}|{y:g}|{int(k)}")
         prev = t
     out.append("-12345|0|0|1691384")
     return ",".join(out) + ","
@@ -82,3 +82,29 @@ def write_haim(path: Path, records: list[tuple[int, float, float, int, int, int]
 @pytest.fixture
 def osu_dir() -> Path:
     return Path.home() / "Games" / "osu!"
+
+
+def filetime_name(md5: str, dt: datetime) -> str:
+    ft = to_ticks(dt) - to_ticks(datetime(1601, 1, 1, tzinfo=timezone.utc))
+    return f"{md5}-{ft}.osr"
+
+
+def write_osudb(path: Path, maps: list[tuple[str, str, str]], version: int = 20261118) -> Path:
+    """maps: (md5, folder, osu file name). Writes a minimal stable osu!.db."""
+    b = bytearray(struct.pack("<ii?q", version, 1, True, 0) + _str("NYASH") + struct.pack("<i", len(maps)))
+    for md5, folder, osu in maps:
+        for s in ["a", "a", "t", "t", "c", "d", "audio.mp3"]:
+            b += _str(s)
+        b += _str(md5) + _str(osu)
+        b += struct.pack("<B3Hq4fd", 4, 1, 1, 0, 0, 9, 4, 5, 8, 1.4)
+        for _ in range(4):
+            b += struct.pack("<i", 1) + b"\x08" + struct.pack("<i", 0) + b"\x0c" + struct.pack("<f", 5.0)
+        b += struct.pack("<3i", 1000, 1000, 0)
+        b += struct.pack("<i", 1) + struct.pack("<dd?", 300.0, 0.0, True)
+        b += struct.pack("<3i4BHfB", 1, 1, 0, 9, 9, 9, 9, 0, 0.7, 0)
+        b += _str("") + _str("") + struct.pack("<H", 0) + _str("")
+        b += struct.pack("<?q?", False, 0, False) + _str(folder) + struct.pack("<q", 0)
+        b += struct.pack("<5?iB", False, False, False, False, False, 0, 0)
+    b += struct.pack("<i", 0)
+    path.write_bytes(bytes(b))
+    return path

@@ -1,0 +1,57 @@
+from datetime import timedelta
+
+import numpy as np
+
+from conftest import filetime_name, frames_text, to_ticks, write_haim, write_osr, write_osudb
+from hoveraim.cli import analyze
+from hoveraim.haimlog import UNIX_EPOCH_TICKS
+from hoveraim.report import write_report
+from synth import START, make_play, osu_path
+
+MD5 = "m" * 32
+
+
+def _osu_dir(tmp_path):
+    log, rep = make_play()
+    osu = tmp_path / "osu"
+    (osu / "Songs" / "f").mkdir(parents=True)
+    (osu / "Data" / "r").mkdir(parents=True)
+    times = np.arange(2000, 58000, 400.0)
+    pts = osu_path(times)
+    lines = [f"{x:.1f},{y:.1f},{t:.0f},1,0,0:0:0:0:" for (x, y), t in zip(pts, times)]
+    (osu / "Songs" / "f" / "map.osu").write_text("osu file format v14\n\n[Difficulty]\nCircleSize:4\n\n[HitObjects]\n"
+                                                 + "\n".join(lines) + "\n")
+    write_osudb(osu / "osu!.db", [(MD5, "f", "map.osu")])
+    r = osu / "Data" / "r"
+    text = frames_text([tuple(f) for f in rep.frames])
+    write_osr(r / filetime_name(MD5, rep.end_utc), text, end_utc=rep.end_utc, md5=MD5)
+    end2 = rep.end_utc - timedelta(seconds=1)
+    write_osr(r / filetime_name("x" * 32, end2), text, end_utc=end2, md5="x" * 32)
+    end3 = rep.end_utc - timedelta(seconds=2)
+    write_osr(r / filetime_name(MD5, end3), text, end_utc=end3, md5=MD5, mode=1)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    recs = [(int(round(t * 1e7)) + UNIX_EPOCH_TICKS, x, y, 0, 1, 255)
+            for t, x, y in zip(log.raw["t"], log.raw["x"], log.raw["y"])]
+    write_haim(logs / "s.haim", recs, header=log.header)
+    return osu, logs
+
+
+def test_analyze_skips_missing_beatmap_and_other_modes(tmp_path):
+    osu, logs = _osu_dir(tmp_path)
+    res = analyze(osu, logs)
+    assert len([p for p in res.plays if p.sync.ok]) == 1
+    assert len(res.skipped) == 2
+    joined = "\n".join(res.skipped)
+    assert "not in osu!.db" in joined and "mode" in joined
+    assert len(res.movements) > 50
+
+
+def test_report_is_self_contained(tmp_path):
+    osu, logs = _osu_dir(tmp_path)
+    out = tmp_path / "report.html"
+    write_report(analyze(osu, logs), out)
+    html = out.read_text()
+    assert '<img src="data:image/png;base64,' in html
+    assert "<script src=\"http" not in html and "<link" not in html
+    assert "for information only" in html
