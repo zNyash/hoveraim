@@ -1,4 +1,5 @@
 using HoverAim.Core;
+using HoverAim.Core.Filter;
 using HoverAim.Core.Log;
 using OpenTabletDriver.Plugin.Tablet;
 
@@ -30,7 +31,9 @@ internal static class PluginShared
         string settings;
         try { settings = File.ReadAllText(SettingsPath); }
         catch { settings = ""; }
-        return new LogHeader(LogHeader.CurrentVersion, tablet.Properties.Name ?? "",
-            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings);
+        var name = tablet.Properties.Name ?? "";
+        var filter = FilterParams.FromOtdSettings(settings, name, path => File.Exists(path) ? File.ReadAllText(path) : null);
+        return new LogHeader(LogHeader.CurrentVersion, name,
+            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, filter?.ToJson());
     }
 }

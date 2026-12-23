@@ -62,31 +62,9 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     private FilterParams Params()
     {
         if (_params != null) return _params;
-        FilterParams p = new()
-        {
-            ShakeSmoothingHz = ShakeSmoothingHz,
-            SpeedRelease = SpeedRelease,
-            BrakingWeight = BrakingWeight,
-            StreamSteadiness = Math.Clamp(StreamSteadiness, 0, 1),
-            HabitStrength = Math.Clamp(HabitStrength, 0, 1),
-            PredictionEnabled = PredictionEnabled,
-            PredictionMs = Math.Clamp(PredictionMs, 0, 10),
-        };
-        var path = ParamsFile?.Trim();
-        if (!string.IsNullOrEmpty(path))
-        {
-            path = path.StartsWith("~/")
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..])
-                : path;
-            try
-            {
-                if (File.Exists(path)) p = p.WithFitted(FilterParams.FromJson(File.ReadAllText(path)));
-            }
-            catch
-            {
-                // bad file: keep the sliders
-            }
-        }
+        var p = FilterParams.FromSliders(ShakeSmoothingHz, SpeedRelease, BrakingWeight, StreamSteadiness,
+                HabitStrength, PredictionEnabled, PredictionMs)
+            .WithParamsFile(ParamsFile, path => File.Exists(path) ? File.ReadAllText(path) : null);
         return _params = p;
     }
 

@@ -42,6 +42,81 @@ public sealed record FilterParams
         HabitCurve = fitted.HabitCurve,
     };
 
+    /// <summary>The OTD UI controls, clamped the way the filter uses them.</summary>
+    public static FilterParams FromSliders(double shakeSmoothingHz, double speedRelease, double brakingWeight,
+        double streamSteadiness, double habitStrength, bool predictionEnabled, double predictionMs) => new()
+    {
+        ShakeSmoothingHz = shakeSmoothingHz,
+        SpeedRelease = speedRelease,
+        BrakingWeight = brakingWeight,
+        StreamSteadiness = Math.Clamp(streamSteadiness, 0, 1),
+        HabitStrength = Math.Clamp(habitStrength, 0, 1),
+        PredictionEnabled = predictionEnabled,
+        PredictionMs = Math.Clamp(predictionMs, 0, 10),
+    };
+
+    /// <summary>Applies a params file (see WithFitted). Missing, empty or broken file: keeps these values.</summary>
+    public FilterParams WithParamsFile(string? path, Func<string, string?> readFile)
+    {
+        path = path?.Trim();
+        if (string.IsNullOrEmpty(path)) return this;
+        if (path.StartsWith("~/"))
+            path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]);
+        try
+        {
+            var json = readFile(path);
+            return json == null ? this : WithFitted(FromJson(json));
+        }
+        catch
+        {
+            return this;
+        }
+    }
+
+    public const string OtdFilterPath = "HoverAim.Plugin.HoverAimFilter";
+
+    /// <summary>
+    /// What the HoverAim filter runs with under these OTD settings (settings.json) for this tablet, or null if
+    /// the filter isn't enabled there.
+    /// </summary>
+    public static FilterParams? FromOtdSettings(string settingsJson, string tabletName, Func<string, string?> readFile)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(settingsJson);
+            if (!doc.RootElement.TryGetProperty("Profiles", out var profiles)) return null;
+            var all = profiles.EnumerateArray().ToList();
+            var profile = all.FirstOrDefault(p => p.TryGetProperty("Tablet", out var t) && t.GetString() == tabletName);
+            if (profile.ValueKind == JsonValueKind.Undefined)
+            {
+                if (all.Count == 0) return null;
+                profile = all[0];
+            }
+            foreach (var f in profile.GetProperty("Filters").EnumerateArray())
+            {
+                if (f.GetProperty("Path").GetString() != OtdFilterPath) continue;
+                if (!f.TryGetProperty("Enable", out var en) || !en.GetBoolean()) return null;
+                var v = new Dictionary<string, JsonElement>();
+                foreach (var s in f.GetProperty("Settings").EnumerateArray())
+                    v[s.GetProperty("Property").GetString() ?? ""] = s.GetProperty("Value");
+                var d = new FilterParams();
+                double Num(string k, double def) => v.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : def;
+                bool Flag(string k, bool def) => v.TryGetValue(k, out var e) && e.ValueKind is JsonValueKind.True or JsonValueKind.False ? e.GetBoolean() : def;
+                var sliders = FromSliders(Num("ShakeSmoothingHz", d.ShakeSmoothingHz), Num("SpeedRelease", d.SpeedRelease),
+                    Num("BrakingWeight", d.BrakingWeight), Num("StreamSteadiness", d.StreamSteadiness),
+                    Num("HabitStrength", d.HabitStrength), Flag("PredictionEnabled", d.PredictionEnabled),
+                    Num("PredictionMs", d.PredictionMs));
+                var file = v.TryGetValue("ParamsFile", out var pf) && pf.ValueKind == JsonValueKind.String ? pf.GetString() : null;
+                return sliders.WithParamsFile(file, readFile);
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static FilterParams FromJson(string json) =>
         JsonSerializer.Deserialize<FilterParams>(json) ?? new FilterParams();
 

@@ -12,7 +12,8 @@ public class LogFormatTests
         DigitizerMaxX: 15200f,
         DigitizerMaxY: 9500f,
         StartUtcTicks: 639331105314389727,
-        OtdSettingsJson: "{\"Revision\":\"0.6.8\"}");
+        OtdSettingsJson: "{\"Revision\":\"0.6.8\"}",
+        FilterParamsJson: "{\"ShakeSmoothingHz\":8}");
 
     private static readonly LogRecord[] Records =
     {
@@ -41,6 +42,23 @@ public class LogFormatTests
         var (header, records) = LogReader.Read(ms);
         Assert.Equal(Header(), header);
         Assert.Equal(Records, records);
+    }
+
+    [Fact]
+    public void ReadsHeadersWrittenBeforeFilterParamsWereLogged()
+    {
+        var json = System.Text.Encoding.UTF8.GetBytes(
+            "{\"Version\":1,\"TabletName\":\"t\",\"DigitizerWidthMm\":1,\"DigitizerHeightMm\":1," +
+            "\"DigitizerMaxX\":1,\"DigitizerMaxY\":1,\"StartUtcTicks\":0,\"OtdSettingsJson\":\"\"}");
+        var ms = new MemoryStream();
+        var w = new BinaryWriter(ms);
+        w.Write(LogHeader.Magic);
+        w.Write((ushort)1);
+        w.Write((uint)json.Length);
+        w.Write(json);
+        ms.Position = 0;
+        var (header, _) = LogReader.Read(ms);
+        Assert.Null(header.FilterParamsJson);
     }
 
     [Fact]
