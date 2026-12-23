@@ -67,11 +67,11 @@ def pen_track(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
     as_units = tablet_to_screen(am, np.column_stack([f["x"], f["y"]]))
     as_px = np.column_stack([f["x"], f["y"]]).astype(float)
     # Plugin builds before the fix logged the filter's output after OTD had already turned it into screen
-    # pixels. Whichever reading lands next to the raw pen is the right one.
+    # pixels; a joined track can hold both. Per sample, whichever reading lands next to the raw pen is right
+    # (the two readings are thousands of px apart, so this never flips on noise).
     ref = np.column_stack([np.interp(ft, raw_t, raw_xy[:, 0]), np.interp(ft, raw_t, raw_xy[:, 1])])
-    d_units = np.median(np.linalg.norm(as_units - ref, axis=1))
-    d_px = np.median(np.linalg.norm(as_px - ref, axis=1))
-    return ft, (as_px if d_px < d_units else as_units)
+    px_closer = np.linalg.norm(as_px - ref, axis=1) < np.linalg.norm(as_units - ref, axis=1)
+    return ft, np.where(px_closer[:, None], as_px, as_units)
 
 
 def _sample(t: np.ndarray, xy: np.ndarray, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

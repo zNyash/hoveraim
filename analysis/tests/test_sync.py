@@ -71,3 +71,18 @@ def test_pen_track_reads_filtered_output_logged_in_tablet_units():
     _, want = pen_track(log)
     _, got = pen_track(_with_filtered(log, screen_px=False))
     assert np.allclose(got, want, atol=0.01)
+
+
+def test_pen_track_reads_a_track_that_mixes_both_logging_styles():
+    # Logs joined across the plugin fix: first half logged in screen px, second half in tablet units.
+    from hoveraim.sync import pen_track
+    from hoveraim.mapping import area_from_header, tablet_to_screen
+    log, _ = make_play()
+    _, want = pen_track(log)
+    log = _with_filtered(log, screen_px=False)
+    half = len(log.filtered) // 2
+    am = area_from_header(log.header)
+    px = tablet_to_screen(am, np.column_stack([log.filtered["x"][:half], log.filtered["y"][:half]]))
+    log.filtered["x"][:half], log.filtered["y"][:half] = px[:, 0], px[:, 1]
+    _, got = pen_track(log)
+    assert np.allclose(got, want, atol=0.01)
