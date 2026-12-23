@@ -9,9 +9,17 @@ internal static class PluginShared
 {
     public static readonly IClock Clock = new SystemClock();
 
-    private static string SettingsPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".config", "OpenTabletDriver", "settings.json");
+    private static string SettingsPath
+    {
+        get
+        {
+            var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            var config = string.IsNullOrEmpty(xdg)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config")
+                : xdg;
+            return Path.Combine(config, "OpenTabletDriver", "settings.json");
+        }
+    }
 
     public static SessionLog SessionFor(TabletReference tablet) =>
         SessionLog.ConfigureShared(() => HeaderFor(tablet));

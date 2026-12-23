@@ -56,7 +56,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     public bool LogFilteredOutput { get; set; }
 
     [Property("Params file"), DefaultPropertyValue(""),
-     ToolTip("Optional path to params.json from 'hoveraim fit'. When set and present, it overrides the sliders above.")]
+     ToolTip("Optional path to params.json from 'hoveraim fit'. When set, its fitted values replace the smoothing, speed, braking and stream sliders. Prediction and Habit correction always come from here.")]
     public string ParamsFile { get; set; } = "";
 
     private FilterParams Params()
@@ -80,7 +80,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
                 : path;
             try
             {
-                if (File.Exists(path)) p = FilterParams.FromJson(File.ReadAllText(path));
+                if (File.Exists(path)) p = p.WithFitted(FilterParams.FromJson(File.ReadAllText(path)));
             }
             catch
             {

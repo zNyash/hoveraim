@@ -24,6 +24,7 @@ public sealed class AimFilter
     private Vector2 _xLast;
     private Vector2 _pos;          // filtered position
     private Vector2 _vel;          // smoothed velocity, mm/s
+    private Vector2 _posVel;       // velocity of the filtered position itself (used between reports)
     private double _speedPrev;
     private double _accel;         // smoothed d|v|/dt, mm/s²
     private double _travel;
@@ -50,6 +51,7 @@ public sealed class AimFilter
             _started = true;
             _pos = x;
             _vel = Vector2.Zero;
+            _posVel = Vector2.Zero;
             _speedPrev = 0;
             _accel = 0;
             _travel = 0;
@@ -90,10 +92,12 @@ public sealed class AimFilter
         var (axis, coherence) = MotionAxis();
         fcAcross = fc * (1 - _p.StreamSteadiness * k * coherence);
 
+        var posPrev = _pos;
         var d = x - _pos;
         var along = Vector2.Dot(d, axis) * axis;
         var across = d - along;
         _pos += (float)Alpha(fc, dt) * along + (float)Alpha(fcAcross, dt) * across;
+        _posVel = (_pos - posPrev) / (float)dt;
 
         LastCutoffHz = fc;
         LastSpeedMmS = s;
@@ -145,14 +149,26 @@ public sealed class AimFilter
         return Math.Max(zig, steady);
     }
 
-    /// <summary>Position at time T: the filtered position moved on by its own velocity, never more than ~one report interval.</summary>
+    /// <summary>
+    /// Position at time T between reports: the filtered position carried on by its own velocity, for at most
+    /// one report interval, and never past the latest real pen position along the direction of travel.
+    /// </summary>
     public Vector2 Sample(double t)
     {
         if (!_started) return Vector2.Zero;
-        var e = Math.Clamp(t - _tLast, 0, 1.5 * _interval);
-        var outp = _pos + _vel * (float)e;
+        var e = (float)Math.Clamp(t - _tLast, 0, _interval);
+        // below ~10-30 mm/s the "motion" is mostly hover noise: hold instead of extrapolating it
+        var g = (float)Math.Clamp((LastSpeedMmS - 10.0) / 20.0, 0, 1);
+        var outp = _pos + _posVel * (e * g);
+        var sp = _posVel.Length();
+        if (sp > 1e-6f)
+        {
+            var u = _posVel / sp;
+            var past = Vector2.Dot(outp - _xLast, u);
+            if (past > 0) outp -= past * u;
+        }
         if (_p.PredictionEnabled && _p.PredictionMs > 0)
-            outp += _vel * (float)(Math.Clamp(_p.PredictionMs, 0, 10) / 1000.0);
+            outp += _posVel * (float)(Math.Clamp(_p.PredictionMs, 0, 10) / 1000.0);
         return outp;
     }
 }

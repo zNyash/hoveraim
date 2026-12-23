@@ -28,6 +28,20 @@ public sealed record FilterParams
     public double GapResetMs { get; init; } = 25;
     public double OutputHz { get; init; } = 1000;
 
+    /// <summary>
+    /// Takes the fitted values (what `hoveraim fit` tunes) from a params file and keeps the player's own
+    /// controls from the UI: prediction on/off, prediction ms and habit-correction strength.
+    /// </summary>
+    public FilterParams WithFitted(FilterParams fitted) => this with
+    {
+        ShakeSmoothingHz = fitted.ShakeSmoothingHz,
+        SpeedRelease = fitted.SpeedRelease,
+        BrakingWeight = fitted.BrakingWeight,
+        BrakingRefAccel = fitted.BrakingRefAccel,
+        StreamSteadiness = fitted.StreamSteadiness,
+        HabitCurve = fitted.HabitCurve,
+    };
+
     public static FilterParams FromJson(string json) =>
         JsonSerializer.Deserialize<FilterParams>(json) ?? new FilterParams();
 
