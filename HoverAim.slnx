@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/HoverAim.Core/HoverAim.Core.csproj" />
+    <Project Path="src/HoverAim.Plugin/HoverAim.Plugin.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/HoverAim.Core.Tests/HoverAim.Core.Tests.csproj" />

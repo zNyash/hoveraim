@@ -1,0 +1,171 @@
+using System.Threading.Channels;
+
+namespace HoverAim.Core.Log;
+
+/// <summary>
+/// Non-blocking session logger. Append() only enqueues; one background task writes.
+/// A new file starts at the first record and whenever two consecutive records are >= 5 s apart.
+/// Any I/O failure disables logging for good; nothing is ever thrown to the caller.
+/// </summary>
+public sealed class SessionLog : IDisposable
+{
+    public static readonly TimeSpan SessionGap = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(1);
+
+    private readonly string _directory;
+    private readonly Func<LogHeader> _headerFactory;
+    private readonly Func<string, Stream> _openFile;
+    private readonly Channel<LogRecord> _channel;
+    private readonly Task _writerTask;
+    private volatile bool _enabled = true;
+    private long _dropped;
+
+    private LogWriter? _writer;
+    private long _lastTicks;
+    private DateTime _lastFlush = DateTime.UtcNow;
+
+    public SessionLog(string directory, Func<LogHeader> headerFactory,
+        Func<string, Stream>? openFile = null, int capacity = 65536)
+    {
+        _directory = directory;
+        _headerFactory = headerFactory;
+        _openFile = openFile ?? OpenRealFile;
+        _channel = Channel.CreateBounded<LogRecord>(new BoundedChannelOptions(capacity)
+        {
+            FullMode = BoundedChannelFullMode.Wait, // TryWrite then returns false when full (never blocks), so drops are counted
+            SingleReader = true,
+        });
+        _writerTask = Task.Run(WriteLoop);
+    }
+
+    public bool Enabled => _enabled;
+    public long DroppedCount => Interlocked.Read(ref _dropped);
+    public string? CurrentPath { get; private set; }
+
+    public void Append(LogRecord r)
+    {
+        if (!_enabled) return;
+        try
+        {
+            if (!_channel.Writer.TryWrite(r)) Interlocked.Increment(ref _dropped);
+        }
+        catch
+        {
+            // never throw into the tablet pipeline
+        }
+    }
+
+    private async Task WriteLoop()
+    {
+        var reader = _channel.Reader;
+        try
+        {
+            while (true)
+            {
+                while (reader.TryRead(out var r))
+                {
+                    if (_enabled) WriteOne(r);
+                }
+                if (_writer != null && DateTime.UtcNow - _lastFlush >= FlushInterval) FlushNow();
+
+                var wait = reader.WaitToReadAsync().AsTask();
+                var done = await Task.WhenAny(wait, Task.Delay(FlushInterval)).ConfigureAwait(false);
+                if (done == wait && !await wait.ConfigureAwait(false)) break; // channel completed
+            }
+        }
+        catch
+        {
+            _enabled = false;
+        }
+        finally
+        {
+            CloseWriter();
+        }
+    }
+
+    private void WriteOne(in LogRecord r)
+    {
+        try
+        {
+            if (_writer == null || r.UtcTicks - _lastTicks >= SessionGap.Ticks)
+                StartSession(r.UtcTicks);
+            _writer!.Write(r);
+            _lastTicks = r.UtcTicks;
+        }
+        catch
+        {
+            _enabled = false;
+            CloseWriter();
+        }
+    }
+
+    private void StartSession(long firstTicks)
+    {
+        CloseWriter();
+        var name = new DateTime(firstTicks, DateTimeKind.Utc).ToString("yyyy-MM-dd_HHmmss") + ".haim";
+        var path = Path.Combine(_directory, name);
+        var header = _headerFactory() with { StartUtcTicks = firstTicks };
+        var stream = _openFile(path);
+        _writer = new LogWriter(stream, header);
+        CurrentPath = path;
+    }
+
+    private void FlushNow()
+    {
+        try
+        {
+            _writer?.Flush();
+            _lastFlush = DateTime.UtcNow;
+        }
+        catch
+        {
+            _enabled = false;
+            CloseWriter();
+        }
+    }
+
+    private void CloseWriter()
+    {
+        var w = _writer;
+        _writer = null;
+        if (w == null) return;
+        try { w.Dispose(); }
+        catch { _enabled = false; }
+    }
+
+    private static Stream OpenRealFile(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var candidate = path;
+        for (var i = 1; File.Exists(candidate); i++)
+            candidate = Path.Combine(Path.GetDirectoryName(path)!,
+                Path.GetFileNameWithoutExtension(path) + $"-{i}.haim");
+        return new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16);
+    }
+
+    public void Dispose()
+    {
+        _channel.Writer.TryComplete();
+        _writerTask.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    // ---- shared instance (logger + filter write to the same session) ----
+
+    private static readonly object SharedLock = new();
+    private static SessionLog? _shared;
+
+    public static SessionLog? Shared => Volatile.Read(ref _shared);
+
+    public static string DefaultDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".local", "share", "hoveraim", "logs");
+
+    /// <summary>Creates the shared log on first call; later calls return the same instance.</summary>
+    public static SessionLog ConfigureShared(Func<LogHeader> headerFactory)
+    {
+        lock (SharedLock)
+        {
+            return _shared ??= new SessionLog(DefaultDirectory, headerFactory);
+        }
+    }
+}
