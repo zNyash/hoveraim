@@ -98,10 +98,10 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
         var (ux, uy) = UnitsPerMm();
         var mm = _filter.Sample(Now());
         report.Position = new Vector2(mm.X * ux, mm.Y * uy);
+        // Log before emitting: downstream OTD turns this same report into screen pixels in place.
+        if (LogFilteredOutput) LogOutput(report);
         State = report;
         OnEmit();
-
-        if (LogFilteredOutput) LogOutput(report);
     }
 
     private void LogOutput(IDeviceReport report)

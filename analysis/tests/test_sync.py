@@ -41,3 +41,33 @@ def test_match_multiple_plays_in_session(tmp_path):
     pairs = match_plays([log], [r1, r2, old])
     assert sorted(r.name for _, r in pairs) == ["r1.osr", "r2.osr"]
     assert all(l == log for l, _ in pairs)
+
+
+def _with_filtered(log, screen_px: bool):
+    """The filter's output logged alongside the raw pen: in tablet units, or (the pre-fix bug) already in screen px."""
+    from hoveraim.haimlog import OUT_DTYPE
+    from hoveraim.mapping import area_from_header, tablet_to_screen
+    f = np.zeros(len(log.raw), OUT_DTYPE)
+    f["t"] = log.raw["t"] + 0.0005
+    xy = np.column_stack([log.raw["x"], log.raw["y"]])
+    if screen_px:
+        xy = tablet_to_screen(area_from_header(log.header), xy)
+    f["x"], f["y"], f["flags"] = xy[:, 0], xy[:, 1], 128
+    log.filtered = f
+    return log
+
+
+def test_pen_track_reads_filtered_output_logged_in_screen_pixels():
+    from hoveraim.sync import pen_track
+    log, _ = make_play()
+    _, want = pen_track(log)
+    _, got = pen_track(_with_filtered(log, screen_px=True))
+    assert np.allclose(got, want, atol=0.01)
+
+
+def test_pen_track_reads_filtered_output_logged_in_tablet_units():
+    from hoveraim.sync import pen_track
+    log, _ = make_play()
+    _, want = pen_track(log)
+    _, got = pen_track(_with_filtered(log, screen_px=False))
+    assert np.allclose(got, want, atol=0.01)

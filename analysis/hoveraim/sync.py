@@ -57,10 +57,21 @@ def match_plays(log_paths: list[Path], replay_paths: list[Path]) -> list[tuple[P
 
 def pen_track(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
     """What osu! saw: filtered output if the log has it, raw pen otherwise. Returns (t, screen xy)."""
-    src = log.filtered if len(log.filtered) else log.raw
     am = area_from_header(log.header)
-    xy = tablet_to_screen(am, np.column_stack([src["x"], src["y"]]))
-    return src["t"].astype(float), xy
+    raw_t = log.raw["t"].astype(float)
+    raw_xy = tablet_to_screen(am, np.column_stack([log.raw["x"], log.raw["y"]]))
+    if not len(log.filtered) or not len(log.raw):
+        return raw_t, raw_xy
+    f = log.filtered
+    ft = f["t"].astype(float)
+    as_units = tablet_to_screen(am, np.column_stack([f["x"], f["y"]]))
+    as_px = np.column_stack([f["x"], f["y"]]).astype(float)
+    # Plugin builds before the fix logged the filter's output after OTD had already turned it into screen
+    # pixels. Whichever reading lands next to the raw pen is the right one.
+    ref = np.column_stack([np.interp(ft, raw_t, raw_xy[:, 0]), np.interp(ft, raw_t, raw_xy[:, 1])])
+    d_units = np.median(np.linalg.norm(as_units - ref, axis=1))
+    d_px = np.median(np.linalg.norm(as_px - ref, axis=1))
+    return ft, (as_px if d_px < d_units else as_units)
 
 
 def _sample(t: np.ndarray, xy: np.ndarray, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
