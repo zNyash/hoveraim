@@ -124,8 +124,12 @@ def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
     flagged_rows = "".join(f"<li>{html.escape(p.name)}: sync residual {p.sync.residual_osupx:.1f} osu!px</li>"
                            for p in flagged)
     skipped = "".join(f"<li>{html.escape(s)}</li>" for s in res.skipped) or "<li>none</li>"
+    played_on = ", ".join(f"{a['width_mm']:.1f} × {a['height_mm']:.1f} mm ({a['n']} jumps)"
+                          for a in (ia or {}).get("areas", []))
     area = (f"<p>Fitted from {ia['n']} jumps. Overaim factor X {ia['k_x']:+.3f}, Y {ia['k_y']:+.3f}.</p>"
-            f"<p>Suggested area: <b>{ia['width_mm']:.1f} × {ia['height_mm']:.1f} mm</b>.</p>") if ia else \
+            + (f"<p>Played on: {played_on}. Each jump is measured against its own area.</p>"
+               if len(ia.get("areas", [])) > 1 else "")
+            + f"<p>Suggested area: <b>{ia['width_mm']:.1f} × {ia['height_mm']:.1f} mm</b>.</p>") if ia else \
         "<p class=note>No data yet.</p>"
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>HoverAim report</title>
 <style>{CSS}</style></head><body>

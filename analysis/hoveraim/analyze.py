@@ -162,7 +162,7 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None) -> Ana
             res.skipped.append(f"{p.replay_path.name}: measuring failed ({e})")
     res.shake = _merge_shake(shakes)
     if res.good_plays:
-        am = area_from_header(res.good_plays[0].log.header)
+        am = area_from_header(res.good_plays[-1].log.header)  # only for jumps that don't know their area
         res.ideal_area = ideal_area(res.movements, am.tablet_w_mm, am.tablet_h_mm)
     return res
 

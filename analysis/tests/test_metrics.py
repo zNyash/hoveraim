@@ -39,8 +39,9 @@ def test_classification():
     assert _kind(300, 100) == "other"
 
 
-def _mov(dx_mm, ex_mm, dy_mm=0.0, ey_mm=0.0):
-    return Movement(1, "jump", 0.0, dx_mm, dy_mm, 300.0, 0.0, 0.0, ex_mm, ey_mm)
+def _mov(dx_mm, ex_mm, dy_mm=0.0, ey_mm=0.0, area=(float("nan"), float("nan"))):
+    return Movement(1, "jump", 0.0, dx_mm, dy_mm, 300.0, 0.0, 0.0, ex_mm, ey_mm,
+                    area_w_mm=area[0], area_h_mm=area[1])
 
 
 def test_ideal_area_proportional_overaim():
@@ -50,6 +51,19 @@ def test_ideal_area_proportional_overaim():
     assert ia["width_mm"] == pytest.approx(85 * 1.05)
     assert ia["k_y"] == pytest.approx(0.0, abs=1e-9)
     assert ia["n"] == 30
+
+
+def test_ideal_area_uses_the_area_each_jump_was_played_on():
+    # The same hand, played on two areas: on 85 mm it overaims 5%, on 80 mm it overaims 11.5625%.
+    # Both point at the same ideal width, 89.25 mm.
+    k80 = 89.25 / 80 - 1
+    movs = [_mov(d, 0.05 * d, area=(85.0, 58.0)) for d in np.linspace(5, 40, 30)] + \
+           [_mov(d, k80 * d, area=(80.0, 58.0)) for d in np.linspace(5, 40, 30)]
+    ia = ideal_area(movs, area_w_mm=85.0, area_h_mm=58.0)
+    assert ia["width_mm"] == pytest.approx(89.25)
+    assert ia["height_mm"] == pytest.approx(58.0)
+    assert ia["areas"] == [{"width_mm": 85.0, "height_mm": 58.0, "n": 30},
+                           {"width_mm": 80.0, "height_mm": 58.0, "n": 30}]
 
 
 def test_jitter_zero_on_straight_line():
@@ -80,3 +94,15 @@ def test_shake_by_hover_uses_2_unit_buckets():
     s = fine_sync(log, rep, coarse_start(rep))
     bm = Beatmap([HitObject(t, 256, 192, "circle") for t in range(2000, 58000, 400)], 4.0)
     assert set(shake(log, s, bm)["by_hover"]) == {28, 30}
+
+
+def test_report_says_which_areas_the_suggestion_came_from():
+    from hoveraim.analyze import AnalysisResult
+    from hoveraim.report import report_html
+    res = AnalysisResult()
+    res.ideal_area = {"k_x": 0.0, "k_y": 0.0, "width_mm": 84.0, "height_mm": 57.0, "n": 50,
+                      "areas": [{"width_mm": 85.0, "height_mm": 58.0, "n": 30},
+                                {"width_mm": 83.1, "height_mm": 55.9, "n": 20}]}
+    html = report_html(res)
+    assert "85.0 × 58.0 mm (30 jumps)" in html
+    assert "83.1 × 55.9 mm (20 jumps)" in html

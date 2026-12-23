@@ -35,6 +35,8 @@ class Movement:
     err_x_mm: float         # error on the screen x axis in tablet mm, + = overaim in the movement's x direction
     err_y_mm: float
     hover: float = float("nan")  # pen hover distance at the hit time (NaN if the tablet doesn't report it)
+    area_w_mm: float = float("nan")  # tablet area the play was played on (NaN = unknown)
+    area_h_mm: float = float("nan")
 
     @property
     def landing_osupx(self) -> float:
@@ -102,9 +104,11 @@ def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
     movs = movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync),
                           kinds=[o.kind for o in bm.objects])
     if movs:
+        am = area_from_header(log.header)
         hv = hover_at(log, sync.wall_of_song(np.array([times[m.i] for m in movs])))
         for m, h in zip(movs, hv):
             m.hover = float(h)
+            m.area_w_mm, m.area_h_mm = am.tablet_w_mm, am.tablet_h_mm
     return movs
 
 
@@ -243,14 +247,34 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
 
 
 def ideal_area(movs: list[Movement], area_w_mm: float, area_h_mm: float) -> dict:
+    """Suggested area from jump over/underaim. Each jump is measured against the area it was played on
+    (area_w_mm/area_h_mm are only for jumps that don't know theirs); each area's suggestion is weighted
+    by how much jump distance it has."""
     jumps = [m for m in movs if m.kind == "jump"]
 
-    def k(d, e):
-        d, e = np.asarray(d), np.asarray(e)
-        den = float(np.sum(d * d))
-        return float(np.sum(d * e) / den) if den > 0 else 0.0
+    def area_of(m: Movement) -> tuple[float, float]:
+        w = m.area_w_mm if np.isfinite(m.area_w_mm) else area_w_mm
+        h = m.area_h_mm if np.isfinite(m.area_h_mm) else area_h_mm
+        return float(w), float(h)
 
-    kx = k([m.distance_mm_x for m in jumps], [m.err_x_mm for m in jumps])
-    ky = k([m.distance_mm_y for m in jumps], [m.err_y_mm for m in jumps])
-    return {"k_x": kx, "k_y": ky, "width_mm": area_w_mm * (1 + kx), "height_mm": area_h_mm * (1 + ky),
-            "n": len(jumps)}
+    groups: dict[tuple[float, float], list[Movement]] = {}
+    for m in jumps:
+        groups.setdefault(area_of(m), []).append(m)
+
+    def axis(dist, err, size_of):
+        """Pooled overaim factor and the distance-weighted suggested size along one axis."""
+        sw = swk = sws = 0.0
+        for area, ms in groups.items():
+            d = np.array([dist(m) for m in ms])
+            e = np.array([err(m) for m in ms])
+            w = float(np.sum(d * d))
+            if w <= 0:
+                continue
+            k = float(np.sum(d * e) / w)
+            sw, swk, sws = sw + w, swk + w * k, sws + w * size_of(area) * (1 + k)
+        return (swk / sw, sws / sw) if sw > 0 else (0.0, size_of(area_of(jumps[-1])) if jumps else 0.0)
+
+    kx, width = axis(lambda m: m.distance_mm_x, lambda m: m.err_x_mm, lambda a: a[0])
+    ky, height = axis(lambda m: m.distance_mm_y, lambda m: m.err_y_mm, lambda a: a[1])
+    areas = [{"width_mm": a[0], "height_mm": a[1], "n": len(ms)} for a, ms in groups.items()]
+    return {"k_x": kx, "k_y": ky, "width_mm": width, "height_mm": height, "n": len(jumps), "areas": areas}

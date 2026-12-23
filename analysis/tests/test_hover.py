@@ -41,6 +41,14 @@ def test_movements_record_hover_at_hit():
     assert movs and all(m.hover == 20 for m in movs)
 
 
+def test_movements_record_the_area_they_were_played_on():
+    from hoveraim.mapping import area_from_header
+    log, sync, bm = _play_with_dips()
+    am = area_from_header(log.header)
+    movs = movements(log, sync, bm)
+    assert movs and all((m.area_w_mm, m.area_h_mm) == (am.tablet_w_mm, am.tablet_h_mm) for m in movs)
+
+
 def test_report_has_hover_section(tmp_path):
     from hoveraim.analyze import AnalysisResult, Play
     from hoveraim.report import write_report
