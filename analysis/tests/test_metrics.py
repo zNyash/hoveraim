@@ -1,0 +1,74 @@
+import numpy as np
+import pytest
+
+from hoveraim.beatmap import Beatmap, HitObject
+from hoveraim.metrics import Movement, ideal_area, jitter_rms, movements_from, shake
+from hoveraim.sync import coarse_start, fine_sync
+from synth import make_play
+
+MM = np.array([0.1, 0.1])  # mm per osu!px on each axis (test value)
+
+
+def test_along_positive_on_overaim():
+    targets = np.array([[0.0, 0.0], [100.0, 0.0]])
+    cursor = np.array([[0.0, 0.0], [110.0, 3.0]])
+    (m,) = movements_from(targets, np.array([0.0, 300.0]), cursor, radius=36.0, mm_per_osupx=MM)
+    assert m.along == pytest.approx(10)
+    assert m.across == pytest.approx(3)
+    assert m.err_x_mm == pytest.approx(1.0)  # overaim on x is positive
+
+
+def test_overaim_positive_when_moving_left():
+    targets = np.array([[100.0, 0.0], [0.0, 0.0]])
+    cursor = np.array([[100.0, 0.0], [-10.0, 0.0]])
+    (m,) = movements_from(targets, np.array([0.0, 300.0]), cursor, radius=36.0, mm_per_osupx=MM)
+    assert m.along == pytest.approx(10)
+    assert m.err_x_mm == pytest.approx(1.0)
+
+
+def _kind(gap, dist):
+    targets = np.array([[0.0, 0.0], [dist, 0.0]])
+    (m,) = movements_from(targets, np.array([0.0, gap]), targets.copy(), radius=36.0, mm_per_osupx=MM)
+    return m.kind
+
+
+def test_classification():
+    assert _kind(100, 50) == "stream"
+    assert _kind(100, 120) == "spaced_stream"
+    assert _kind(300, 200) == "jump"
+    assert _kind(300, 100) == "other"
+
+
+def _mov(dx_mm, ex_mm, dy_mm=0.0, ey_mm=0.0):
+    return Movement(1, "jump", 0.0, dx_mm, dy_mm, 300.0, 0.0, 0.0, ex_mm, ey_mm)
+
+
+def test_ideal_area_proportional_overaim():
+    movs = [_mov(d, 0.05 * d, dy_mm=d / 2, ey_mm=0.0) for d in np.linspace(5, 40, 30)]
+    ia = ideal_area(movs, area_w_mm=85.0, area_h_mm=58.0)
+    assert ia["k_x"] == pytest.approx(0.05)
+    assert ia["width_mm"] == pytest.approx(85 * 1.05)
+    assert ia["k_y"] == pytest.approx(0.0, abs=1e-9)
+    assert ia["n"] == 30
+
+
+def test_jitter_zero_on_straight_line():
+    t = np.arange(0, 2, 1 / 133)
+    xy = np.column_stack([10 + 30 * t, 5 + 10 * t])
+    assert jitter_rms(t, xy, np.ones(len(t), bool)) < 0.01
+
+
+def test_jitter_measures_noise():
+    rng = np.random.default_rng(1)
+    t = np.arange(0, 5, 1 / 133)
+    xy = np.full((len(t), 2), 50.0) + rng.normal(0, 0.1, (len(t), 2))
+    assert 0.08 < jitter_rms(t, xy, np.ones(len(t), bool)) < 0.2
+
+
+def test_shake_on_synthetic_play_is_small():
+    log, rep = make_play()
+    s = fine_sync(log, rep, coarse_start(rep))
+    bm = Beatmap([HitObject(5000, 256, 192, "circle"), HitObject(9000, 256, 192, "circle")], 4.0)
+    sh = shake(log, s, bm)
+    assert sh["hold"] < 0.05
+    assert sh["by_hover"] == {}
