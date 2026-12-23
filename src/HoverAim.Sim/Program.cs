@@ -3,6 +3,12 @@
 using HoverAim.Core.Filter;
 using HoverAim.Core.Log;
 
+if (args is ["--defaults"])
+{
+    Console.WriteLine(new FilterParams().ToJson());
+    return 0;
+}
+
 var opts = new Dictionary<string, string>();
 for (var i = 0; i + 1 < args.Length; i += 2) opts[args[i].TrimStart('-')] = args[i + 1];
 if (!opts.ContainsKey("log") || !opts.ContainsKey("out"))

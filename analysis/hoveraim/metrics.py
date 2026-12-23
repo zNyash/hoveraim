@@ -103,11 +103,8 @@ def jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.sum((xy_mm[valid] - sm[valid]) ** 2, axis=1))))
 
 
-def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
-    am = area_from_header(log.header)
-    raw = log.raw
-    t = raw["t"].astype(float)
-    mm = np.column_stack([raw["x"] / am.units_per_mm_x, raw["y"] / am.units_per_mm_y])
+def hold_stream_masks(t: np.ndarray, sync: PlaySync, bm: Beatmap) -> tuple[np.ndarray, np.ndarray]:
+    """Samples (by wall time t) inside hold windows (around isolated circles) and inside stream runs."""
     times = np.array([o.time_ms for o in bm.objects]) if bm.objects else np.zeros(0)
     hold = np.zeros(len(t), bool)
     stream = np.zeros(len(t), bool)
@@ -122,6 +119,15 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
             if classify(nxt, float(np.hypot(n.x - o.x, n.y - o.y)), diameter) == "stream":
                 w0, w1 = sync.wall_of_song([o.time_ms, n.time_ms])
                 stream |= (t >= w0) & (t <= w1)
+    return hold, stream
+
+
+def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
+    am = area_from_header(log.header)
+    raw = log.raw
+    t = raw["t"].astype(float)
+    mm = np.column_stack([raw["x"] / am.units_per_mm_x, raw["y"] / am.units_per_mm_y])
+    hold, stream = hold_stream_masks(t, sync, bm)
     by_hover = {}
     known = raw["hover"] != 255
     for b in np.unique(raw["hover"][known] // 8):

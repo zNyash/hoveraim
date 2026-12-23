@@ -116,3 +116,27 @@ def write_report(res: AnalysisResult, out_path: Path, extra_sections: str = "") 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(report_html(res, extra_sections), encoding="utf-8")
     return out_path
+
+
+SLIDERS = [("ShakeSmoothingHz", "Shake smoothing (Hz)"), ("SpeedRelease", "Speed release"),
+           ("BrakingWeight", "Braking weight"), ("StreamSteadiness", "Stream steadiness")]
+METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Shake left in streams (mm)"),
+           ("lag_fast_ms", "Added lag, fast moves (ms, max 2)"), ("lag_slow_ms", "Added lag, slow moves (ms, max 8)"),
+           ("stop_error_osupx", "Stop distance from circle centre (osu!px)")]
+
+
+def fitted_section(base: dict, fitted: dict, before: dict, after: dict, params_path) -> str:
+    def f(v):
+        return "–" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.3f}"
+    sl = "".join(f"<tr><td>{label}</td><td>{f(base.get(k))}</td><td><b>{f(fitted.get(k))}</b></td></tr>"
+                 for k, label in SLIDERS)
+    mt = "".join(f"<tr><td>{label}</td><td>{f(before.get(k))}</td><td><b>{f(after.get(k))}</b></td></tr>"
+                 for k, label in METRICS)
+    curve = ", ".join(f"{p['TravelMm']:.0f} mm → ×{p['Multiplier']:.2f}" for p in fitted.get("HabitCurve", []))
+    return f"""<h2>Fitted values</h2>
+<p>Load them in OTD: HoverAim Filter → <b>Params file</b> = <code>{html.escape(str(params_path))}</code>.
+Habit correction and prediction are never changed by fitting.</p>
+<table><tr><th>Slider</th><th>Default</th><th>Fitted</th></tr>{sl}</table>
+<h3>Simulated on your logged plays</h3>
+<table><tr><th>Measure</th><th>Default</th><th>Fitted</th></tr>{mt}</table>
+<p>Habit curve (used only if you raise Habit correction): {html.escape(curve)}</p>"""

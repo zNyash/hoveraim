@@ -1,0 +1,76 @@
+import numpy as np
+import pytest
+
+from hoveraim.fit import BASE_DEFAULTS, fit, fit_habit_curve, stop_errors
+from hoveraim.metrics import Movement
+
+
+def _mock_eval(calls):
+    def evaluate(params):
+        calls.append(dict(params))
+        hz = params["ShakeSmoothingHz"]
+        return {"jitter_hold_mm": hz, "jitter_stream_mm": 0.0, "stop_error_osupx": 0.0,
+                "lag_fast_ms": 1.0, "lag_slow_ms": 9.0 if hz < 2.0 else 5.0}
+    return evaluate
+
+
+def test_fit_rejects_sets_over_lag_budget():
+    calls = []
+    fitted, before, after = fit([], dict(BASE_DEFAULTS), evaluate=_mock_eval(calls))
+    assert fitted["ShakeSmoothingHz"] >= 2.0
+    assert after["lag_slow_ms"] <= 8.0
+    assert any(c["ShakeSmoothingHz"] < 2.0 for c in calls)  # it did try lower values
+
+
+def test_fit_never_touches_habit_strength_or_prediction():
+    fitted, _, _ = fit([], dict(BASE_DEFAULTS), evaluate=_mock_eval([]))
+    assert fitted["HabitStrength"] == 0
+    assert fitted["PredictionEnabled"] is False
+    assert fitted["PredictionMs"] == 0
+
+
+def test_score_stop_error():
+    # cursor slows to a stop 5 osu!px past the circle centre at the hit time
+    t = np.arange(0, 1000, 1.0)
+    target = np.array([300.0, 200.0])
+    x = np.where(t < 500, 100 + 205 * (1 - np.exp(-(t / 100))), 305.0)
+    cursor = np.column_stack([x, np.full_like(t, 200.0)])
+    errs = stop_errors(t, cursor, np.array([target]), np.array([500.0]))
+    assert errs[0] == pytest.approx(5.0, abs=0.5)
+
+
+def _jump(dist_mm, along):
+    return Movement(1, "jump", 100.0, dist_mm, 0.0, 300.0, along, 0.0, 0.0, 0.0)
+
+
+def test_habit_curve_heavier_where_overaiming():
+    movs = [_jump(10, 0.0)] * 20 + [_jump(120, 8.0)] * 20
+    curve = fit_habit_curve(movs)
+    short = next(p for p in curve if p["TravelMm"] < 25)
+    long = next(p for p in curve if p["TravelMm"] > 100)
+    assert short["Multiplier"] == pytest.approx(1.0)
+    assert long["Multiplier"] > 1.0
+
+
+def test_base_defaults_match_csharp():
+    from hoveraim.fit import DEFAULT_SIM, sim_defaults
+    if not DEFAULT_SIM.exists():
+        pytest.skip("HoverAim.Sim not built (dotnet build -c Release)")
+    cs = sim_defaults()
+    assert cs.keys() == BASE_DEFAULTS.keys()
+    for k, v in BASE_DEFAULTS.items():
+        assert cs[k] == (pytest.approx(v) if isinstance(v, float) else v), k
+
+
+def test_evaluator_scores_synthetic_play_with_real_sim(tmp_path):
+    from hoveraim.fit import DEFAULT_SIM, make_evaluator
+    if not DEFAULT_SIM.exists():
+        pytest.skip("HoverAim.Sim not built")
+    from test_cli import _osu_dir
+    from hoveraim.cli import analyze
+    res = analyze(*_osu_dir(tmp_path))
+    m = make_evaluator(res.good_plays)(dict(BASE_DEFAULTS))
+    # the synthetic path peaks near 60 mm/s: no jump-speed samples, slow lag must meet its budget
+    assert np.isnan(m["lag_fast_ms"])
+    assert 0 < m["lag_slow_ms"] <= 8.0
+    assert np.isfinite(m["jitter_hold_mm"])
