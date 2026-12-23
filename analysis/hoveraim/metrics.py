@@ -14,6 +14,7 @@ from .sync import PlaySync, _sample
 STREAM_GAP_MS = 120.0
 HOLD_WINDOW_MS = 60.0
 HOLD_MIN_NEXT_MS = 250.0
+HOVER_BUCKET = 2
 SMOOTH_WINDOW_S = 0.035   # local quadratic fit window for shake
 AXIS_WINDOW_S = 0.10      # motion-axis averaging window
 STILL_MAX_MM_S = 15.0
@@ -191,10 +192,10 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
     hold &= still_mask(t, mm)
     by_hover = {}
     known = raw["hover"] != 255
-    for b in np.unique(raw["hover"][known] // 8):
-        m = known & (raw["hover"] // 8 == b) & (hold | stream)
+    for b in np.unique(raw["hover"][known] // HOVER_BUCKET):
+        m = known & (raw["hover"] // HOVER_BUCKET == b) & (hold | stream)
         if m.sum() >= 20:
-            by_hover[int(b) * 8] = jitter_rms(t, mm, m)
+            by_hover[int(b) * HOVER_BUCKET] = jitter_rms(t, mm, m)
     return {"hold": jitter_rms(t, mm, hold), "stream": across_jitter_rms(t, mm, stream), "by_hover": by_hover}
 
 

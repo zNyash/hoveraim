@@ -81,7 +81,7 @@ def _fmt(v: float, unit="mm") -> str:
 def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
     good, flagged = res.good_plays, [p for p in res.plays if not p.sync.ok]
     sh, ia = res.shake, res.ideal_area
-    hover = "".join(f"<tr><td>{k}–{k + 7}</td><td>{_fmt(v)}</td></tr>" for k, v in sh.get("by_hover", {}).items()) \
+    hover = "".join(f"<tr><td>{k}–{k + 1}</td><td>{_fmt(v)}</td></tr>" for k, v in sh.get("by_hover", {}).items()) \
         or "<tr><td colspan=2 class=note>Tablet does not report hover height.</td></tr>"
     flagged_rows = "".join(f"<li>{html.escape(p.replay_path.name)}: sync residual {p.sync.residual_osupx:.1f} osu!px</li>"
                            for p in flagged)

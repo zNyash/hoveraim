@@ -72,3 +72,11 @@ def test_shake_on_synthetic_play_is_small():
     sh = shake(log, s, bm)
     assert sh["hold"] < 0.05
     assert sh["by_hover"] == {}
+
+
+def test_shake_by_hover_uses_2_unit_buckets():
+    log, rep = make_play()
+    log.raw["hover"] = np.where(np.arange(len(log.raw)) % 2 == 0, 28, 31)
+    s = fine_sync(log, rep, coarse_start(rep))
+    bm = Beatmap([HitObject(t, 256, 192, "circle") for t in range(2000, 58000, 400)], 4.0)
+    assert set(shake(log, s, bm)["by_hover"]) == {28, 30}
