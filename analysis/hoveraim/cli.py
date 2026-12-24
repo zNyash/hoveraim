@@ -28,6 +28,10 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS, help="where the habit curve is saved")
     f.add_argument("--sim", type=Path, default=None)
+    f.add_argument("--fits-dir", type=Path, default=None, help="where every fit is saved (default ~/.local/share/hoveraim/fits)")
+    ps = sub.add_parser("presets", help="show the latest fit's presets again, without fitting")
+    ps.add_argument("--all", action="store_true", help="one line per saved fit, oldest first")
+    ps.add_argument("--fits-dir", type=Path, default=None, help="where fits are saved (default ~/.local/share/hoveraim/fits)")
     rec = sub.add_parser("record", help="start tosu if it isn't running, then record play state so failed plays count too")
     rec.add_argument("--url", default=None, help="tosu websocket (default ws://127.0.0.1:24050/websocket/v2)")
     rec.add_argument("--out", type=Path, default=None, help="folder for tosu-YYYY-MM-DD.jsonl")
@@ -48,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
                                    launch=not args.no_tosu, tosu=args.tosu)
     elif args.cmd == "fit":
         return _fit(args)
+    elif args.cmd == "presets":
+        return _presets(args)
     return 0
 
 
@@ -82,6 +88,31 @@ def format_presets(presets: dict) -> str:
     return "\n".join(lines)
 
 
+def _preset_values(params: dict | None) -> str:
+    if params is None:
+        return "–"
+    return "/".join(fmt.format(params[k]) if isinstance(params.get(k), (int, float)) else "–"
+                    for k, _, fmt in PRESET_ROWS)
+
+
+def _presets(args) -> int:
+    from .history import DEFAULT_FITS, as_presets, load_fits, when_label
+
+    fits = load_fits(args.fits_dir or DEFAULT_FITS)
+    if not fits:
+        print("No fits yet: run hoveraim fit first.")
+        return 0
+    if args.all:
+        for f in fits:
+            cells = "  ".join(f"{name} {_preset_values(p)}" for name, (p, _) in as_presets(f).items())
+            print(f"{when_label(f)}  {len(f.get('plays') or [])} plays  {cells}")
+        return 0
+    f = fits[-1]
+    print(f"Fit from {when_label(f)} on {len(f.get('plays') or [])} plays:\n")
+    print(format_presets(as_presets(f)))
+    return 0
+
+
 def _fit(args) -> int:
     import json
 
@@ -106,6 +137,13 @@ def _fit(args) -> int:
     print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
     print(format_presets(presets))
     print(f"\nHabit curve saved to {args.params_out} (the filter loads it on its own, next time OTD applies settings). Report: {out}")
+    from datetime import datetime
+
+    from .history import DEFAULT_FITS, save_fit
+    from .playrecord import play_key
+    saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, curve, [play_key(p) for p in res.good_plays], out,
+                     datetime.now())
+    print(f"Fit saved to {saved} (see it again any time with: hoveraim presets)")
     return 0
 
 

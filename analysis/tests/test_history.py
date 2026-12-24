@@ -1,0 +1,85 @@
+import json
+from datetime import datetime
+
+import hoveraim.cli as cli
+from hoveraim.history import fit_version, load_fits, save_fit
+from test_cli import _presets
+
+CURVE = [{"TravelMm": 12.5, "Multiplier": 0.5}]
+
+
+def _save(d, when, presets=None, report=None):
+    return save_fit(d, presets or _presets(), CURVE, ["a.osr", "tosu:x@1"], report, when)
+
+
+def test_save_load_round_trip(tmp_path):
+    pr = _presets()
+    pr["responsive"] = (None, {})
+    pr["stable"][1]["lag_fast_ms"] = float("nan")
+    rep = tmp_path / "report.html"
+    rep.write_text("<html>r</html>")
+    p = _save(tmp_path / "fits", datetime(2026, 12, 24, 14, 3, 9), pr, rep)
+    assert p.name == "2026-12-24_140309.json"
+    assert p.with_suffix(".html").read_text() == "<html>r</html>"
+    raw = json.loads(p.read_text())  # strict JSON: no NaN tokens
+    assert set(raw) >= {"when", "version", "plays", "presets", "habit_curve"}
+    (f,) = load_fits(tmp_path / "fits")
+    assert f["when"] == "2026-12-24T14:03:09"
+    assert f["plays"] == ["a.osr", "tosu:x@1"]
+    assert f["presets"]["responsive"] is None
+    assert f["presets"]["balanced"]["params"]["ShakeSmoothingHz"] == 7.0
+    assert f["presets"]["stable"]["metrics"]["lag_fast_ms"] is None
+    assert f["habit_curve"] == CURVE
+
+
+def test_load_in_time_order_and_skips_junk(tmp_path):
+    d = tmp_path / "fits"
+    _save(d, datetime(2026, 12, 25, 9, 0, 0))
+    _save(d, datetime(2026, 12, 24, 9, 0, 0))
+    (d / "broken.json").write_text("{not json")
+    assert [f["when"] for f in load_fits(d)] == ["2026-12-24T09:00:00", "2026-12-25T09:00:00"]
+    assert load_fits(tmp_path / "missing") == []
+
+
+def test_same_second_does_not_overwrite(tmp_path):
+    d = tmp_path / "fits"
+    a = _save(d, datetime(2026, 12, 24, 9, 0, 0))
+    b = _save(d, datetime(2026, 12, 24, 9, 0, 0))
+    assert a != b and len(load_fits(d)) == 2
+
+
+def test_fit_version_is_a_string():
+    assert isinstance(fit_version(), str) and fit_version()
+
+
+def test_presets_prints_latest(tmp_path, capsys):
+    d = tmp_path / "fits"
+    _save(d, datetime(2026, 12, 24, 9, 0, 0))
+    pr = _presets()
+    pr["balanced"] = (dict(pr["balanced"][0], ShakeSmoothingHz=4.5), pr["balanced"][1])
+    _save(d, datetime(2026, 12, 25, 10, 30, 0), pr)
+    assert cli.main(["presets", "--fits-dir", str(d)]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == "Fit from 2026-12-25 10:30 on 2 plays:"
+    assert "4.5" in out and "Shake smoothing" in out
+
+
+def test_presets_all_one_line_per_fit(tmp_path, capsys):
+    d = tmp_path / "fits"
+    _save(d, datetime(2026, 12, 24, 9, 0, 0))
+    pr = _presets()
+    pr["responsive"] = (None, {})
+    _save(d, datetime(2026, 12, 25, 10, 30, 0), pr)
+    assert cli.main(["presets", "--all", "--fits-dir", str(d)]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("2026-12-24 09:00  2 plays  responsive 8.2/0.90/0.00/0.00")
+    assert "stable 6.0/0.20/0.00/0.00" in lines[0]
+    assert "responsive –" in lines[1]
+
+
+def test_presets_without_fits(tmp_path, capsys):
+    assert cli.main(["presets", "--fits-dir", str(tmp_path / "none")]) == 0
+    assert capsys.readouterr().out.strip() == "No fits yet: run hoveraim fit first."
+    assert cli.main(["presets", "--all", "--fits-dir", str(tmp_path / "none")]) == 0
+    assert capsys.readouterr().out.strip() == "No fits yet: run hoveraim fit first."

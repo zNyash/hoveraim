@@ -171,10 +171,16 @@ def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monke
     monkeypatch.setattr(fit_mod, "fit_presets", lambda plays, base, sim_path=None: _presets())
     out = tmp_path / "params.json"
     rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
-                   "--out", str(tmp_path / "r.html"), "--params-out", str(out)])
+                   "--out", str(tmp_path / "r.html"), "--params-out", str(out), "--fits-dir", str(tmp_path / "fits")])
     if rc == 1 and "not found" in capsys.readouterr().out:
         import pytest
         pytest.skip("HoverAim.Sim not built")
     assert rc == 0
     assert set(json.loads(out.read_text())) == {"HabitCurve"}
-    assert "next time OTD applies settings" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    assert "next time OTD applies settings" in printed
+    saved = list((tmp_path / "fits").glob("*.json"))
+    assert len(saved) == 1 and saved[0].with_suffix(".html").is_file()
+    assert str(saved[0]) in printed
+    (key,) = json.loads(saved[0].read_text())["plays"]
+    assert key.endswith(".osr") and (osu / "Data" / "r" / key).is_file()
