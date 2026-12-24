@@ -45,8 +45,8 @@ def _run(*answers, dispatch=None, opened=None):
     return rc, d
 
 
-@pytest.mark.parametrize("choice,argv", [("1", ["doctor"]), ("2", ["record"]), ("3", ["fit"]),
-                                         ("4", ["presets"]), ("5", ["progress"]), ("6", ["--help"])])
+@pytest.mark.parametrize("choice,argv", [("1", ["doctor"]), ("2", ["set-osu"]), ("3", ["record"]), ("4", ["fit"]),
+                                         ("5", ["presets"]), ("6", ["progress"]), ("7", ["--help"])])
 def test_each_choice_runs_its_command(choice, argv, capsys):
     rc, d = _run(choice, "", "q")
     assert rc == 0
@@ -58,7 +58,7 @@ def test_header_shows_version_and_all_choices(capsys):
     _run("q")
     out = capsys.readouterr().out
     assert f"HoverAim {hoveraim.__version__}" in out
-    for label in ("Check setup (doctor)", "Record while playing (record)", "Fit presets (fit)",
+    for label in ("Check setup (doctor)", "Set osu! folder (set-osu)", "Record while playing (record)", "Fit presets (fit)",
                   "Show saved presets (presets)", "Progress report (progress)", "Help (all commands)", "Quit"):
         assert label in out
 
@@ -70,11 +70,11 @@ def test_quit_words(word):
 
 
 def test_invalid_input_reprompts(capsys):
-    rc, d = _run("7", "", "banana", "4", "", "q")
+    rc, d = _run("8", "", "banana", "5", "", "q")
     assert d.calls == [["presets"]]
     out = capsys.readouterr().out
     assert out.count("Choose") >= 5
-    assert "Type a number from 1 to 6, or q to quit." in out
+    assert "Type a number from 1 to 7, or q to quit." in out
 
 
 def test_exception_inside_a_command_returns_to_the_menu(capsys):
@@ -86,18 +86,18 @@ def test_exception_inside_a_command_returns_to_the_menu(capsys):
 
 
 def test_system_exit_inside_a_command_returns_to_the_menu(capsys):
-    rc, d = _run("6", "", "1", "", "q", dispatch=Dispatch(SystemExit(2)))
+    rc, d = _run("7", "", "1", "", "q", dispatch=Dispatch(SystemExit(2)))
     assert rc == 0 and len(d.calls) == 2
 
 
 def test_ctrl_c_inside_a_command_returns_to_the_menu(capsys):
-    rc, d = _run("2", "", "q", dispatch=Dispatch(KeyboardInterrupt()))
+    rc, d = _run("3", "", "q", dispatch=Dispatch(KeyboardInterrupt()))
     assert rc == 0 and d.calls == [["record"]]
     assert "Stopped" in capsys.readouterr().out
 
 
 def test_nonzero_exit_code_is_shown(capsys):
-    _run("3", "", "q", dispatch=Dispatch(1))
+    _run("4", "", "q", dispatch=Dispatch(1))
     assert "exit code 1" in capsys.readouterr().out
 
 
@@ -121,7 +121,7 @@ def test_fit_and_progress_open_the_new_report(tmp_path, monkeypatch, capsys):
         {"fit": report, "progress": progress}[argv[0]].write_text("<html>")
         return 0
     opened = []
-    _run("3", "", "5", "", "q", dispatch=writes, opened=opened)
+    _run("4", "", "6", "", "q", dispatch=writes, opened=opened)
     assert opened == [report, progress]
     assert str(report) in capsys.readouterr().out
 
@@ -131,7 +131,7 @@ def test_report_not_opened_when_the_command_did_not_write_it(tmp_path, monkeypat
     report.write_text("old")
     monkeypatch.setattr(cli, "DEFAULT_REPORT", report)
     opened = []
-    _run("3", "", "q", dispatch=Dispatch(1), opened=opened)
+    _run("4", "", "q", dispatch=Dispatch(1), opened=opened)
     assert opened == []
 
 
@@ -181,4 +181,4 @@ def test_version_flag(capsys):
 
 def test_version_matches_pyproject():
     text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-    assert re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1) == hoveraim.__version__ == "0.1.1"
+    assert re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1) == hoveraim.__version__ == "0.1.2"

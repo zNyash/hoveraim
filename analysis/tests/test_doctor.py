@@ -153,3 +153,26 @@ def test_cli_output_survives_a_console_that_cannot_print_ticks(monkeypatch):
     stream.flush()
     assert raw.getvalue()  # printed something, no UnicodeEncodeError
 
+
+
+def test_osu_check_says_where_it_was_found(tmp_path):
+    kw = _setup(tmp_path, settings=ALL_ON, sim_body=False)
+    c = _by_name(run_checks(**kw))["osu! folder"]
+    assert c.ok is True and "found on its own" in c.detail
+    remembered = tmp_path / "elsewhere" / "osu!"
+    remembered.mkdir(parents=True)
+    (remembered / "osu!.db").write_bytes(b"x")
+    paths.save_osu_dir(remembered, env=kw["env"])
+    c = _by_name(run_checks(**kw))["osu! folder"]
+    assert c.ok is True and str(remembered) in c.detail and "remembered" in c.detail
+
+
+def test_osu_check_missing_points_to_set_osu(tmp_path):
+    kw = _setup(tmp_path, settings=ALL_ON, osu=False, sim_body=False)
+    c = _by_name(run_checks(**kw))["osu! folder"]
+    assert c.ok is False and "hoveraim set-osu" in c.detail
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    paths.save_osu_dir(gone, env=kw["env"])
+    c = _by_name(run_checks(**kw))["osu! folder"]
+    assert c.ok is False and f"remembered folder {gone} has no osu!.db" in c.detail

@@ -13,13 +13,15 @@ from . import __version__
 
 CHOICES = [
     ("1", "Check setup (doctor)", ["doctor"]),
-    ("2", "Record while playing (record)", ["record"]),
-    ("3", "Fit presets (fit)", ["fit"]),
-    ("4", "Show saved presets (presets)", ["presets"]),
-    ("5", "Progress report (progress)", ["progress"]),
-    ("6", "Help (all commands)", ["--help"]),
+    ("2", "Set osu! folder (set-osu)", ["set-osu"]),
+    ("3", "Record while playing (record)", ["record"]),
+    ("4", "Fit presets (fit)", ["fit"]),
+    ("5", "Show saved presets (presets)", ["presets"]),
+    ("6", "Progress report (progress)", ["progress"]),
+    ("7", "Help (all commands)", ["--help"]),
 ]
 QUIT = {"q", "quit", "exit"}
+running = False  # True while the menu is up: commands may then ask the player things (like the osu! folder)
 
 
 class _Quit(Exception):
@@ -89,7 +91,9 @@ def run_menu(dispatch: Callable[[list[str]], int] | None = None, input_fn: Calla
     """Shows the menu until the player quits (q, Ctrl+C or end of input at a prompt). Returns 0."""
     if dispatch is None:
         from .cli import main as dispatch
+    global running
     choices = {key: argv for key, _, argv in CHOICES}
+    was, running = running, True
     try:
         _print_menu()
         while True:
@@ -97,7 +101,7 @@ def run_menu(dispatch: Callable[[list[str]], int] | None = None, input_fn: Calla
             if answer in QUIT:
                 return 0
             if answer not in choices:
-                print("Type a number from 1 to 6, or q to quit.")
+                print(f"Type a number from 1 to {len(CHOICES)}, or q to quit.")
                 continue
             _run_one(list(choices[answer]), dispatch, open_report)
             _ask(input_fn, "\nPress Enter to return to the menu ")
@@ -105,3 +109,5 @@ def run_menu(dispatch: Callable[[list[str]], int] | None = None, input_fn: Calla
     except _Quit:
         print()
         return 0
+    finally:
+        running = was

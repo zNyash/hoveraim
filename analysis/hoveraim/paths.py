@@ -8,6 +8,7 @@ ask for the other OS. On the running OS they return a Path; for the other OS a p
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -167,7 +168,83 @@ def find_osu_dir(candidates: list | None = None, **kw) -> Path | None:
 def osu_not_found_message(candidates: list) -> str:
     looked = "\n".join(f"  {c}" for c in candidates)
     return ("osu! not found: no osu!.db in any of these folders:\n" + looked +
-            "\nPass your osu! folder (the one with osu!.db in it) with --osu, for example: --osu \"/path/to/osu!\"")
+            "\nPass your osu! folder (the one with osu!.db in it) with --osu, for example: --osu \"/path/to/osu!\""
+            "\nor save it once with: hoveraim set-osu \"/path/to/osu!\"")
+
+
+def _has_db(d) -> bool:
+    try:
+        return (Path(d) / "osu!.db").is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def osu_dir_from_choice(chosen) -> Path | None:
+    """The osu! folder for a folder the player chose: the folder itself, the one above it (they picked Songs or
+    Replays), the osu! folder inside it (they picked the folder above), or the exe's folder. None if no osu!.db."""
+    p = Path(chosen)
+    try:
+        if p.is_file():
+            p = p.parent
+    except OSError:
+        return None
+    for c in (p, p.parent, p / "osu!"):
+        if _has_db(c):
+            return c
+    return None
+
+
+# ---------- settings.json: the remembered osu! folder ----------
+
+def settings_path(env: Mapping[str, str] | None = None, platform: str | None = None):
+    return data_dir(env, platform) / "settings.json"
+
+
+def load_settings(env: Mapping[str, str] | None = None, platform: str | None = None) -> dict:
+    """HoverAim's own settings; {} when there are none or the file can't be read."""
+    try:
+        data = json.loads(Path(str(settings_path(env, platform))).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_osu_dir(folder, env: Mapping[str, str] | None = None, platform: str | None = None) -> Path:
+    """Remembers `folder` as the osu! folder, keeping any other settings. Returns the settings file."""
+    f = Path(str(settings_path(env, platform)))
+    data = load_settings(env, platform)
+    data["osu_dir"] = str(folder)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
+    return f
+
+
+def remembered_osu_value(env: Mapping[str, str] | None = None, platform: str | None = None) -> str | None:
+    v = load_settings(env, platform).get("osu_dir")
+    return v if isinstance(v, str) and v.strip() else None
+
+
+def remembered_osu_dir(env: Mapping[str, str] | None = None, platform: str | None = None) -> Path | None:
+    """The remembered osu! folder, if it still holds osu!.db."""
+    v = remembered_osu_value(env, platform)
+    return Path(v) if v and _has_db(v) else None
+
+
+def locate_osu(flag=None, candidates: list | None = None, env: Mapping[str, str] | None = None,
+               platform: str | None = None) -> tuple[Path | None, str]:
+    """(osu! folder, where it came from): --osu first, then the remembered folder, then the usual places.
+    The source is "--osu", "remembered" or "auto"; (None, "") when nothing was found."""
+    if flag is not None:
+        return Path(flag), "--osu"
+    rem = remembered_osu_dir(env, platform)
+    if rem is not None:
+        return rem, "remembered"
+    if candidates is None:
+        candidates = osu_candidates(env=env, platform=platform)
+    found = find_osu_dir(candidates)
+    return (found, "auto") if found is not None else (None, "")
 
 
 # ---------- tosu ----------
@@ -228,5 +305,6 @@ def process_priority(pid: int = 0):
 
 
 __all__ = ["data_dir", "otd_config_dir", "otd_settings", "otd_plugin_dir", "osu_candidates", "find_osu_dir",
-           "osu_dir_from_command", "osu_not_found_message", "tosu_candidates", "default_tosu", "lower_priority",
+           "osu_dir_from_command", "osu_not_found_message", "osu_dir_from_choice", "settings_path", "load_settings",
+           "save_osu_dir", "remembered_osu_dir", "remembered_osu_value", "locate_osu", "tosu_candidates", "default_tosu", "lower_priority",
            "below_normal_kwargs", "process_priority", "is_windows"]

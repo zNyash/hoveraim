@@ -110,3 +110,12 @@ def write_osudb(path: Path, maps: list[tuple[str, str, str]], version: int = 202
     b += struct.pack("<i", 0)
     path.write_bytes(bytes(b))
     return path
+
+
+@pytest.fixture(autouse=True)
+def _own_data_dir(tmp_path_factory, monkeypatch):
+    """Every test gets its own HoverAim data folder, so a remembered osu! folder on this PC never leaks in."""
+    d = tmp_path_factory.mktemp("hoveraim-data")
+    monkeypatch.setenv("XDG_DATA_HOME", str(d))
+    monkeypatch.setenv("LOCALAPPDATA", str(d))
+    return d

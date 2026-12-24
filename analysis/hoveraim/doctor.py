@@ -75,12 +75,19 @@ def _check_enabled(data, path: str, label: str, plugin_name: str, extra: str) ->
     return Check(label, False, f"{plugin_name} {what}: in OTD, Filters, enable {plugin_name}, then Save and Apply{extra}")
 
 
-def _check_osu(candidates: list) -> Check:
-    found = paths.find_osu_dir(candidates)
+OSU_SOURCES = {"remembered": "remembered; change it with hoveraim set-osu", "auto": "found on its own",
+               "--osu": "from --osu"}
+
+
+def _check_osu(candidates: list, env=None, platform=None) -> Check:
+    found, source = paths.locate_osu(None, candidates=candidates, env=env, platform=platform)
     if found is not None:
-        return Check("osu! folder", True, str(found))
+        return Check("osu! folder", True, f"{found} ({OSU_SOURCES.get(source, source)})")
     looked = ", ".join(str(c) for c in candidates) or "nowhere to look"
-    return Check("osu! folder", False, f"no osu!.db found (looked in: {looked}); pass your osu! folder with --osu")
+    stale = paths.remembered_osu_value(env, platform)
+    gone = f"the remembered folder {stale} has no osu!.db any more; " if stale else ""
+    return Check("osu! folder", False, f"{gone}no osu!.db found (looked in: {looked}); run hoveraim set-osu to pick "
+                                       "your osu! folder (or pass it with --osu)")
 
 
 def _check_sim(sim: Path | None) -> Check:
@@ -164,7 +171,7 @@ def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = N
         _safe("Logger enabled", _check_enabled, data, LOGGER_PATH, "Logger enabled", "HoverAim Logger",
               " (it must be on: tuning reads its logs)"),
         _safe("Filter enabled", _check_enabled, data, FILTER_PATH, "Filter enabled", "HoverAim Filter", ""),
-        _safe("osu! folder", _check_osu, osu_candidates),
+        _safe("osu! folder", _check_osu, osu_candidates, env, platform),
         _safe("Simulator runs", _check_sim, sim),
         _safe("Logs present", _check_logs, Path(logs_dir)),
         _safe("tosu found", _check_tosu, tosu_candidates),

@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("menu", help="the numbered menu (what you get when you double-click hoveraim)")
     sub.add_parser("doctor", help="check your setup: OTD, the plugin, osu!, the simulator, logs, tosu")
+    so = sub.add_parser("set-osu", help="remember your osu! folder (with no folder given, a window opens to pick it)")
+    so.add_argument("path", nargs="?", type=Path, default=None, help="your osu! folder, the one with osu!.db in it")
     a = sub.add_parser("analyze", help="sync logs to replays and write the HTML report")
     a.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
     a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
@@ -88,9 +90,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "doctor":
         from . import doctor
         return doctor.print_checks(doctor.run_checks())
+    if args.cmd == "set-osu":
+        return _set_osu(args.path)
     if args.cmd in ("analyze", "fit", "progress") and args.osu is None:
         cands = paths.osu_candidates()
-        args.osu = paths.find_osu_dir(cands)
+        args.osu, _ = paths.locate_osu(None, candidates=cands)
+        if args.osu is None and _interactive():
+            from . import picker
+            args.osu = picker.ask_osu_dir()
         if args.osu is None:
             print(paths.osu_not_found_message(cands))
             return 1
@@ -113,6 +120,41 @@ def main(argv: list[str] | None = None) -> int:
         return _presets(args)
     elif args.cmd == "progress":
         return _progress(args)
+    return 0
+
+
+def _interactive() -> bool:
+    """Someone is there to answer: a terminal, or the numbered menu."""
+    from . import menu
+    if menu.running:
+        return True
+    try:
+        return bool(sys.stdin is not None and sys.stdin.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _set_osu(path: Path | None) -> int:
+    from . import picker
+    if path is not None:
+        found = paths.osu_dir_from_choice(path)
+        if found is None:
+            print(f"No osu!.db in {path} (or the folder above it): that isn't your osu! folder. "
+                  "It's the folder with osu!.exe, Songs and Replays in it.")
+            return 1
+        paths.save_osu_dir(found)
+        print(f"Saved: {found} (change it with --osu or hoveraim set-osu)")
+        return 0
+    if not _interactive():
+        print('Give the folder: hoveraim set-osu "/path/to/osu!" (the folder with osu!.db in it)')
+        return 1
+    current = paths.remembered_osu_value()
+    if current:
+        print(f"Current osu! folder: {current}")
+    found = picker.ask_osu_dir(reason="Choose your osu! folder")
+    if found is None:
+        print("Nothing changed.")
+        return 1
     return 0
 
 

@@ -26,7 +26,7 @@ motion by a few milliseconds.
    and Apply. The Logger must stay on for tuning.
 3. Download the `hoveraim` file for your OS: `hoveraim-windows-x64.exe` or `hoveraim-linux-x64`. On Linux,
    make it runnable with `chmod +x hoveraim-linux-x64`. On Windows, double-click it for a numbered menu
-   (check setup, record, fit, presets, progress), or run commands from a terminal. On Linux, run it with no
+   (check setup, set osu! folder, record, fit, presets, progress), or run commands from a terminal. On Linux, run it with no
    arguments in a terminal for the same menu. The examples below call it `hoveraim`; renaming the file to
    `hoveraim.exe` (or `hoveraim`) is optional.
 
@@ -37,7 +37,10 @@ motion by a few milliseconds.
    simulator, your logs and tosu, and prints ✓ or ✗ with what to do for each.
 
 osu! is found on its own (on Windows in `%LOCALAPPDATA%\osu!` or where the registry says; on Linux in common Wine,
-Lutris and Bottles folders). If it isn't, pass `--osu "<your osu! folder>"`, the folder with `osu!.db` in it.
+Lutris and Bottles folders). If it isn't, hoveraim opens a folder window so you can pick your osu! folder (the one
+with `osu!.exe`, `Songs` and `Replays` in it) and remembers it. On Linux that window needs zenity, kdialog or yad;
+without one you paste the path instead. To change the folder later, run `hoveraim set-osu` (or choose "Set osu!
+folder" in the menu), or `hoveraim set-osu "<your osu! folder>"`. `--osu "<folder>"` still works for one run.
 
 ## Recording failed plays: `hoveraim record`
 
@@ -92,7 +95,7 @@ exact count.
 
 | | Windows | Linux |
 |---|---|---|
-| Logs, fits, reports, habit curve | `%LOCALAPPDATA%\HoverAim\` | `~/.local/share/hoveraim/` (or `$XDG_DATA_HOME/hoveraim`) |
+| Logs, fits, reports, habit curve, remembered osu! folder (`settings.json`) | `%LOCALAPPDATA%\HoverAim\` | `~/.local/share/hoveraim/` (or `$XDG_DATA_HOME/hoveraim`) |
 | OTD settings and plugins | `%LOCALAPPDATA%\OpenTabletDriver\` | `~/.config/OpenTabletDriver/` |
 
 ## Troubleshooting and FAQ
@@ -100,7 +103,7 @@ exact count.
 - **Start with `hoveraim doctor`.** Each ✗ line says what to do.
 - **"HoverAim needs the .NET 8 runtime".** Install the .NET 8 runtime from Microsoft. OTD needs it too, so it's
   usually there already.
-- **"osu! not found".** Pass `--osu` with the folder that holds `osu!.db`.
+- **"osu! not found".** Run `hoveraim set-osu` and pick the folder that holds `osu!.db`, or pass it with `--osu`.
 - **"No synced plays yet".** The Logger must be on while you play, and the plays need a replay or a
   `hoveraim record` recording.
 - **The filters don't show up in OTD.** Check that both DLLs are in `Plugins/HoverAim`, then restart OTD
