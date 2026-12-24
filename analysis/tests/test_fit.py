@@ -233,20 +233,88 @@ def test_braking_is_held_back_by_the_end_of_jump_budget():
     assert bw["responsive"] < 1.0 and bw["responsive"] <= bw["balanced"] <= bw["stable"]
 
 
-def test_lag_decel_measures_the_slowing_down_part_of_jumps():
-    from hoveraim.fit import _fast_mask, _raw_motion, lag_decel_ms, lag_fast_ms
-    t = np.arange(0, 2.0, 0.001)
-    # a jump: speeds up, then slows down to a stop at 120 mm
-    x = 120 * (1 - np.cos(np.pi * np.clip(t - 0.5, 0, 0.3) / 0.3)) / 2
-    raw_t = t[::7]
-    raw = np.column_stack([x[::7], np.zeros(len(raw_t))])
+def _jumps(n=6, dist=60.0, move_s=0.2, rest_s=0.4, hz=133.0):
+    """Back-and-forth jumps along x (minimum-jerk, `move_s` long) with `rest_s` holds between them, sampled at
+    `hz`. Returns raw_t, raw_mm, the wall times each jump starts and when it should land (its hit time)."""
+    period = move_s + rest_s
+    t = np.arange(0.0, n * period + 0.5, 1.0 / hz)
+    x = np.zeros(len(t))
+    starts, hits = [], []
+    for k in range(n):
+        t0 = 0.3 + k * period
+        starts.append(t0)
+        hits.append(t0 + move_s)
+        tau = np.clip((t - t0) / move_s, 0, 1)
+        step = dist * (10 * tau**3 - 15 * tau**4 + 6 * tau**5)
+        x = np.where(t >= t0, (dist * (k % 2) + (step if k % 2 == 0 else -step)), x)
+    return t, np.column_stack([x, np.zeros(len(t))]), np.array(starts), np.array(hits)
+
+
+def test_lag_decel_measures_the_final_approach_of_jumps():
+    from hoveraim.fit import lag_decel_ms
+    raw_t, raw, starts, hits = _jumps()
+    t = np.arange(raw_t[0], raw_t[-1], 0.001)
+    x = np.interp(t, raw_t, raw[:, 0])
     late = np.column_stack([np.interp(t - 0.006, t, x), np.zeros(len(t))])  # the output trails by 6 ms
-    assert lag_decel_ms(t, late, raw_t, raw, 150.0) == pytest.approx(6.0, abs=1.0)
-    assert lag_fast_ms(t, late, raw_t, raw, 150.0) == pytest.approx(6.0, abs=1.0)
+    assert lag_decel_ms(t, late, raw_t, raw, starts, hits, 150.0) == pytest.approx(6.0, abs=1.0)
+
+
+def test_jump_end_mask_covers_slow_final_approach_and_leaves_out_streams_and_holds():
+    from hoveraim.fit import _jump_end_mask, _raw_motion
+    raw_t, raw, starts, hits = _jumps(n=2)
+    # after the jumps: a stream (wiggling at ~100 mm/s, no jump target in it), then a hold
+    t_end = raw_t[-1]
+    st = np.arange(t_end, t_end + 1.0, 1 / 133.0)[1:]
+    sx = raw[-1, 0] + 3.0 * np.sin(2 * np.pi * 6 * (st - t_end))
+    hold_t = np.arange(st[-1], st[-1] + 0.5, 1 / 133.0)[1:]
+    raw_t = np.concatenate([raw_t, st, hold_t])
+    raw = np.vstack([raw, np.column_stack([sx, np.zeros(len(st))]),
+                     np.column_stack([np.full(len(hold_t), sx[-1]), np.zeros(len(hold_t))])])
+    t = np.arange(raw_t[0], raw_t[-1], 0.001)
     pos, vel, sp, acc = _raw_motion(t, raw_t, raw)
-    from hoveraim.fit import _decel_mask
-    assert not (_decel_mask(sp, acc, 150.0) & _fast_mask(sp, acc, 150.0)).any()
-    assert ((_decel_mask(sp, acc, 150.0) | _fast_mask(sp, acc, 150.0)) == (sp > 150.0)).all()
+    m = _jump_end_mask(t, sp, acc, starts, hits, 150.0)
+    for a, h in zip(starts, hits):
+        w = (t >= a) & (t <= h + 0.05)
+        peak = np.flatnonzero(w)[np.argmax(sp[w])]
+        approach = w & (t > t[peak]) & (sp > 25) & (sp < 140) & (acc < -2000)
+        assert approach.sum() > 10 and m[approach].all()  # the slow end of the jump is in
+        assert not m[w & (t < t[peak])].any()  # speeding up is not
+    assert not m[(sp <= 20) | (sp > 150)].any()  # only the final approach, not jump speeds or standing still
+    assert not m[t > hits[-1] + 0.05].any()  # nothing from the stream or the hold after the jumps
+
+
+def _sim_jump_lag(tmp_path, params_list):
+    from conftest import write_haim
+    from hoveraim.fit import DEFAULT_SIM, _decel_mask, _jump_end_mask, _lag, _raw_motion, run_sim
+    from hoveraim.haimlog import UNIX_EPOCH_TICKS
+    raw_t, raw, starts, hits = _jumps(n=10, dist=50.0, move_s=0.18)
+    upmm = 100.0  # the default test header: 15200 units over 152 mm
+    t0 = 1.8e9
+    recs = [(int(round((t0 + t) * 1e7)) + UNIX_EPOCH_TICKS, float(x * upmm + 2000), float(y * upmm + 2000), 0, 1, 255)
+            for t, (x, y) in zip(raw_t, raw)]
+    log = write_haim(tmp_path / "j.haim", recs)
+    out = []
+    for p in params_list:
+        st, su = run_sim(DEFAULT_SIM, log, p, t0 + raw_t[0], t0 + raw_t[-1])
+        k = (st > t0 + 0.2) & (st < t0 + raw_t[-1] - 0.2)
+        t, mm = st[k] - t0, (su[k] - 2000) / upmm
+        pos, vel, sp, acc = _raw_motion(t, raw_t, raw)
+        out.append((_lag(pos, vel, sp, mm, _jump_end_mask(t, sp, acc, starts, hits, 150.0)),
+                    _lag(pos, vel, sp, mm, _decel_mask(sp, acc, 150.0))))
+    return out
+
+
+def test_braking_shows_up_as_jump_end_lag(tmp_path):
+    from hoveraim.fit import DEFAULT_SIM, PASSTHROUGH
+    if not DEFAULT_SIM.exists():
+        pytest.skip("HoverAim.Sim not built")
+    base = dict(BASE_DEFAULTS, ShakeSmoothingHz=6.0, SpeedRelease=0.2)
+    off, bw0, bw4 = _sim_jump_lag(tmp_path, [dict(base, **PASSTHROUGH), dict(base, BrakingWeight=0.0),
+                                             dict(base, BrakingWeight=4.0)])
+    new_cost = (bw4[0] - off[0]) - (bw0[0] - off[0])
+    old_cost = (bw4[1] - off[1]) - (bw0[1] - off[1])
+    assert new_cost > 2.0  # heavy braking clearly costs lag as the jump ends...
+    assert new_cost > 3 * abs(old_cost)  # ...which the jump-speed-only measure barely saw
 
 
 def test_smoothing_is_searched_on_a_log_scale_with_fine_last_steps():

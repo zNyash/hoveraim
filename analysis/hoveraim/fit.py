@@ -107,6 +107,8 @@ RAW_VEL_WINDOW_S = 0.020
 SLOW_BAND = (10.0, 60.0)
 SLOW_MIN_RUN_S = 0.050
 RISING_TOL_MM_S2 = 500.0
+JUMP_END_MIN_MM_S = 20.0  # under this the pen is all but stopped: along-path lag is mostly noise
+JUMP_END_AFTER_S = 0.050  # the final approach can run past the hit time
 
 
 def _raw_motion(t, raw_t, raw_mm, raw_v=None):
@@ -143,8 +145,29 @@ def _fast_mask(sp, acc, min_speed):
 
 
 def _decel_mask(sp, acc, min_speed):
-    """Jump speeds while slowing down: the part of a jump _fast_mask leaves out, where braking acts."""
+    """Jump speeds while slowing down: the part of a jump _fast_mask leaves out."""
     return (sp > min_speed) & ~(acc >= -RISING_TOL_MM_S2)
+
+
+def _jump_end_mask(t, sp, acc, starts, hits, max_speed):
+    """The final approach of each jump: from its speed peak to JUMP_END_AFTER_S after its hit time, while the pen
+    slows down from max_speed (the fast cut) to JUMP_END_MIN_MM_S. Braking acts here: the filter's own estimate of
+    slowing down peaks about 30 ms after the pen's, when the pen is already down to ~40 mm/s. Faster samples are
+    left out on purpose: they are most of a jump's slowing-down time, braking barely touches them, and with them
+    in the median hid what braking costs (lag_fast_ms already limits smoothing at those speeds).
+    starts, hits: wall times of each jump's previous object and of its target (t sorted)."""
+    keep = np.zeros(len(t), bool)
+    slowing = (sp > JUMP_END_MIN_MM_S) & (sp <= max_speed) & ~(acc >= -RISING_TOL_MM_S2)
+    starts, hits = np.asarray(starts, float), np.asarray(hits, float)
+    i0s = np.searchsorted(t, starts, "left")
+    i1s = np.searchsorted(t, hits, "right")
+    i2s = np.searchsorted(t, hits + JUMP_END_AFTER_S, "right")
+    for i0, i1, i2 in zip(i0s, i1s, i2s):
+        if i1 - i0 < 2:
+            continue
+        peak = i0 + int(np.argmax(sp[i0:i1]))
+        keep[peak:i2] |= slowing[peak:i2]
+    return keep
 
 
 def _slow_mask(t, sp):
@@ -170,10 +193,10 @@ def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
     return _lag(pos, vel, sp, sim_mm, _fast_mask(sp, acc, min_speed))
 
 
-def lag_decel_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
-    """Added lag at jump speeds while slowing down: how far behind the cursor is as a jump ends."""
+def lag_decel_ms(t, sim_mm, raw_t, raw_mm, starts, hits, max_speed: float) -> float:
+    """Added lag on the final approach of jumps (see _jump_end_mask): how far behind the cursor is as a jump ends."""
     pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
-    return _lag(pos, vel, sp, sim_mm, _decel_mask(sp, acc, min_speed))
+    return _lag(pos, vel, sp, sim_mm, _jump_end_mask(t, sp, acc, starts, hits, max_speed))
 
 
 def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
@@ -239,6 +262,10 @@ class PlayPre:
                  if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
         self.jump_targets = np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2)
         self.jump_ms = np.array([o.time_ms for o in jumps])
+        prev = {id(o): p for p, o in zip(objs, objs[1:])}
+        jump_from_ms = np.array([prev[id(o)].time_ms for o in jumps])
+        self.jump_from_wall = sync.wall_of_song(jump_from_ms) if len(jumps) else np.zeros(0)
+        self.jump_wall = sync.wall_of_song(self.jump_ms) if len(jumps) else np.zeros(0)
         hits = [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
         self.hit_wall = sync.wall_of_song(hits) if hits else None
         self._grids: list[_Grid] = []
@@ -260,7 +287,8 @@ class PlayPre:
         return _Grid(t.copy(), hold, stream, song_ms, wobble_grid(t, stream),
                      _lag_prep(pos, vel, sp, _fast_mask(sp, acc, self.fast_cut)),
                      _lag_prep(pos, vel, sp, _slow_mask(t, sp)),
-                     _lag_prep(pos, vel, sp, _decel_mask(sp, acc, self.fast_cut)),
+                     _lag_prep(pos, vel, sp, _jump_end_mask(t, sp, acc, self.jump_from_wall, self.jump_wall,
+                                                          self.fast_cut)),
                      self._shape_prep(t), _stop_windows(song_ms, self.jump_ms))
 
     def _shape_prep(self, t):
