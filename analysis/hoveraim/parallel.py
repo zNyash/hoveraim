@@ -11,7 +11,7 @@ DEFAULT_THREADS = "half"
 
 
 def threads_from(spec: str | int | None, cpus: int | None = None) -> int:
-    """'full', 'half', 'quarter' of the logical CPUs, or a number. Always at least 1."""
+    """'full', 'half', 'quarter' of the logical CPUs, or a number (at most the CPU count). Always at least 1."""
     cpus = max(1, cpus or os.cpu_count() or 1)
     if spec is None:
         spec = DEFAULT_THREADS
@@ -25,7 +25,7 @@ def threads_from(spec: str | int | None, cpus: int | None = None) -> int:
             raise ValueError(f"threads must be full, half, quarter or a number, not {spec!r}") from None
     if spec < 1:
         raise ValueError(f"threads must be at least 1, not {spec}")
-    return int(spec)
+    return min(int(spec), cpus)  # more workers than CPU threads only adds switching
 
 
 def lower_priority() -> None:

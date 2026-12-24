@@ -7,7 +7,7 @@ from hoveraim.parallel import LOW_PRIORITY, pmap, threads_from
 
 @pytest.mark.parametrize("spec, cpus, want", [
     ("full", 8, 8), ("half", 8, 4), ("quarter", 8, 2), ("HALF", 8, 4), (None, 8, 4),
-    ("quarter", 2, 1), ("half", 1, 1), ("full", 1, 1), ("3", 8, 3), (12, 8, 12), ("1", 8, 1),
+    ("quarter", 2, 1), ("half", 1, 1), ("full", 1, 1), ("3", 8, 3), (12, 8, 8), ("9", 8, 8), ("1", 8, 1),
 ])
 def test_threads_from(spec, cpus, want):
     assert threads_from(spec, cpus) == want
@@ -49,3 +49,11 @@ def test_pmap_with_one_thread_runs_here():
 
 def _pid(_):
     return os.getpid()
+
+
+def test_threads_over_the_cpu_count_are_capped_and_say_so(capsys):
+    import hoveraim.cli as cli
+    n = os.cpu_count() or 1
+    t = cli._threads(str(n + 5))
+    assert t == n and "capped" in t.note and str(n) in t.note
+    assert cli._threads("half").note == ""

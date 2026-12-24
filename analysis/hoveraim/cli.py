@@ -15,12 +15,22 @@ DEFAULT_PROGRESS = HOME / ".local" / "share" / "hoveraim" / "progress.html"
 DEFAULT_CACHE = HOME / ".local" / "share" / "hoveraim" / "cache" / "plays"
 
 
-def _threads(spec: str) -> int:
+class Threads(int):
+    """A worker count, with a note when the number asked for was more than the PC has."""
+    note = ""
+
+
+def _threads(spec: str) -> Threads:
+    import os
+
     from .parallel import threads_from
     try:
-        return threads_from(spec)
+        n = Threads(threads_from(spec))
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
+    if spec.strip().isdigit() and int(spec) > n:
+        n.note = f"capped at {n}: this PC has {os.cpu_count()} CPU threads"
+    return n
 
 
 THREADS_HELP = ("worker processes: full, half or quarter of your CPU threads, or a number (default: half). "
@@ -65,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "analyze":
         from .report import write_report
+        if args.threads.note:
+            print(f"--threads {args.threads.note}.")
         res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
         out = write_report(res, args.out)
         print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
@@ -144,6 +156,8 @@ def _progress(args) -> int:
     from .playrecord import PlayCache
     from .progress import collect, write_progress
 
+    if args.threads.note:
+        print(f"--threads {args.threads.note}.")
     st: dict = {}
     records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st, threads=args.threads)
     out = write_progress(records, args.out)
@@ -162,7 +176,8 @@ def _fit(args) -> int:
     if not sim.exists():
         print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release")
         return 1
-    print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads).")
+    note = f", {args.threads.note}" if getattr(args.threads, "note", "") else ""
+    print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
     res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
     if not res.good_plays:
         print("No synced plays yet: play some maps with the HoverAim Logger on, then run again.")
