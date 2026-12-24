@@ -553,10 +553,11 @@ def test_pick_sample_is_deterministic_capped_and_covers_extremes():
 
 class _SampleEval:
     """lag grows with heavier smoothing; on all plays it is 15% higher than on the sample, so the sample's best
-    setting can be over budget on all plays."""
+    setting can be over budget on all plays. heavy_only: 15% higher only below 8 Hz."""
 
-    def __init__(self, n):
+    def __init__(self, n, heavy_only=False):
         self.n = n
+        self.heavy_only = heavy_only
         self.subsets = []
         self.full_calls = []
 
@@ -567,7 +568,8 @@ class _SampleEval:
     def many(self, plist, plays=None):
         if plays is None:
             self.full_calls.append(list(plist))
-        return [self._m(p, 1.0 if plays is not None else 1.15) for p in plist]
+        return [self._m(p, 1.0 if plays is not None or (self.heavy_only and p["ShakeSmoothingHz"] >= 8) else 1.15)
+                for p in plist]
 
     def __call__(self, p):
         return self.many([p])[0]
@@ -593,6 +595,7 @@ def test_sample_search_confirms_on_all_plays():
     assert len(ev.subsets) == 1 and len(ev.subsets[0]) == 28
     assert len(ev.full_calls) == 2  # calibration (two settings) and one confirm batch on all plays
     assert len(ev.full_calls[0]) == 2
+    assert len(ev.full_calls[1]) <= 3  # each preset's best first: all of them meet their budgets
     for name, budget in PRESETS.items():
         params, m = res[name]
         assert params is not None, name
@@ -618,3 +621,14 @@ def test_sim_fit_without_crossing_takes_the_end_closest_to_zero():
     assert _zero_crossing(xs, e) == 0.0
     assert _zero_crossing(xs, -e[::-1]) == 2.0
     assert _zero_crossing(xs, np.linspace(-1, 1, 9)) == pytest.approx(1.0)
+
+
+def test_confirm_falls_back_to_the_next_candidate():
+    from hoveraim.fit import objective
+    plays = _fake_plays()
+    ev = _SampleEval(len(plays), heavy_only=True)  # calibration under-corrects heavy settings
+    res = fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
+    assert len(ev.full_calls) == 3  # calibration, the best of each preset, then the rest for the ones that failed
+    for name, budget in PRESETS.items():
+        params, m = res[name]
+        assert params is not None and np.isfinite(objective(m, budget)), name

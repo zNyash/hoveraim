@@ -1055,7 +1055,7 @@ def lightest(base: dict) -> dict:
 SAMPLE_SIZE = 28
 SAMPLE_ABOVE = 40  # more good plays than this: search on a sample, confirm on all
 SAMPLE_MAX_PER_MAP = 2
-CONFIRM_TOP = 3  # best settings per preset (on the sample) checked on all plays
+CONFIRM_TOP = 3  # best settings per preset (on the sample) a preset falls back on when its best fails on all plays
 
 
 def _map_key(p) -> str:
@@ -1158,8 +1158,8 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
     """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
     Never changes HabitStrength or prediction. progress: phases are named after the presets.
     With more than sample_above plays (and an evaluator that can score a subset), the search runs on
-    pick_sample(plays) and each preset's best few settings are then checked on all plays in one batch; the best
-    that meets its budget there wins. Metrics returned are always all-plays metrics."""
+    pick_sample(plays) (lag calibrated to all plays) and each preset's best setting is then checked on all plays;
+    one over its budget there falls back on the preset's next best few. Metrics returned are always all-plays metrics."""
     own = evaluate is None
     progress = progress if progress is not None else Progress(out=None)
     ev = make_evaluator(plays, sim_path, threads, progress) if own else evaluate
@@ -1195,20 +1195,32 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
             tops[name] = _best_distinct(top, CONFIRM_TOP)
         if sample is not None:
             progress.phase("confirm on all plays", plays=len(plays))
-            # each preset may also fall back on what tighter presets found (they meet its looser budget) and on
-            # the lightest setting
+            # Each preset's best setting on the sample first, all in one batch. A preset whose best is over its
+            # budget on all plays then tries, in a second batch, its next best ones, what tighter presets found
+            # (they meet its looser budget) and the lightest setting; the steadiest one within budget wins.
             pools, earlier = {}, []
             for name, _ in order:
                 pools[name] = _best_distinct([(0, p) for p in tops[name] + earlier + [_own_settings(lightest(base), base)]],
                                              10 ** 6)
                 earlier = earlier + tops[name]
-            uniq = _best_distinct([(0, p) for name in pools for p in pools[name]], 10 ** 6)
-            ms = dict(zip([json.dumps(p, sort_keys=True) for p in uniq], full.many(uniq)))
+            ms: dict[str, Metrics] = {}
+
+            def measure(cands):
+                todo = _best_distinct([(0, p) for p in cands if json.dumps(p, sort_keys=True) not in ms], 10 ** 6)
+                ms.update(zip([json.dumps(p, sort_keys=True) for p in todo], full.many(todo)))
+
+            def within(name, cands):
+                return [p for p in cands if np.isfinite(objective(ms[json.dumps(p, sort_keys=True)], PRESETS[name]))]
+
+            measure([tops[name][0] for name, _ in order if tops[name]])
+            failed = [name for name, _ in order if not (tops[name] and within(name, tops[name][:1]))]
+            if failed:
+                measure([p for name in failed for p in pools[name]])
             for name, budget in order:
-                scored = [(objective(ms[json.dumps(p, sort_keys=True)], budget), i, p) for i, p in enumerate(pools[name])]
-                ok = [x for x in scored if np.isfinite(x[0])]
+                cands = tops[name][:1] if name not in failed else pools[name]
+                ok = within(name, cands)
                 if ok:
-                    _, _, p = min(ok, key=lambda x: (x[0], x[1]))
+                    p = min(ok, key=lambda p: objective(ms[json.dumps(p, sort_keys=True)], budget))
                     out[name] = (p, ms[json.dumps(p, sort_keys=True)])
                 else:
                     out[name] = (None, {})
