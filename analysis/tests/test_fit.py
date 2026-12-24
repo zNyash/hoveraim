@@ -247,3 +247,21 @@ def test_lag_decel_measures_the_slowing_down_part_of_jumps():
     from hoveraim.fit import _decel_mask
     assert not (_decel_mask(sp, acc, 150.0) & _fast_mask(sp, acc, 150.0)).any()
     assert ((_decel_mask(sp, acc, 150.0) | _fast_mask(sp, acc, 150.0)) == (sp > 150.0)).all()
+
+
+def test_smoothing_is_searched_on_a_log_scale_with_fine_last_steps():
+    from hoveraim.fit import SEARCH, _candidates, _narrow
+    lo, hi = SEARCH["ShakeSmoothingHz"]
+    c = _candidates("ShakeSmoothingHz", lo, hi, 5)
+    assert c[0] == pytest.approx(lo) and c[-1] == pytest.approx(hi) and len(c) >= 7
+    assert np.allclose(c[1:] / c[:-1], c[1] / c[0])  # evenly spaced ratios
+    for cur in (5.8, 18.8):
+        r = (lo, hi)
+        for _ in range(2):  # the third pass searches this range
+            r = _narrow("ShakeSmoothingHz", cur, *r)
+            assert r[0] <= cur <= r[1]
+        last = _candidates("ShakeSmoothingHz", *r, 5)
+        assert np.max(last[1:] / last[:-1]) < 1.15
+    sr = _candidates("SpeedRelease", 0.0, 1.0, 5)
+    assert np.allclose(sr, np.linspace(0.0, 1.0, 5))
+    assert _narrow("SpeedRelease", 0.5, 0.0, 1.0) == pytest.approx((0.25, 0.75))

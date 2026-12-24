@@ -33,6 +33,10 @@ SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has s
     "BrakingWeight": (0.0, 4.0),
     "StreamSteadiness": (0.0, 0.9),
 }
+# Searched on a log scale (a step from 2 to 3 Hz matters as much as one from 12 to 18 Hz), with extra steps so the
+# last pass moves by about 13% at most.
+LOG_SEARCH = {"ShakeSmoothingHz"}
+EXTRA_STEPS = {"ShakeSmoothingHz": 2}
 # Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves, end of jumps).
 # The budget alone decides how heavy a preset may go: within it, the steadiest setting wins. The end-of-jump
 # limit is what keeps braking in check: braking only adds lag while a jump slows down.
@@ -593,6 +597,22 @@ def _memo(evaluate: Callable[[dict], Metrics]) -> _Memo:
     return evaluate if isinstance(evaluate, _Memo) else _Memo(evaluate)
 
 
+def _candidates(name: str, lo: float, hi: float, steps: int) -> np.ndarray:
+    n = steps + EXTRA_STEPS.get(name, 0)
+    if name in LOG_SEARCH and lo > 0:
+        return np.geomspace(lo, hi, n)
+    return np.linspace(lo, hi, n)
+
+
+def _narrow(name: str, cur: float, lo: float, hi: float) -> tuple[float, float]:
+    """The next pass's range: centred on the best value, half as wide (in log terms for LOG_SEARCH)."""
+    blo, bhi = SEARCH[name]
+    if name in LOG_SEARCH and lo > 0 and cur > 0:
+        f = (hi / lo) ** 0.25
+        return max(blo, cur / f), min(bhi, cur * f)
+    return max(blo, cur - (hi - lo) / 4), min(bhi, cur + (hi - lo) / 4)
+
+
 def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
             passes: int, steps: int, start: dict | None = None) -> tuple[dict | None, Metrics]:
     """Coordinate search over SEARCH within one lag budget, from `start` (default base).
@@ -605,13 +625,12 @@ def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
     ranges = dict(SEARCH)
     for _ in range(passes):
         for name, (lo, hi) in ranges.items():
-            cands = [dict(cur, **{name: float(v)}) for v in np.linspace(lo, hi, steps)]
+            cands = [dict(cur, **{name: float(v)}) for v in _candidates(name, lo, hi, steps)]
             for cand, m in zip(cands, evaluate.many(cands)):
                 sc = objective(m, budget)
                 if sc < best_score:
                     best_score, best_metrics, cur, found = sc, m, cand, True
-        ranges = {k: (max(SEARCH[k][0], cur[k] - (hi - lo) / 4), min(SEARCH[k][1], cur[k] + (hi - lo) / 4))
-                  for k, (lo, hi) in ranges.items()}
+        ranges = {k: _narrow(k, cur[k], lo, hi) for k, (lo, hi) in ranges.items()}
     if not found:
         return None, {}
     cur["HabitStrength"] = base.get("HabitStrength", 0.0)
