@@ -102,13 +102,26 @@ def test_find_tosu_explicit_flag_that_does_not_exist_is_not_found(tmp_path):
     assert find_tosu(tmp_path / "nope", env={}, which=lambda n: None, fallback=fallback) is None
 
 
-def test_not_found_prints_where_it_looked_and_fails(tmp_path, capsys):
+def test_no_tosu_installed_waits_for_one_started_by_something_else(tmp_path, capsys):
+    # osu-winello starts tosu with osu!: record keeps retrying instead of giving up
     port = _free_port()
-    rc = run_record(f"ws://127.0.0.1:{port}/websocket/v2", tmp_path / "plays", recorder=_short_recorder(),
+    seen = []
+    rc = run_record(f"ws://127.0.0.1:{port}/websocket/v2", tmp_path / "plays", recorder=_short_recorder(seen=seen),
                     env={}, which=lambda n: None, fallback=tmp_path / "opt-tosu", log_path=tmp_path / "tosu.log")
     out = capsys.readouterr().out
-    assert rc != 0
-    assert "--tosu" in out and "HOVERAIM_TOSU" in out and str(tmp_path / "opt-tosu") in out
+    assert rc == 0 and seen == [f"ws://127.0.0.1:{port}/websocket/v2"]
+    assert "tosu not installed" in out and "HOVERAIM_TOSU" in out and str(tmp_path / "opt-tosu") in out
+    assert f"waiting for a running tosu (e.g. started with osu! by osu-winello) on 127.0.0.1:{port}" in out
+    assert "starting tosu" not in out and not (tmp_path / "tosu.log").exists()
+
+
+def test_explicit_tosu_that_does_not_exist_is_an_error(tmp_path, capsys):
+    port = _free_port()
+    rc = run_record(f"ws://127.0.0.1:{port}/websocket/v2", tmp_path / "plays", tosu=tmp_path / "nope",
+                    recorder=_short_recorder(), env={}, which=lambda n: None, fallback=tmp_path / "opt-tosu",
+                    log_path=tmp_path / "tosu.log")
+    out = capsys.readouterr().out
+    assert rc == 1 and str(tmp_path / "nope") in out and "--tosu" in out
     assert len(out.strip().splitlines()) == 1
 
 

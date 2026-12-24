@@ -208,20 +208,24 @@ async def _record_while_alive(rec, proc: subprocess.Popen | None) -> int | None:
 def run_record(url: str = DEFAULT_URL, directory: Path = DEFAULT_DIR, *, launch: bool = True,
                tosu: Path | None = None, log_path: Path | None = None, wait_s: float = 20.0,
                recorder=None, env=None, which=shutil.which, fallback: Path = FALLBACK_TOSU) -> int:
-    """hoveraim record: start tosu if nothing answers on its port (unless launch=False), then record until Ctrl+C."""
+    """hoveraim record: start tosu if nothing answers on its port (unless launch=False), then record until Ctrl+C.
+    With no tosu to start (and no --tosu), it waits for one that something else starts, e.g. osu-winello."""
     recorder = recorder or record
     log_path = Path(log_path) if log_path else DEFAULT_TOSU_LOG
     host, port = host_port(url)
     proc = None
     if launch and not port_open(host, port):
         exe = find_tosu(tosu, env=env, which=which, fallback=fallback)
-        if exe is None:
-            looked = f"--tosu {tosu}" if tosu is not None else f"${TOSU_ENV}, PATH, {fallback}"
-            print(f"tosu not found (looked in {looked}); pass --tosu /path/to/tosu, or --no-tosu to only record",
-                  flush=True)
+        if exe is None and tosu is not None:
+            print(f"tosu not found at --tosu {tosu}; pass the tosu executable, or leave --tosu out", flush=True)
             return 1
-        print(f"starting tosu ({exe}), log: {log_path}", flush=True)
-        proc = start_tosu(exe, log_path)
+        if exe is None:
+            # osu-winello and others start tosu along with osu!: wait for it (record's own retry loop)
+            print(f"tosu not installed (looked in ${TOSU_ENV}, PATH, {fallback}); waiting for a running tosu "
+                  f"(e.g. started with osu! by osu-winello) on {host}:{port} …", flush=True)
+        else:
+            print(f"starting tosu ({exe}), log: {log_path}", flush=True)
+            proc = start_tosu(exe, log_path)
 
     restore = None
     if threading.current_thread() is threading.main_thread():

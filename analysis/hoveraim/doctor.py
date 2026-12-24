@@ -90,6 +90,19 @@ def _check_osu(candidates: list, env=None, platform=None) -> Check:
                                        "your osu! folder (or pass it with --osu)")
 
 
+def _check_resolution(candidates: list, env=None, platform=None) -> Check:
+    from .mapping import osu_resolution
+    found, _ = paths.locate_osu(None, candidates=candidates, env=env, platform=platform)
+    if found is None:
+        return Check("osu! resolution", None, "can't tell without the osu! folder")
+    r = osu_resolution(found)
+    if r is None:
+        return Check("osu! resolution", None, f"no osu!.<your name>.cfg with a resolution in {found}: syncing "
+                                              "fits the playfield on its own, starting from 1920x1080")
+    mode = "fullscreen" if r.fullscreen else "windowed"
+    return Check("osu! resolution", True, f"{r.width}x{r.height} {mode} (from {r.cfg.name})")
+
+
 def _check_sim(sim: Path | None) -> Check:
     if sim is None or not Path(sim).is_file():
         return Check("Simulator runs", False, f"HoverAim.Sim not found{f' at {sim}' if sim else ''}: "
@@ -123,14 +136,24 @@ def _check_logs(logs_dir: Path) -> Check:
     return Check("Logs present", False, f"no pen logs in {logs_dir} yet: enable HoverAim Logger in OTD and play a few maps")
 
 
-def _check_tosu(candidates: list) -> Check:
-    from .recorder import _runnable
+def _tosu_answers() -> bool:
+    from .recorder import DEFAULT_URL, host_port, port_open
+    return port_open(*host_port(DEFAULT_URL))
+
+
+def _check_tosu(candidates: list, running=None) -> Check:
+    from .recorder import DEFAULT_URL, _runnable, host_port
+    if (running or _tosu_answers)():
+        host, port = host_port(DEFAULT_URL)
+        return Check("tosu found", True, f"tosu running on {host}:{port} (started by something else, e.g. "
+                                         "osu-winello; hoveraim record uses it)")
     for c in candidates:
         if _runnable(Path(c)):
             return Check("tosu found", True, str(c))
     looked = ", ".join(str(c) for c in candidates) or "nowhere"
-    return Check("tosu found", None, f"not found (looked in: {looked}). Optional: only needed for hoveraim record "
-                                     "(failed plays); pass --tosu or set HOVERAIM_TOSU")
+    return Check("tosu found", None, f"not running, and not found (looked in: {looked}). Optional: only needed "
+                                     "for hoveraim record (failed plays); start osu! with tosu (osu-winello can), "
+                                     "pass --tosu or set HOVERAIM_TOSU")
 
 
 def _safe(name: str, fn, *args) -> Check:
@@ -146,7 +169,8 @@ def _default_sim() -> Path | None:
 
 
 def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = None, sim: Path | None = None,
-               osu_candidates: list | None = None, tosu_candidates: list | None = None) -> list[Check]:
+               osu_candidates: list | None = None, tosu_candidates: list | None = None,
+               tosu_running=None) -> list[Check]:
     """All checks, in order. The keyword arguments are for tests; left out, the real machine is looked at."""
     settings = paths.otd_settings(env, platform)
     plugin_dir = paths.otd_plugin_dir(env, platform)
@@ -172,9 +196,10 @@ def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = N
               " (it must be on: tuning reads its logs)"),
         _safe("Filter enabled", _check_enabled, data, FILTER_PATH, "Filter enabled", "HoverAim Filter", ""),
         _safe("osu! folder", _check_osu, osu_candidates, env, platform),
+        _safe("osu! resolution", _check_resolution, osu_candidates, env, platform),
         _safe("Simulator runs", _check_sim, sim),
         _safe("Logs present", _check_logs, Path(logs_dir)),
-        _safe("tosu found", _check_tosu, tosu_candidates),
+        _safe("tosu found", _check_tosu, tosu_candidates, tosu_running),
     ]
 
 

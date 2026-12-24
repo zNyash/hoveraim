@@ -10,8 +10,8 @@ from hoveraim.doctor import Check, run_checks
 
 FILTER = "HoverAim.Plugin.HoverAimFilter"
 LOGGER = "HoverAim.Plugin.HoverAimLogger"
-NAMES = ["OTD settings", "Plugin installed", "Logger enabled", "Filter enabled", "osu! folder", "Simulator runs",
-         "Logs present", "tosu found"]
+NAMES = ["OTD settings", "Plugin installed", "Logger enabled", "Filter enabled", "osu! folder", "osu! resolution",
+         "Simulator runs", "Logs present", "tosu found"]
 
 
 def _settings(filters):
@@ -26,7 +26,8 @@ def _sim(tmp_path, body=None, name="fake-sim"):
     return p
 
 
-def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True, sim_body=None):
+def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True, sim_body=None, cfg=True,
+           tosu_running=False):
     home = tmp_path / "home"
     env = {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "cfg"),
            "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "local")}  # works on the OS running the tests
@@ -44,12 +45,15 @@ def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True
     osu_dir.mkdir()
     if osu:
         (osu_dir / "osu!.db").write_bytes(b"x")
+        if cfg:
+            (osu_dir / "osu!.ann.cfg").write_text("Fullscreen = 1\nWidth = 1280\nHeight = 720\n"
+                                                  "WidthFullscreen = 1366\nHeightFullscreen = 768\n")
     if logs:
         (data / "logs").mkdir(parents=True)
         (data / "logs" / "2026-12-24_120000.haim").write_bytes(b"x")
     tosu_exe = _sim(tmp_path, "true", name="fake-tosu") if tosu else tmp_path / "no-tosu"
     kw = dict(env=env, sim=_sim(tmp_path, sim_body) if sim_body is not False else tmp_path / "nosim",
-              osu_candidates=[osu_dir], tosu_candidates=[tosu_exe])
+              osu_candidates=[osu_dir], tosu_candidates=[tosu_exe], tosu_running=lambda: tosu_running)
     return kw
 
 
@@ -114,10 +118,10 @@ def test_nothing_installed_at_all_every_check_runs(tmp_path):
     env = {"HOME": str(tmp_path / "empty"), "LOCALAPPDATA": str(tmp_path / "empty")}
     for plat in ("linux", "win32"):
         checks = run_checks(env=env, platform=plat, sim=tmp_path / "missing-sim", osu_candidates=[],
-                            tosu_candidates=[])
+                            tosu_candidates=[], tosu_running=lambda: False)
         assert [c.name for c in checks] == NAMES
         assert all(isinstance(c, Check) for c in checks)
-        assert [c.ok for c in checks] == [False] * 7 + [None]
+        assert [c.ok for c in checks] == [False] * 5 + [None] + [False] * 2 + [None]
         assert all(c.detail for c in checks)
 
 
@@ -126,7 +130,7 @@ def test_a_check_that_raises_is_reported_not_thrown(tmp_path, monkeypatch):
         raise RuntimeError("kaput")
     monkeypatch.setattr(doctor, "_check_logs", boom)
     checks = run_checks(env={"HOME": str(tmp_path)}, platform="linux", sim=tmp_path / "x", osu_candidates=[],
-                        tosu_candidates=[])
+                        tosu_candidates=[], tosu_running=lambda: False)
     c = _by_name(checks)["Logs present"]
     assert c.ok is False and "kaput" in c.detail
 
@@ -176,3 +180,21 @@ def test_osu_check_missing_points_to_set_osu(tmp_path):
     paths.save_osu_dir(gone, env=kw["env"])
     c = _by_name(run_checks(**kw))["osu! folder"]
     assert c.ok is False and f"remembered folder {gone} has no osu!.db" in c.detail
+
+
+def test_resolution_line_names_the_cfg_and_the_mode(tmp_path):
+    c = _by_name(run_checks(**_setup(tmp_path / "a", settings=ALL_ON, sim_body=False)))["osu! resolution"]
+    assert c.ok is True and c.detail == "1366x768 fullscreen (from osu!.ann.cfg)"
+    c = _by_name(run_checks(**_setup(tmp_path / "b", settings=ALL_ON, sim_body=False, cfg=False)))["osu! resolution"]
+    assert c.ok is None and "1920x1080" in c.detail
+
+
+def test_a_running_tosu_counts_even_without_a_binary(tmp_path):
+    c = _by_name(run_checks(**_setup(tmp_path, settings=ALL_ON, sim_body=False, tosu=False, tosu_running=True)))
+    assert c["tosu found"].ok is True
+    assert "tosu running on 127.0.0.1:24050" in c["tosu found"].detail and "osu-winello" in c["tosu found"].detail
+
+
+def test_tosu_warning_only_when_neither_running_nor_installed(tmp_path):
+    c = _by_name(run_checks(**_setup(tmp_path, settings=ALL_ON, sim_body=False, tosu=False)))["tosu found"]
+    assert c.ok is None and "not running" in c.detail
