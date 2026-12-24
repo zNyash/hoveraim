@@ -39,6 +39,13 @@ public class AimFilterTests
         return r.Where(s => s.T > settle).Select(s => Vector2.Dot(s.Raw - s.Out, dir) / speed * 1000).Average();
     }
 
+    // The pre-2026-12-24 defaults: every mechanism switched on, so braking, stream and lag tests keep
+    // exercising them now that the shipped defaults turn braking and stream steadiness off.
+    private static readonly FilterParams Mechanisms = new()
+    {
+        ShakeSmoothingHz = 4.0, SpeedRelease = 0.55, BrakingWeight = 1.5, StreamSteadiness = 0.8,
+    };
+
     [Fact]
     public void StillPenWithNoiseIsSteadied()
     {
@@ -69,7 +76,7 @@ public class AimFilterTests
     [Fact]
     public void SlowMovementLagUnder8ms()
     {
-        var r = Run(new AimFilter(new FilterParams()), t => new Vector2((float)(30 * t), 30), 1.5);
+        var r = Run(new AimFilter(Mechanisms), t => new Vector2((float)(30 * t), 30), 1.5);
         var lag = LagMs(r, 30, 0.5);
         Assert.True(lag <= 8.0, $"lag {lag:F2} ms");
     }
@@ -77,7 +84,7 @@ public class AimFilterTests
     [Fact]
     public void BrakingIsHeavierThanAccelerating()
     {
-        var p = new FilterParams();
+        var p = Mechanisms;
         var f = new AimFilter(p);
         // speed ramps 0 -> 600 mm/s in 100 ms, then back to 0 in 100 ms
         double X(double t) => t < 0.1 ? 3000 * t * t : 30 + 600 * (t - 0.1) - 3000 * (t - 0.1) * (t - 0.1);
@@ -105,13 +112,13 @@ public class AimFilterTests
         }
 
         var noise = Gaussian(0.1, 2, yOnly: true);
-        var streamOn = Run(new AimFilter(new FilterParams()), Zig, 3, noise);
+        var streamOn = Run(new AimFilter(Mechanisms), Zig, 3, noise);
         var outY = Rms(streamOn.Where(s => s.T > 0.5).Select(s => (double)(s.Out.Y - 30)));
         Assert.True(outY <= 0.6 * 0.1, $"sideways out RMS {outY:F4} (input 0.1)");
 
         // along: compare against the same filter with stream steadiness off; streams must not add lag
-        var off = Run(new AimFilter(new FilterParams { StreamSteadiness = 0 }), Zig, 3, noise: null);
-        var on = Run(new AimFilter(new FilterParams()), Zig, 3, noise: null);
+        var off = Run(new AimFilter(Mechanisms with { StreamSteadiness = 0 }), Zig, 3, noise: null);
+        var on = Run(new AimFilter(Mechanisms), Zig, 3, noise: null);
         var extra = on.Zip(off).Where(p => p.First.T > 0.5)
             .Select(p => Math.Abs(p.First.Out.X - p.Second.Out.X)).Max();
         Assert.True(extra <= 0.3, $"stream steadiness moved along-path position by {extra:F3} mm");

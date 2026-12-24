@@ -1,3 +1,4 @@
+using HoverAim.Core;
 using System.Numerics;
 using HoverAim.Core.Filter;
 using HoverAim.Core.Log;
@@ -24,24 +25,24 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     [TabletReference]
     public TabletReference? TabletReference { get; set; }
 
-    [Property("Shake smoothing"), Unit("Hz"), DefaultPropertyValue(4.0f),
+    [Property("Shake smoothing"), Unit("Hz"), DefaultPropertyValue(6.0f),
      ToolTip("How heavy the aim is when barely moving. Lower = heavier.")]
     public float ShakeSmoothingHz { get; set; }
 
-    [Property("Speed release"), Unit("Hz per mm/s"), DefaultPropertyValue(0.55f),
+    [Property("Speed release"), Unit("Hz per mm/s"), DefaultPropertyValue(0.2f),
      ToolTip("How fast smoothing gets out of the way as you speed up. Higher = freer fast movement.")]
     public float SpeedRelease { get; set; }
 
-    [Property("Braking weight"), DefaultPropertyValue(1.5f),
+    [Property("Braking weight"), DefaultPropertyValue(0f),
      ToolTip("Extra heaviness while you slow down, so stopping on a circle is easier. 0 = off.")]
     public float BrakingWeight { get; set; }
 
-    [Property("Stream steadiness"), DefaultPropertyValue(0.8f),
+    [Property("Stream steadiness"), DefaultPropertyValue(0f),
      ToolTip("0..1. Extra sideways stability during streams and spaced streams. Positions along the stream are kept.")]
     public float StreamSteadiness { get; set; }
 
     [Property("Habit correction"), DefaultPropertyValue(0f),
-     ToolTip("0..1. Shapes braking with the curve fitted from your data (needs a params file). 0 = off.")]
+     ToolTip("0..1. Shapes braking with the curve `hoveraim fit` saves to ~/.local/share/hoveraim/params.json. Needs Braking weight above 0. 0 = off.")]
     public float HabitStrength { get; set; }
 
     [BooleanProperty("Prediction", ""), DefaultPropertyValue(false),
@@ -55,16 +56,12 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
      ToolTip("Adds the filter's output to the HoverAim Logger session file (for tuning).")]
     public bool LogFilteredOutput { get; set; }
 
-    [Property("Params file"), DefaultPropertyValue(""),
-     ToolTip("Optional path to params.json from 'hoveraim fit'. When set, its fitted values replace the smoothing, speed, braking and stream sliders. Prediction and Habit correction always come from here.")]
-    public string ParamsFile { get; set; } = "";
-
     private FilterParams Params()
     {
         if (_params != null) return _params;
         var p = FilterParams.FromSliders(ShakeSmoothingHz, SpeedRelease, BrakingWeight, StreamSteadiness,
                 HabitStrength, PredictionEnabled, PredictionMs)
-            .WithParamsFile(ParamsFile, path => File.Exists(path) ? File.ReadAllText(path) : null);
+            .WithHabitCurveFrom(HoverAimPaths.ReadHabitFile());
         return _params = p;
     }
 

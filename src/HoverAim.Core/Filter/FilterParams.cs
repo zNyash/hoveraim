@@ -9,15 +9,15 @@ public readonly record struct HabitPoint(double TravelMm, double Multiplier);
 public sealed record FilterParams
 {
     /// <summary>Smoothing cutoff when the pen is still (Hz). Lower = heavier.</summary>
-    public double ShakeSmoothingHz { get; init; } = 4.0;
+    public double ShakeSmoothingHz { get; init; } = 6.0;
     /// <summary>Cutoff added per mm/s of pen speed (Hz per mm/s). Higher = smoothing gets out of the way sooner.</summary>
-    public double SpeedRelease { get; init; } = 0.55;
+    public double SpeedRelease { get; init; } = 0.2;
     /// <summary>Extra heaviness while decelerating, at full braking strength.</summary>
-    public double BrakingWeight { get; init; } = 1.5;
+    public double BrakingWeight { get; init; } = 0.0;
     /// <summary>Deceleration (mm/s²) that counts as full braking strength.</summary>
     public double BrakingRefAccel { get; init; } = 20000;
     /// <summary>0..1, extra sideways smoothing during stream-like movement.</summary>
-    public double StreamSteadiness { get; init; } = 0.8;
+    public double StreamSteadiness { get; init; } = 0.0;
     /// <summary>0..1, how much HabitCurve shapes braking. 0 = off.</summary>
     public double HabitStrength { get; init; } = 0.0;
     public HabitPoint[] HabitCurve { get; init; } = { new(0, 1), new(200, 1) };
@@ -27,20 +27,6 @@ public sealed record FilterParams
     /// <summary>A gap longer than this (pen out of range) restarts the filter at the new position.</summary>
     public double GapResetMs { get; init; } = 25;
     public double OutputHz { get; init; } = 1000;
-
-    /// <summary>
-    /// Takes the fitted values (what `hoveraim fit` tunes) from a params file and keeps the player's own
-    /// controls from the UI: prediction on/off, prediction ms and habit-correction strength.
-    /// </summary>
-    public FilterParams WithFitted(FilterParams fitted) => this with
-    {
-        ShakeSmoothingHz = fitted.ShakeSmoothingHz,
-        SpeedRelease = fitted.SpeedRelease,
-        BrakingWeight = fitted.BrakingWeight,
-        BrakingRefAccel = fitted.BrakingRefAccel,
-        StreamSteadiness = fitted.StreamSteadiness,
-        HabitCurve = fitted.HabitCurve,
-    };
 
     /// <summary>The OTD UI controls, clamped the way the filter uses them.</summary>
     public static FilterParams FromSliders(double shakeSmoothingHz, double speedRelease, double brakingWeight,
@@ -55,31 +41,39 @@ public sealed record FilterParams
         PredictionMs = Math.Clamp(predictionMs, 0, 10),
     };
 
-    /// <summary>Applies a params file (see WithFitted). Missing, empty or broken file: keeps these values.</summary>
-    public FilterParams WithParamsFile(string? path, Func<string, string?> readFile)
+    /// <summary>
+    /// Takes only the habit curve from a params.json text (what `hoveraim fit` saves). Every other key is
+    /// ignored: the sliders own their values. Missing, empty or broken: the flat curve.
+    /// </summary>
+    public FilterParams WithHabitCurveFrom(string? json)
     {
-        path = path?.Trim();
-        if (string.IsNullOrEmpty(path)) return this;
-        if (path.StartsWith("~/"))
-            path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..]);
+        var flat = new FilterParams().HabitCurve;
+        if (string.IsNullOrWhiteSpace(json)) return this with { HabitCurve = flat };
         try
         {
-            var json = readFile(path);
-            return json == null ? this : WithFitted(FromJson(json));
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty(nameof(HabitCurve), out var c)
+                && c.ValueKind == JsonValueKind.Array)
+            {
+                var curve = c.Deserialize<HabitPoint[]>();
+                if (curve is { Length: > 0 }) return this with { HabitCurve = curve };
+            }
         }
         catch
         {
-            return this;
+            // broken file: flat curve
         }
+        return this with { HabitCurve = flat };
     }
 
     public const string OtdFilterPath = "HoverAim.Plugin.HoverAimFilter";
 
     /// <summary>
-    /// What the HoverAim filter runs with under these OTD settings (settings.json) for this tablet, or null if
-    /// the filter isn't enabled there.
+    /// What the HoverAim filter runs with under these OTD settings (settings.json) for this tablet and this
+    /// habit file text, or null if the filter isn't enabled there.
     /// </summary>
-    public static FilterParams? FromOtdSettings(string settingsJson, string tabletName, Func<string, string?> readFile)
+    public static FilterParams? FromOtdSettings(string settingsJson, string tabletName, string? habitJson)
     {
         try
         {
@@ -106,8 +100,7 @@ public sealed record FilterParams
                     Num("BrakingWeight", d.BrakingWeight), Num("StreamSteadiness", d.StreamSteadiness),
                     Num("HabitStrength", d.HabitStrength), Flag("PredictionEnabled", d.PredictionEnabled),
                     Num("PredictionMs", d.PredictionMs));
-                var file = v.TryGetValue("ParamsFile", out var pf) && pf.ValueKind == JsonValueKind.String ? pf.GetString() : null;
-                return sliders.WithParamsFile(file, readFile);
+                return sliders.WithHabitCurveFrom(habitJson);
             }
             return null;
         }

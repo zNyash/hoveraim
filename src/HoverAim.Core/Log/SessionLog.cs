@@ -156,9 +156,7 @@ public sealed class SessionLog : IDisposable
 
     public static SessionLog? Shared => Volatile.Read(ref _shared);
 
-    public static string DefaultDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".local", "share", "hoveraim", "logs");
+    public static string DefaultDirectory => Path.Combine(HoverAimPaths.DataDirectory, "logs");
 
     /// <summary>Creates the shared log on first call; later calls return the same instance.</summary>
     public static SessionLog ConfigureShared(Func<LogHeader> headerFactory)
