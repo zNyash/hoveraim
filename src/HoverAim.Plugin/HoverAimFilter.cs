@@ -42,7 +42,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     public float StreamSteadiness { get; set; }
 
     [Property("Habit correction"), DefaultPropertyValue(0f),
-     ToolTip("0..1. Shapes braking with the curve `hoveraim fit` saves to ~/.local/share/hoveraim/params.json. Needs Braking weight above 0. 0 = off.")]
+     ToolTip("0..1. Shapes braking with the curve `hoveraim fit` saves to params.json in the HoverAim data folder. Needs Braking weight above 0. 0 = off.")]
     public float HabitStrength { get; set; }
 
     [BooleanProperty("Prediction", ""), DefaultPropertyValue(false),

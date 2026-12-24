@@ -10,18 +10,6 @@ internal static class PluginShared
 {
     public static readonly IClock Clock = new SystemClock();
 
-    private static string SettingsPath
-    {
-        get
-        {
-            var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-            var config = string.IsNullOrEmpty(xdg)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config")
-                : xdg;
-            return Path.Combine(config, "OpenTabletDriver", "settings.json");
-        }
-    }
-
     public static SessionLog SessionFor(TabletReference tablet) =>
         SessionLog.ConfigureShared(() => HeaderFor(tablet));
 
@@ -29,7 +17,7 @@ internal static class PluginShared
     {
         var d = tablet.Properties.Specifications.Digitizer;
         string settings;
-        try { settings = File.ReadAllText(SettingsPath); }
+        try { settings = File.ReadAllText(HoverAimPaths.OtdSettingsFile); }
         catch { settings = ""; }
         var name = tablet.Properties.Name ?? "";
         var filter = FilterParams.FromOtdSettings(settings, name, HoverAimPaths.ReadHabitFile());

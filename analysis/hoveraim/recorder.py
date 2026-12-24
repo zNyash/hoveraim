@@ -1,7 +1,7 @@
 """Records osu! play state from tosu's websocket, so failed/quit plays can be synced to pen logs too.
 
 Reads only what tosu already publishes (it polls osu!'s memory itself); this adds no load to osu!.
-Writes ~/.local/share/hoveraim/plays/tosu-YYYY-MM-DD.jsonl: every message while playing, plus each state change.
+Writes plays/tosu-YYYY-MM-DD.jsonl in the HoverAim data folder: every message while playing, plus each state change.
 `run_record` starts tosu first when nothing answers on its port, and stops it again on exit (only a tosu it started).
 """
 from __future__ import annotations
@@ -18,12 +18,14 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import paths
+
 PLAY = 2
 DEFAULT_URL = "ws://127.0.0.1:24050/websocket/v2"
-DEFAULT_DIR = Path.home() / ".local" / "share" / "hoveraim" / "plays"
-DEFAULT_TOSU_LOG = Path.home() / ".local" / "share" / "hoveraim" / "tosu.log"
-FALLBACK_TOSU = Path("/opt/tosu/tosu")
-TOSU_ENV = "HOVERAIM_TOSU"
+DEFAULT_DIR = paths.data_dir() / "plays"
+DEFAULT_TOSU_LOG = paths.data_dir() / "tosu.log"
+FALLBACK_TOSU = Path(paths.default_tosu())
+TOSU_ENV = paths.TOSU_ENV
 
 
 def _get(d, *keys, default=None):
@@ -142,17 +144,11 @@ def _runnable(p: Path) -> bool:
 
 def find_tosu(explicit: Path | None = None, *, env=None, which=shutil.which,
               fallback: Path = FALLBACK_TOSU) -> Path | None:
-    """--tosu, then $HOVERAIM_TOSU, then `tosu` on PATH, then /opt/tosu/tosu. A given --tosu is never skipped."""
-    env = os.environ if env is None else env
+    """--tosu, then $HOVERAIM_TOSU, then `tosu` on PATH, then the usual install place (/opt/tosu/tosu, or
+    %LOCALAPPDATA%\\tosu\\tosu.exe on Windows). A given --tosu is never skipped."""
     if explicit is not None:
         return Path(explicit) if _runnable(Path(explicit)) else None
-    candidates = []
-    if env.get(TOSU_ENV):
-        candidates.append(Path(env[TOSU_ENV]))
-    on_path = which("tosu")
-    if on_path:
-        candidates.append(Path(on_path))
-    candidates.append(Path(fallback))
+    candidates = [Path(p) for p in paths.tosu_candidates(env=env, which=which)][:-1] + [Path(fallback)]
     return next((p for p in candidates if _runnable(p)), None)
 
 

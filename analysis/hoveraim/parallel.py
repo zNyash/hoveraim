@@ -5,7 +5,9 @@ import multiprocessing as mp
 import os
 from collections.abc import Callable, Sequence
 
-LOW_PRIORITY = 10  # nice value for workers and the simulator: they get the CPU only when nothing else wants it
+from .paths import LOW_NICE as LOW_PRIORITY  # noqa: F401  nice value for workers and the simulator
+from .paths import lower_priority as _lower_priority
+
 THREAD_CHOICES = ("full", "half", "quarter")
 DEFAULT_THREADS = "half"
 
@@ -29,13 +31,9 @@ def threads_from(spec: str | int | None, cpus: int | None = None) -> int:
 
 
 def lower_priority() -> None:
-    """Raise this process's nice value to LOW_PRIORITY (never lowers it; children inherit it)."""
-    try:
-        cur = os.getpriority(os.PRIO_PROCESS, 0)
-        if cur < LOW_PRIORITY:
-            os.setpriority(os.PRIO_PROCESS, 0, LOW_PRIORITY)
-    except (AttributeError, OSError):  # no nice on this platform, or not allowed: run as is
-        pass
+    """Low priority for this process and its children: nice LOW_PRIORITY on Linux (never lowers it),
+    below-normal priority class on Windows."""
+    _lower_priority()
 
 
 def context():

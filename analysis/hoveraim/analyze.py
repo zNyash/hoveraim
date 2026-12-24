@@ -13,6 +13,7 @@ from .metrics import Movement, hover_profile, ideal_area, movements, shake, shak
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .parallel import pmap
+from .paths import data_dir
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync
 from .tosu import TosuPlay, fine_sync_objects, read_tosu_plays, tosu_sync
 
@@ -87,7 +88,7 @@ def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLo
     return best, frac
 
 
-DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
+DEFAULT_PLAYS = data_dir() / "plays"
 
 
 def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),

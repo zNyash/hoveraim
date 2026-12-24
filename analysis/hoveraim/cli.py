@@ -4,15 +4,16 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from . import paths
 from .analyze import DEFAULT_PLAYS, AnalysisResult, analyze  # noqa: F401  (re-exported)
 
-HOME = Path.home()
-DEFAULT_OSU = HOME / "Games" / "osu!"
-DEFAULT_LOGS = HOME / ".local" / "share" / "hoveraim" / "logs"
-DEFAULT_REPORT = HOME / ".local" / "share" / "hoveraim" / "report.html"
-DEFAULT_PARAMS = HOME / ".local" / "share" / "hoveraim" / "params.json"
-DEFAULT_PROGRESS = HOME / ".local" / "share" / "hoveraim" / "progress.html"
-DEFAULT_CACHE = HOME / ".local" / "share" / "hoveraim" / "cache" / "plays"
+DATA = paths.data_dir()
+DEFAULT_LOGS = DATA / "logs"
+DEFAULT_REPORT = DATA / "report.html"
+DEFAULT_PARAMS = DATA / "params.json"
+DEFAULT_PROGRESS = DATA / "progress.html"
+DEFAULT_CACHE = DATA / "cache" / "plays"
+OSU_HELP = "your osu! folder, the one with osu!.db in it (default: found on its own)"
 
 
 class Threads(int):
@@ -41,25 +42,25 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hoveraim")
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("analyze", help="sync logs to replays and write the HTML report")
-    a.add_argument("--osu", type=Path, default=DEFAULT_OSU)
+    a.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
     a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     a.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     a.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     a.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
     f = sub.add_parser("fit", help="analyze, then find three presets to type into OTD; saves the habit curve")
-    f.add_argument("--osu", type=Path, default=DEFAULT_OSU)
+    f.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
     f.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     f.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS, help="where the habit curve is saved")
     f.add_argument("--sim", type=Path, default=None)
-    f.add_argument("--fits-dir", type=Path, default=None, help="where every fit is saved (default ~/.local/share/hoveraim/fits)")
+    f.add_argument("--fits-dir", type=Path, default=None, help=f"where every fit is saved (default {DATA / 'fits'})")
     f.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
     ps = sub.add_parser("presets", help="show the latest fit's presets again, without fitting")
     ps.add_argument("--all", action="store_true", help="one line per saved fit, oldest first")
-    ps.add_argument("--fits-dir", type=Path, default=None, help="where fits are saved (default ~/.local/share/hoveraim/fits)")
+    ps.add_argument("--fits-dir", type=Path, default=None, help=f"where fits are saved (default {DATA / 'fits'})")
     pg = sub.add_parser("progress", help="write a report of how your aim and results changed over time")
-    pg.add_argument("--osu", type=Path, default=DEFAULT_OSU)
+    pg.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
     pg.add_argument("--logs", type=Path, default=DEFAULT_LOGS, help="pen logs; its old/ folder is read too")
     pg.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     pg.add_argument("--out", type=Path, default=DEFAULT_PROGRESS)
@@ -69,9 +70,15 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("--url", default=None, help="tosu websocket (default ws://127.0.0.1:24050/websocket/v2)")
     rec.add_argument("--out", type=Path, default=None, help="folder for tosu-YYYY-MM-DD.jsonl")
     rec.add_argument("--tosu", type=Path, default=None,
-                     help="tosu executable (default: $HOVERAIM_TOSU, then tosu on PATH, then /opt/tosu/tosu)")
+                     help=f"tosu executable (default: $HOVERAIM_TOSU, then tosu on PATH, then {paths.default_tosu()})")
     rec.add_argument("--no-tosu", action="store_true", help="never start tosu; only record (wait for it if it's down)")
     args = ap.parse_args(argv)
+    if args.cmd in ("analyze", "fit", "progress") and args.osu is None:
+        cands = paths.osu_candidates()
+        args.osu = paths.find_osu_dir(cands)
+        if args.osu is None:
+            print(paths.osu_not_found_message(cands))
+            return 1
 
     if args.cmd == "analyze":
         from .report import write_report

@@ -18,6 +18,7 @@ from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, Movement, _across_of, _jitter_of, _residual, _smooth,
                       hold_stream_masks, wobble_grid, wobble_on)
 from .parallel import context, lower_priority
+from .paths import below_normal_kwargs, process_priority
 
 # Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
 BASE_DEFAULTS = {
@@ -401,7 +402,7 @@ def run_sim(sim_path: Path, log_path: Path, params: dict, t_from: float, t_to: f
         pp.write_text(json.dumps(params))
         subprocess.run([str(sim_path), "--log", str(log_path), "--params", str(pp), "--from", repr(float(t_from)),
                         "--to", repr(float(t_to)), "--out", str(op)], check=True, capture_output=True,
-                       preexec_fn=_sim_preexec())
+                       **_sim_popen_kwargs())
         a = np.fromfile(op, dtype=SIM_DTYPE)
     return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
 
@@ -422,6 +423,11 @@ def _sim_preexec():
     return _sim_child_setup if os.name == "posix" else None
 
 
+def _sim_popen_kwargs() -> dict:
+    """Low priority for the simulator: nice and die-with-parent on Linux, below-normal class on Windows."""
+    return {"preexec_fn": _sim_preexec()} if os.name == "posix" else below_normal_kwargs()
+
+
 SIM_TIMEOUT_S = 120.0
 REBUILD = "rebuild it: dotnet build src/HoverAim.Sim -c Release"
 
@@ -436,7 +442,7 @@ class SimServer:
         # a bigger first GC generation: the filter allocates a little per report, so fewer, cheaper collections
         env = dict(os.environ, DOTNET_GCgen0size=os.environ.get("DOTNET_GCgen0size", "0x4000000"))
         self.proc = subprocess.Popen([str(sim_path), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     text=True, bufsize=1, preexec_fn=_sim_preexec(), env=env)
+                                     text=True, bufsize=1, env=env, **_sim_popen_kwargs())
 
     def _reply(self, log_path: Path) -> str:
         import select
@@ -560,8 +566,8 @@ def _worker_run(gi: int, params: dict) -> list[Metrics]:
 def _worker_info() -> dict:
     sim = _W.get("sim")
     pid = sim.proc.pid if sim is not None and sim.proc.poll() is None else None
-    return {"pid": os.getpid(), "nice": os.getpriority(os.PRIO_PROCESS, 0), "sim_pid": pid,
-            "sim_nice": os.getpriority(os.PRIO_PROCESS, pid) if pid else None, "groups_run": sorted(_W["ran"])}
+    return {"pid": os.getpid(), "nice": process_priority(0), "sim_pid": pid,
+            "sim_nice": process_priority(pid) if pid else None, "groups_run": sorted(_W["ran"])}
 
 
 def _worker_main(tasks, results, *init) -> None:

@@ -8,7 +8,9 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-DATA = Path.home() / ".local" / "share" / "hoveraim"
+from . import paths
+
+DATA = paths.data_dir()
 DEFAULT_FITS = DATA / "fits"
 REPO = Path(__file__).resolve().parents[2]
 
