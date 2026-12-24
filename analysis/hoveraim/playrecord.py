@@ -19,7 +19,7 @@ from .fit import stop_errors
 from .haimlog import HaimLog
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
-from .results import replay_results
+from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
 
 MEASURE_VERSION = 1
 SLIDERS = ("ShakeSmoothingHz", "SpeedRelease", "BrakingWeight", "StreamSteadiness")
@@ -183,6 +183,8 @@ def measure_play(play: Play) -> PlayRecord:
 
     if play.tosu is not None:
         results = dict(play.tosu.results)
+        if results and play.tosu.mods & (MOD_RELAX | MOD_AUTOPILOT):  # no tap timing to speak of
+            results.update(ur=NAN, tap_mean_ms=NAN)
     elif play.replay is not None:
         results = replay_results(play.replay, bm)
     else:

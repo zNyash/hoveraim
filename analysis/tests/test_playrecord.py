@@ -137,3 +137,16 @@ def test_shrunk_log_invalidates(tmp_path):
     log = p.log.paths[0]
     log.write_bytes(log.read_bytes()[:-20])
     assert not cache.valid(rec.key)
+
+
+def test_tosu_relax_and_autopilot_have_no_ur(tmp_path):
+    from dataclasses import replace
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), replay=False, tosu=True, extra_replays=False)
+    (p,) = analyze(osu, logs, tmp_path / "plays").good_plays
+    res = {"counts": [100, 1, 0, 2], "accuracy": 0.98, "max_combo": 90, "ur": 80.0, "tap_mean_ms": -3.0,
+           "ur_source": "tosu"}
+    for mods, nan in ((0, False), (128, True), (8192, True)):
+        p.tosu = replace(p.tosu, mods=mods, results=dict(res))
+        r = measure_play(p).results
+        assert np.isnan(r["ur"]) == nan and np.isnan(r["tap_mean_ms"]) == nan
+        assert r["accuracy"] == 0.98 and r["ur_source"] == "tosu"
