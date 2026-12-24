@@ -167,7 +167,8 @@ METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm"
            ("stream_wobble_mm", "Fast sideways wobble in streams (mm)"), ("stream_shape_mm", "Stream notes rounded off (mm)"),
            ("lag_fast_ms", "Added lag, fast moves (ms)"), ("lag_slow_ms", "Added lag, slow moves (ms)"),
            ("lag_decel_ms", "Added lag as jumps slow down (ms)"),
-           ("stop_error_osupx", "Stop distance from circle centre (osu!px)")]
+           ("stop_error_osupx", "Stop distance from circle centre (osu!px)"),
+           ("jump_overshoot_mm", "Landing overshoot past where you stop (mm, shown only)")]
 
 
 PRESET_NOTE = {"responsive": "least lag", "balanced": "middle", "stable": "steadiest, most lag"}

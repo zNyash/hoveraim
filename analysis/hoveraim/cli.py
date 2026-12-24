@@ -100,7 +100,8 @@ METRIC_ROWS = [("lag_fast_ms", "Added lag, fast (ms)", "{:.1f}"), ("lag_slow_ms"
                ("lag_decel_ms", "Lag at jump end (ms)", "{:.1f}"),
                ("jitter_hold_mm", "Shake on circles (mm)", "{:.4f}"),
                ("stream_wobble_mm", "Stream wobble (mm)", "{:.4f}"),
-               ("stop_error_osupx", "Stop distance (osu!px)", "{:.2f}")]
+               ("stop_error_osupx", "Stop distance (osu!px)", "{:.2f}"),
+               ("jump_overshoot_mm", "Landing overshoot (mm)", "{:.2f}")]
 
 
 def format_presets(presets: dict) -> str:

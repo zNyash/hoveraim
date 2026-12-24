@@ -39,7 +39,9 @@ LOG_SEARCH = {"ShakeSmoothingHz"}
 EXTRA_STEPS = {"ShakeSmoothingHz": 2}
 # Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves, end of jumps).
 # The budget alone decides how heavy a preset may go: within it, the steadiest setting wins. The end-of-jump
-# limit is what keeps braking in check: braking only adds lag while a jump slows down.
+# limit is what keeps braking in check: braking only adds lag on the final approach of a jump (see _jump_end_mask).
+# Its 2/5/10 ms kept their meaning when that measure moved down to the final approach: on the player's plays it
+# reads about 1.7x lag_fast_ms and 0.55x lag_slow_ms at the same smoothing, so it still sits between those limits.
 PRESETS: dict[str, tuple[float, float, float]] = {
     "responsive": (1.0, 4.0, 2.0),
     "balanced": (2.5, 8.0, 5.0),
@@ -80,17 +82,16 @@ def _stop_windows(song_ms: np.ndarray, hit_ms: np.ndarray) -> tuple[np.ndarray, 
             np.searchsorted(song_ms, hit_ms + STOP_WINDOW_MS, "right"))
 
 
-def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray, hit_ms: np.ndarray,
-                windows: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
-    """For each target: distance from its centre where the cursor is slowest within ±80 ms of the hit time.
-    windows: _stop_windows(song_ms, hit_ms), when the same times are scored many times."""
-    out = np.full(len(targets), np.nan)
+def _rest_points(song_ms: np.ndarray, cursor_osu: np.ndarray, hit_ms: np.ndarray,
+                 windows: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
+    """For each hit: index where the cursor is slowest within ±80 ms of it (-1 if too few samples)."""
+    out = np.full(len(hit_ms), -1, int)
     song_ms = np.asarray(song_ms, float)
     # 20 ms-smoothed speed: a few ms of standing still between tablet reports is not a stop
     v = np.linalg.norm(_smooth(song_ms / 1000.0, cursor_osu, STOP_SPEED_WINDOW_S, deriv=1), axis=1)
     if windows is None:
         windows = _stop_windows(song_ms, hit_ms)
-    for i, (tg, h) in enumerate(zip(targets, hit_ms)):
+    for i, h in enumerate(hit_ms):
         if windows is not None:
             lo = int(windows[0][i])
             idx = lo + np.flatnonzero(np.isfinite(v[lo:int(windows[1][i])]))
@@ -98,8 +99,39 @@ def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray
             idx = np.flatnonzero((song_ms >= h - STOP_WINDOW_MS) & (song_ms <= h + STOP_WINDOW_MS) & np.isfinite(v))
         if len(idx) < 3:
             continue
-        j = idx[np.argmin(v[idx])]
-        out[i] = float(np.linalg.norm(cursor_osu[j] - tg))
+        out[i] = idx[np.argmin(v[idx])]
+    return out
+
+
+def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray, hit_ms: np.ndarray,
+                windows: tuple[np.ndarray, np.ndarray] | None = None, rest: np.ndarray | None = None) -> np.ndarray:
+    """For each target: distance from its centre where the cursor is slowest within ±80 ms of the hit time.
+    windows: _stop_windows(song_ms, hit_ms), when the same times are scored many times. rest: _rest_points(...)."""
+    if rest is None:
+        rest = _rest_points(song_ms, cursor_osu, hit_ms, windows)
+    out = np.full(len(targets), np.nan)
+    for i, (tg, j) in enumerate(zip(targets, rest)):
+        if j >= 0:
+            out[i] = float(np.linalg.norm(cursor_osu[j] - tg))
+    return out
+
+
+OVERSHOOT_MIN_MM = 1.0  # a "jump" whose output moved less than this before resting has no direction to overshoot in
+
+
+def overshoots_mm(sim_mm: np.ndarray, rest: np.ndarray, spans: np.ndarray) -> np.ndarray:
+    """Per jump: how far (mm) the output went past the point where it came to rest, along the jump.
+    rest: index of the rest point (_rest_points, -1 if none); spans: (start, end) index ranges, from halfway
+    through the jump to its settle end. NaN where there is no rest point or the output barely moved."""
+    out = np.full(len(rest), np.nan)
+    for i, (j, (i0, i1)) in enumerate(zip(rest, spans)):
+        if j < 0 or not (i0 <= j < i1):
+            continue
+        d = sim_mm[j] - sim_mm[i0]
+        n = float(np.hypot(*d))
+        if n < OVERSHOOT_MIN_MM:
+            continue
+        out[i] = max(0.0, float(np.max((sim_mm[i0:i1] - sim_mm[j]) @ (d / n))))
     return out
 
 
@@ -236,6 +268,7 @@ class _Grid:
     lag_decel: object
     shape: object
     stop_windows: object
+    landing: np.ndarray
 
 
 class PlayPre:
@@ -264,6 +297,11 @@ class PlayPre:
         self.jump_ms = np.array([o.time_ms for o in jumps])
         prev = {id(o): p for p, o in zip(objs, objs[1:])}
         jump_from_ms = np.array([prev[id(o)].time_ms for o in jumps])
+        nxt = {id(p): o for p, o in zip(objs, objs[1:])}
+        # landing span (overshoot): halfway through the jump to 80 ms after the hit, or 20 ms before the next note
+        self.landing_ms = np.array([[(prev[id(o)].time_ms + o.time_ms) / 2,
+                                     min(o.time_ms + STOP_WINDOW_MS, nxt[id(o)].time_ms - 20.0) if id(o) in nxt
+                                     else o.time_ms + STOP_WINDOW_MS] for o in jumps]).reshape(-1, 2)
         self.jump_from_wall = sync.wall_of_song(jump_from_ms) if len(jumps) else np.zeros(0)
         self.jump_wall = sync.wall_of_song(self.jump_ms) if len(jumps) else np.zeros(0)
         hits = [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
@@ -289,7 +327,8 @@ class PlayPre:
                      _lag_prep(pos, vel, sp, _slow_mask(t, sp)),
                      _lag_prep(pos, vel, sp, _jump_end_mask(t, sp, acc, self.jump_from_wall, self.jump_wall,
                                                           self.fast_cut)),
-                     self._shape_prep(t), _stop_windows(song_ms, self.jump_ms))
+                     self._shape_prep(t), _stop_windows(song_ms, self.jump_ms),
+                     np.searchsorted(song_ms, self.landing_ms, "left").reshape(-1, 2))
 
     def _shape_prep(self, t):
         if self.hit_wall is None:
@@ -319,7 +358,9 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | N
     mm = units / pre.upmm
     r = _residual(t, mm)
     cursor = screen_to_osu(play.sync.pf, tablet_to_screen(pre.am, units))
-    errs = stop_errors(g.song_ms, cursor, pre.jump_targets, pre.jump_ms, g.stop_windows)
+    rest = _rest_points(g.song_ms, cursor, pre.jump_ms, g.stop_windows)
+    errs = stop_errors(g.song_ms, cursor, pre.jump_targets, pre.jump_ms, rest=rest)
+    over = overshoots_mm(mm, rest, g.landing)
     return {
         "jitter_hold_mm": _jitter_of(r, t, g.hold),
         "jitter_stream_mm": _across_of(r, t, mm, g.stream),
@@ -329,6 +370,7 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | N
         "lag_slow_ms": _lag_on(g.lag_slow, mm),
         "lag_decel_ms": _lag_on(g.lag_decel, mm),
         "stop_error_osupx": float(np.nanmedian(errs)) if np.isfinite(errs).any() else float("nan"),
+        "jump_overshoot_mm": float(np.nanmean(over)) if np.isfinite(over).any() else float("nan"),
     }
 
 

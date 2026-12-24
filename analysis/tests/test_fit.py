@@ -317,6 +317,21 @@ def test_braking_shows_up_as_jump_end_lag(tmp_path):
     assert new_cost > 3 * abs(old_cost)  # ...which the jump-speed-only measure barely saw
 
 
+def test_overshoot_is_how_far_past_the_rest_point_the_landing_went():
+    from hoveraim.fit import overshoots_mm
+    t = np.arange(0, 0.4, 0.001)
+    # lands at 50 mm along a diagonal, swings 2 mm past it, then settles back
+    s = np.where(t < 0.2, 52 * np.sin(np.pi / 2 * t / 0.2), 50 + 2 * np.exp(-(t - 0.2) / 0.02))
+    u = np.array([0.6, 0.8])
+    mm = s[:, None] * u
+    rest = np.array([350])
+    assert overshoots_mm(mm, rest, np.array([[100, 400]]))[0] == pytest.approx(2.0, abs=0.05)
+    creep = (50 * (1 - np.exp(-t / 0.05)))[:, None] * u  # comes in without passing the rest point
+    assert overshoots_mm(creep, rest, np.array([[100, 400]]))[0] == pytest.approx(0.0, abs=0.05)
+    assert np.isnan(overshoots_mm(mm, np.array([-1]), np.array([[100, 400]]))[0])  # no rest point
+    assert np.isnan(overshoots_mm(mm, rest, np.array([[349, 400]]))[0])  # barely moved: no direction
+
+
 def test_smoothing_is_searched_on_a_log_scale_with_fine_last_steps():
     from hoveraim.fit import SEARCH, _candidates, _narrow
     lo, hi = SEARCH["ShakeSmoothingHz"]

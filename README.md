@@ -20,8 +20,10 @@ The OTD sliders are the filter's settings: what you see in the UI is what runs.
 
 Each preset is the steadiest setting (least stream wobble, shake on circles and stop distance, each counted
 against smoothing off) whose added lag stays within the preset's budget: one limit for fast moves, one for slow
-moves and one for the end of jumps (where braking adds its weight). Stop distance barely moves between settings,
-so in practice the presets differ in stream wobble and shake.
+moves and one for the end of jumps: the final approach to each jump's circle, as the pen slows from jump speed to
+20 mm/s, where braking adds its weight. Stop distance barely moves between settings, so in practice the presets
+differ in stream wobble and shake. The report also shows landing overshoot (how far past the point where you stop
+the cursor swings at the end of a jump); it is shown, not scored.
 
 `fit`, `analyze` and `progress` work on several CPU threads at once. `--threads half` is the default; `--threads quarter`
 leaves more room if you play while it runs, `--threads full` is fastest, and `--threads 3` picks an exact number.
