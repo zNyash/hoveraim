@@ -482,3 +482,25 @@ def test_habit_fit_params():
     assert p == dict(stable, HabitStrength=1.0)
     for presets in ({"stable": (None, {})}, {"stable": (dict(stable, BrakingWeight=0.0), {})}, {}):
         assert habit_fit_params(base, presets) == dict(base, BrakingWeight=1.0, HabitStrength=1.0)
+
+
+def test_fit_phases_are_timed():
+    from hoveraim.fit import fit_habit_curve_sim
+    from hoveraim.progress_line import Progress
+    pr = Progress(out=None)
+    fit_presets([], dict(BASE_DEFAULTS), evaluate=_lag_vs_hz_eval([]), progress=pr)
+    fit_habit_curve_sim(_linear_habit_eval([-5.0] * 4), EDGES4, MEDS4, dict(BASE_DEFAULTS), progress=pr)
+    pr.finish()
+    names = [r["phase"] for r in pr.timings()]
+    assert names == ["responsive", "balanced", "stable", "habit sweep", "habit refine"]
+
+
+def test_workers_report_each_result_to_the_parent():
+    from hoveraim.fit import _Workers
+    seen = []
+    w = _Workers(2, ([], [], None, None))
+    try:
+        out = w.run([(k % 2, abs, (-k,)) for k in range(5)], on_result=seen.append)
+    finally:
+        w.close()
+    assert out == [0, 1, 2, 3, 4] and sorted(seen) == [0, 1, 2, 3, 4]

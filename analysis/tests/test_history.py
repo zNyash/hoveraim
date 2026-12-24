@@ -99,3 +99,9 @@ def test_plays_carry_their_log_names_and_old_files_still_load(tmp_path, capsys):
     assert cli.main(["presets", "--all", "--fits-dir", str(d)]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines[0].startswith("2026-12-24 09:00  1 plays") and lines[1].startswith("2026-12-25 09:00  2 plays")
+
+
+def test_save_fit_keeps_phase_timings(tmp_path):
+    t = [{"phase": "responsive", "seconds": 12.5, "sim_sets": 40, "plays": 28}]
+    p = save_fit(tmp_path / "fits", _presets(), CURVE, ["a.osr"], None, datetime(2026, 12, 24, 9, 0, 0), timings=t)
+    assert json.loads(p.read_text())["timings"] == t

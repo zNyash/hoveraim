@@ -263,6 +263,10 @@ def test_fit_saves_the_simulated_habit_curve(tmp_path, monkeypatch, capsys):
     assert "Habit curve" in report and "300 jumps" in report
     saved = json.loads(next((tmp_path / "fits").glob("*.json")).read_text())
     assert saved["habit_curve"] == curve
+    phases = [r["phase"] for r in saved["timings"]]
+    assert phases[:2] == ["analyze", "loading plays"] and "habit sweep" in phases and "habit refine" in phases
+    assert "sim sets" in printed and "habit sweep" in printed  # the timing table
+    assert "sim sets" in report
 
 
 def test_fit_threads_choice_reaches_analyze_and_the_search(tmp_path, monkeypatch, capsys):

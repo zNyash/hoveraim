@@ -192,8 +192,18 @@ def _habit_chart(habit_curve: list[dict], counts: list[int]) -> str:
     return _png(fig)
 
 
+def _timings_table(timings: list[dict] | None) -> str:
+    if not timings:
+        return ""
+    rows = "".join(f"<tr><td>{html.escape(r['phase'])}</td><td>{r['seconds']:.1f}</td><td>{r['sim_sets']}</td>"
+                   f"<td>{r['plays']}</td></tr>" for r in timings)
+    total = sum(r["seconds"] for r in timings)
+    return (f"<h3>Time per phase</h3><table><tr><th>Phase</th><th>Time (s)</th><th>sim sets</th><th>Plays</th></tr>"
+            f"{rows}<tr><td><b>total</b></td><td><b>{total:.1f}</b></td><td></td><td></td></tr></table>")
+
+
 def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_path,
-                    habit_counts: list[int] | None = None) -> str:
+                    habit_counts: list[int] | None = None, timings: list[dict] | None = None) -> str:
     """Three presets side by side: slider values to type into OTD, and what each measured on these plays."""
     names = list(presets)
     head = "".join(f"<th>{html.escape(n)}<br><small>{PRESET_NOTE.get(n, '')}</small></th>" for n in names)
@@ -234,4 +244,4 @@ prediction are yours to set; fitting never changes them.</p>
 <p>Saved to <code>{html.escape(str(params_path))}</code> and loaded by the filter on its own the next time OTD
 applies settings. It does nothing unless Habit correction and Braking weight are above 0 (both are 0 by default),
 and it only changes how strongly braking smooths as you slow down. {how} {html.escape(curve)}</p>
-{chart}"""
+{chart}{_timings_table(timings)}"""

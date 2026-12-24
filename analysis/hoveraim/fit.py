@@ -20,6 +20,7 @@ from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, _across_of, _jitter_of, _
                       hold_stream_masks, wobble_grid, wobble_on)
 from .parallel import context, lower_priority
 from .paths import below_normal_kwargs, process_priority
+from .progress_line import Progress
 
 # Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
 BASE_DEFAULTS = {
@@ -729,8 +730,9 @@ class _Workers:
         for p in self.procs:
             p.start()
 
-    def run(self, jobs: list[tuple[int, Callable, tuple]]) -> list:
-        """jobs: (worker, fn, args); results in the same order. Raises if a job fails or a worker dies."""
+    def run(self, jobs: list[tuple[int, Callable, tuple]], on_result: Callable[[int], None] | None = None) -> list:
+        """jobs: (worker, fn, args); results in the same order. Raises if a job fails or a worker dies.
+        on_result(i): called here, in the parent, as each job's result comes back (for progress)."""
         for i, (w, fn, args) in enumerate(jobs):
             self.tasks[w].put((i, fn, args))
         out: list = [None] * len(jobs)
@@ -747,6 +749,8 @@ class _Workers:
                 raise RuntimeError(val)
             out[i] = val
             left -= 1
+            if on_result is not None:
+                on_result(i)
         return out
 
     def close(self) -> None:
@@ -793,7 +797,9 @@ class Evaluator:
     processes keeps one simulator running for the play groups it owns; independent parameter sets and play
     groups run side by side. Use as a context manager, or close() it; terminate() on an error or Ctrl+C."""
 
-    def __init__(self, plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1):
+    def __init__(self, plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1,
+                 progress: Progress | None = None):
+        self.progress = progress if progress is not None else Progress(out=None)
         self.plays = list(plays)
         log_pres: dict[int, _LogPre] = {}
         for p in self.plays:
@@ -819,7 +825,8 @@ class Evaluator:
         tasks = [(gi, k) for k in range(len(plist)) for gi in range(len(self.groups))]
         tasks.sort(key=lambda gk: -self.groups[gk[0]].cost)  # longest first, so no worker is left with a big one
         jobs = [(self._owners[gi][k % len(self._owners[gi])], _worker_run, (gi, plist[k])) for gi, k in tasks]
-        res = self._workers.run(jobs)
+        self.progress.batch(len(plist), len(self.groups), plays=len(self.plays))
+        res = self._workers.run(jobs, on_result=lambda i: self.progress.tick(tasks[i][1]))
         per: list[dict[int, Metrics]] = [{} for _ in plist]
         for (gi, k), ms in zip(tasks, res):
             per[k].update(zip(self.groups[gi].plays, ms))
@@ -837,11 +844,13 @@ class Evaluator:
         plist = list(plist)
         if not plist:
             return []
-        first = self._baseline is None
-        runs = self._run(([dict(plist[0], **PASSTHROUGH)] if first else []) + plist)
-        if first:
-            self._baseline = runs.pop(0)
-        return [self._combine(ms) for ms in runs]
+        if self._baseline is None:  # smoothing off: what lag and steadiness are measured against
+            prev = self.progress.current
+            self.progress.phase("baseline", plays=len(self.plays))
+            self._baseline = self._run([dict(plist[0], **PASSTHROUGH)])[0]
+            if prev is not None:
+                self.progress.phase(prev)
+        return [self._combine(ms) for ms in self._run(plist)]
 
     def _combine(self, ms: list[Metrics]) -> Metrics:
         base = self._baseline or []
@@ -892,8 +901,9 @@ class Evaluator:
             pass
 
 
-def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1) -> Evaluator:
-    return Evaluator(plays, sim_path, threads)
+def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1,
+                   progress: Progress | None = None) -> Evaluator:
+    return Evaluator(plays, sim_path, threads, progress)
 
 
 # ---------- fitting ----------
@@ -962,7 +972,8 @@ def _narrow(name: str, cur: float, lo: float, hi: float) -> tuple[float, float]:
 
 
 def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
-            passes: int, steps: int, start: dict | None = None) -> tuple[dict | None, Metrics]:
+            passes: int, steps: int, start: dict | None = None,
+            progress: Progress | None = None) -> tuple[dict | None, Metrics]:
     """Coordinate search over SEARCH within one lag budget, from `start` (default base).
     (None, {}) if no candidate met it. A coordinate's candidates only differ in that slider, so they are
     evaluated together and then compared in order, exactly as one at a time."""
@@ -971,8 +982,10 @@ def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
     best_score = objective(best_metrics, budget)
     found = np.isfinite(best_score)
     ranges = dict(SEARCH)
-    for _ in range(passes):
+    for i in range(passes):
         for name, (lo, hi) in ranges.items():
+            if progress is not None:
+                progress.step(f"pass {i + 1}/{passes}, {name}")
             cands = [dict(cur, **{name: float(v)}) for v in _candidates(name, lo, hi, steps)]
             for cand, m in zip(cands, evaluate.many(cands)):
                 sc = objective(m, budget)
@@ -996,11 +1009,12 @@ def lightest(base: dict) -> dict:
 
 def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
                 sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5,
-                threads: int = 1) -> dict[str, tuple[dict | None, Metrics]]:
+                threads: int = 1, progress: Progress | None = None) -> dict[str, tuple[dict | None, Metrics]]:
     """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
-    Never changes HabitStrength or prediction."""
+    Never changes HabitStrength or prediction. progress: phases are named after the presets."""
     own = evaluate is None
-    ev = make_evaluator(plays, sim_path, threads) if own else evaluate
+    progress = progress if progress is not None else Progress(out=None)
+    ev = make_evaluator(plays, sim_path, threads, progress) if own else evaluate
     try:
         run = _memo(ev)
         out: dict[str, tuple[dict | None, Metrics]] = {}
@@ -1008,10 +1022,11 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
         # starts from the best of base, the lightest setting and the earlier results: a looser preset is never
         # shakier than a tighter one.
         for name, budget in sorted(PRESETS.items(), key=lambda kv: kv[1]):
+            progress.phase(name, plays=len(plays))
             seeds = [dict(base), lightest(base)] + [p for p, _ in out.values() if p is not None]
             scored = run.many(seeds)
             start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], budget))]
-            out[name] = _search(run, base, budget, passes, steps, start)
+            out[name] = _search(run, base, budget, passes, steps, start, progress)
         return {name: out[name] for name in PRESETS}
     except BaseException:
         if own:
@@ -1067,7 +1082,7 @@ def _zero_crossing(xs: np.ndarray, errs: np.ndarray) -> float:
 
 
 def fit_habit_curve_sim(evaluate, plays_edges: np.ndarray, medians_mm: np.ndarray, params: dict,
-                        info: dict | None = None) -> list[dict]:
+                        info: dict | None = None, progress: Progress | None = None) -> list[dict]:
     """The habit curve, measured by running the pen through the filter: one point per jump group (at its median
     hand distance), each with the braking multiplier (0..2) at which that group's jumps land on average neither
     short nor long. plays_edges: habit_groups(...) edges; params: habit_fit_params(...). Fewer than two edges
@@ -1095,9 +1110,12 @@ def fit_habit_curve_sim(evaluate, plays_edges: np.ndarray, medians_mm: np.ndarra
             out[i, :len(e)] = e
         return out
 
+    progress = progress if progress is not None else Progress(out=None)
+    progress.phase("habit sweep")
     sweep = errors(run.many([with_curve(np.full(groups, v)) for v in HABIT_SWEEP]))
     mults = np.clip([_zero_crossing(HABIT_SWEEP, sweep[:, k]) for k in range(groups)], *HABIT_RANGE)
     trials = [mults, np.clip(mults - HABIT_REFINE_STEP, *HABIT_RANGE), np.clip(mults + HABIT_REFINE_STEP, *HABIT_RANGE)]
+    progress.phase("habit refine")
     refine = errors(run.many([with_curve(t) for t in trials]))
     best = np.array(mults, float)
     for k in range(groups):

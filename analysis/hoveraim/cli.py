@@ -271,6 +271,7 @@ def _fit(args) -> int:
 
     from .fit import (DEFAULT_SIM, fit_habit_curve_sim, fit_presets, habit_fit_params, habit_groups, habit_points,
                       make_evaluator, sim_defaults)
+    from .progress_line import Progress, format_timings
     from .report import presets_section, write_report
 
     import subprocess
@@ -292,33 +293,43 @@ def _fit(args) -> int:
         return 1
     note = f", {args.threads.note}" if getattr(args.threads, "note", "") else ""
     print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
+    progress = Progress()
+    progress.phase("analyze")
     res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
     _mark_unused(args.logs, res)
     if not res.good_plays:
+        progress.finish()
         from .analyze import explain_no_plays
         print(explain_no_plays(res))
         write_report(res, args.out)
         return 1
-    ev = make_evaluator(res.good_plays, sim, args.threads)  # one set of simulators for the presets and the curve
+    progress.phase("loading plays", plays=len(res.good_plays))
+    # one set of simulators for the presets and the curve
+    ev = make_evaluator(res.good_plays, sim, args.threads, progress=progress)
     try:
-        presets = fit_presets(res.good_plays, base, evaluate=ev, sim_path=sim, threads=args.threads)
+        presets = fit_presets(res.good_plays, base, evaluate=ev, sim_path=sim, threads=args.threads,
+                              progress=progress)
         dists = ev.habit_distances()
         edges = habit_groups(dists)
         medians, counts = habit_points(dists, edges)
-        curve = fit_habit_curve_sim(ev, edges, medians, habit_fit_params(base, presets))
+        curve = fit_habit_curve_sim(ev, edges, medians, habit_fit_params(base, presets), progress=progress)
     except KeyboardInterrupt:
         ev.terminate()
+        progress.finish()
         print("\nStopped: nothing was saved.")
         return 130
     except BaseException:
         ev.terminate()
+        progress.finish()
         raise
     finally:
         ev.close()
+    progress.finish()
+    timings = progress.timings()
     args.params_out.parent.mkdir(parents=True, exist_ok=True)
     args.params_out.write_text(json.dumps({"HabitCurve": curve}, indent=2))
     counts = [int(c) for c in counts] if len(edges) >= 2 else None
-    out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out, counts))
+    out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out, counts, timings))
     print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
     print(format_presets(presets))
     if counts is None:
@@ -329,12 +340,13 @@ def _fit(args) -> int:
     print(f"Habit curve saved to {args.params_out} (the filter loads it on its own, next time OTD applies settings). "
           f"It does nothing unless Habit correction and Braking weight are above 0 (both are 0 by default). "
           f"Report: {out}")
+    print("\nTime per phase:\n" + format_timings(timings))
     from datetime import datetime
 
     from .history import DEFAULT_FITS, save_fit
     from .playrecord import play_key
     saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, curve, [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in res.good_plays], out,
-                     datetime.now())
+                     datetime.now(), timings=timings)
     print(f"Fit saved to {saved} (see it again any time with: hoveraim presets)")
     return 0
 
