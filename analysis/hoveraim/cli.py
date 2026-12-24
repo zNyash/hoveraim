@@ -41,6 +41,7 @@ THREADS_HELP = ("worker processes: full, half or quarter of your CPU threads, or
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hoveraim")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor", help="check your setup: OTD, the plugin, osu!, the simulator, logs, tosu")
     a = sub.add_parser("analyze", help="sync logs to replays and write the HTML report")
     a.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
     a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
@@ -73,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
                      help=f"tosu executable (default: $HOVERAIM_TOSU, then tosu on PATH, then {paths.default_tosu()})")
     rec.add_argument("--no-tosu", action="store_true", help="never start tosu; only record (wait for it if it's down)")
     args = ap.parse_args(argv)
+    if args.cmd == "doctor":
+        from . import doctor
+        return doctor.print_checks(doctor.run_checks())
     if args.cmd in ("analyze", "fit", "progress") and args.osu is None:
         cands = paths.osu_candidates()
         args.osu = paths.find_osu_dir(cands)

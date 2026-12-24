@@ -1,0 +1,153 @@
+"""hoveraim doctor: each check passes and fails against a fake setup; with nothing installed none raises."""
+import json
+import stat
+import sys
+
+import pytest
+
+from hoveraim import doctor
+from hoveraim.doctor import Check, run_checks
+
+FILTER = "HoverAim.Plugin.HoverAimFilter"
+LOGGER = "HoverAim.Plugin.HoverAimLogger"
+NAMES = ["OTD settings", "Plugin installed", "Logger enabled", "Filter enabled", "osu! folder", "Simulator runs",
+         "Logs present", "tosu found"]
+
+
+def _settings(filters):
+    return {"Profiles": [{"Tablet": "Pen 1", "Filters": [{"Path": p, "Enable": e, "Settings": []} for p, e in filters]}]}
+
+
+def _sim(tmp_path, body=None, name="fake-sim"):
+    body = body or 'echo \'{"ShakeSmoothingHz": 6}\''
+    p = tmp_path / name
+    p.write_text("#!/bin/sh\n" + body + "\n")
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    return p
+
+
+def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True, sim_body=None):
+    home = tmp_path / "home"
+    env = {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "cfg")}
+    otd = home / "cfg" / "OpenTabletDriver"
+    otd.mkdir(parents=True)
+    if settings is not None:
+        (otd / "settings.json").write_text(settings if isinstance(settings, str) else json.dumps(settings))
+    if dlls:
+        plug = otd / "Plugins" / "HoverAim"
+        plug.mkdir(parents=True)
+        for n in ("HoverAim.Plugin.dll", "HoverAim.Core.dll"):
+            (plug / n).write_bytes(b"MZ")
+    osu_dir = tmp_path / "osu!"
+    osu_dir.mkdir()
+    if osu:
+        (osu_dir / "osu!.db").write_bytes(b"x")
+    if logs:
+        (home / "data" / "hoveraim" / "logs").mkdir(parents=True)
+        (home / "data" / "hoveraim" / "logs" / "2026-12-24_120000.haim").write_bytes(b"x")
+    tosu_exe = _sim(tmp_path, "true", name="fake-tosu") if tosu else tmp_path / "no-tosu"
+    kw = dict(env=env, platform="linux", sim=_sim(tmp_path, sim_body) if sim_body is not False else tmp_path / "nosim",
+              osu_candidates=[osu_dir], tosu_candidates=[tosu_exe])
+    return kw
+
+
+ALL_ON = _settings([(LOGGER, True), (FILTER, True)])
+
+
+def _by_name(checks):
+    return {c.name: c for c in checks}
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="fake simulator is a shell script")
+def test_everything_in_place_passes(tmp_path):
+    checks = run_checks(**_setup(tmp_path, settings=ALL_ON))
+    assert [c.name for c in checks] == NAMES
+    assert all(c.ok is True for c in checks), [c for c in checks if c.ok is not True]
+
+
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="fake simulator is a shell script")
+def test_each_check_fails_on_its_own(tmp_path):
+    c = _by_name(run_checks(**_setup(tmp_path / "a", settings=None)))
+    assert c["OTD settings"].ok is False and "settings.json" in c["OTD settings"].detail
+    assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is False
+
+    c = _by_name(run_checks(**_setup(tmp_path / "b", settings=ALL_ON, dlls=False)))
+    assert c["Plugin installed"].ok is False and "HoverAim.Plugin.dll" in c["Plugin installed"].detail
+
+    c = _by_name(run_checks(**_setup(tmp_path / "c", settings=_settings([(LOGGER, False), (FILTER, True)]))))
+    assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is True
+
+    c = _by_name(run_checks(**_setup(tmp_path / "d", settings=_settings([(LOGGER, True)]))))
+    assert c["Logger enabled"].ok is True and c["Filter enabled"].ok is False
+
+    c = _by_name(run_checks(**_setup(tmp_path / "e", settings=ALL_ON, osu=False)))
+    assert c["osu! folder"].ok is False and "--osu" in c["osu! folder"].detail
+
+    c = _by_name(run_checks(**_setup(tmp_path / "f", settings=ALL_ON, sim_body="exit 3")))
+    assert c["Simulator runs"].ok is False
+
+    c = _by_name(run_checks(**_setup(tmp_path / "g", settings=ALL_ON, sim_body=False)))
+    assert c["Simulator runs"].ok is False
+
+    c = _by_name(run_checks(**_setup(tmp_path / "h", settings=ALL_ON, logs=False)))
+    assert c["Logs present"].ok is False
+
+    c = _by_name(run_checks(**_setup(tmp_path / "i", settings=ALL_ON, tosu=False)))
+    assert c["tosu found"].ok is None  # a warning, not a failure
+
+
+def test_broken_settings_json_fails_without_raising(tmp_path):
+    c = _by_name(run_checks(**_setup(tmp_path, settings="{not json", sim_body=False)))
+    assert c["OTD settings"].ok is False and c["Logger enabled"].ok is False
+
+
+def test_enabled_in_any_profile_counts(tmp_path):
+    s = {"Profiles": [{"Tablet": "A", "Filters": []},
+                      {"Tablet": "B", "Filters": [{"Path": LOGGER, "Enable": True}, {"Path": FILTER, "Enable": True}]}]}
+    c = _by_name(run_checks(**_setup(tmp_path, settings=s, sim_body=False)))
+    assert c["Logger enabled"].ok is True and "B" in c["Logger enabled"].detail
+
+
+def test_nothing_installed_at_all_every_check_runs(tmp_path):
+    env = {"HOME": str(tmp_path / "empty"), "LOCALAPPDATA": str(tmp_path / "empty")}
+    for plat in ("linux", "win32"):
+        checks = run_checks(env=env, platform=plat, sim=tmp_path / "missing-sim", osu_candidates=[],
+                            tosu_candidates=[])
+        assert [c.name for c in checks] == NAMES
+        assert all(isinstance(c, Check) for c in checks)
+        assert [c.ok for c in checks] == [False] * 7 + [None]
+        assert all(c.detail for c in checks)
+
+
+def test_a_check_that_raises_is_reported_not_thrown(tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("kaput")
+    monkeypatch.setattr(doctor, "_check_logs", boom)
+    checks = run_checks(env={"HOME": str(tmp_path)}, platform="linux", sim=tmp_path / "x", osu_candidates=[],
+                        tosu_candidates=[])
+    c = _by_name(checks)["Logs present"]
+    assert c.ok is False and "kaput" in c.detail
+
+
+def test_cli_prints_one_line_per_check_and_exit_code(capsys, monkeypatch):
+    monkeypatch.setattr(doctor, "run_checks", lambda **kw: [Check("A", True, "fine"), Check("B", None, "meh")])
+    from hoveraim.cli import main
+    assert main(["doctor"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "✓ A — fine" and out[1] == "! B — meh"
+    monkeypatch.setattr(doctor, "run_checks", lambda **kw: [Check("A", False, "fix it")])
+    assert main(["doctor"]) == 1
+    assert capsys.readouterr().out.splitlines()[0] == "✗ A — fix it"
+
+
+def test_cli_output_survives_a_console_that_cannot_print_ticks(monkeypatch):
+    import io
+    raw = io.BytesIO()
+    stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(doctor, "run_checks", lambda **kw: [Check("A", True, "ok")])
+    from hoveraim.cli import main
+    assert main(["doctor"]) == 0
+    stream.flush()
+    assert raw.getvalue()  # printed something, no UnicodeEncodeError
+
