@@ -56,6 +56,9 @@ PATH, then `/opt/tosu/tosu` (Linux) or `%LOCALAPPDATA%\tosu\tosu.exe` (Windows).
 stops tosu again, but only if it started it. `--no-tosu` only records and never starts tosu. It only reads what
 tosu publishes, and the filter never sees any of it.
 
+A tosu started by something else works too, for example the one osu-winello starts along with osu!. If no tosu is
+installed, `hoveraim record` waits until one answers on `127.0.0.1:24050` and then records.
+
 ## Tuning: `hoveraim fit`
 
 ```
@@ -104,8 +107,18 @@ exact count.
 - **"HoverAim needs the .NET 8 runtime".** Install the .NET 8 runtime from Microsoft. OTD needs it too, so it's
   usually there already.
 - **"osu! not found".** Run `hoveraim set-osu` and pick the folder that holds `osu!.db`, or pass it with `--osu`.
-- **"No synced plays yet".** The Logger must be on while you play, and the plays need a replay or a
-  `hoveraim record` recording.
+- **"No synced plays yet".** hoveraim lists what it found: how many pen logs, replays and `hoveraim record`
+  recordings, how many plays were recorded while a pen log was running, and how many of those it could not sync.
+  The `Why:` line tells you what to do:
+  - *no pen logs*: turn on HoverAim Logger in OTD (Filters), Save and Apply, and keep OTD running while you play.
+  - *none of the plays happened while a pen log was being written*: OTD or the Logger was off during those plays,
+    or the PC clock is wrong.
+  - *the cursor paths didn't line up*: hoveraim reads osu!'s resolution from `osu!.<your name>.cfg` in the osu!
+    folder (`hoveraim doctor` shows it) and fits where osu! drew the playfield from there, so other resolutions,
+    windowed mode and second monitors work. If it still fails, check that the resolution in that file is the one
+    you played at, and that you didn't change the tablet area in OTD between playing and running hoveraim.
+  - If `--osu` is wrong, hoveraim shows the path exactly as it got it. A stray `\` (from typing `osu\!` in the
+    shell) shows up there; put the path in quotes instead.
 - **The filters don't show up in OTD.** Check that both DLLs are in `Plugins/HoverAim`, then restart OTD
   completely.
 - **Does it work with osu!lazer?** No, only osu! stable.
