@@ -28,4 +28,5 @@ def test_zip_holds_exactly_the_three_files(tmp_path):
 
 def test_version_defaults_to_the_tool_version():
     m = _module()
-    assert m.default_version() == "0.1.0"
+    from hoveraim import __version__
+    assert m.default_version() == __version__

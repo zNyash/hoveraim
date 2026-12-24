@@ -25,8 +25,10 @@ motion by a few milliseconds.
 2. Start OTD again. In Filters, add **HoverAim Logger** first, then **HoverAim Filter**. Enable both, then Save
    and Apply. The Logger must stay on for tuning.
 3. Download the `hoveraim` file for your OS: `hoveraim-windows-x64.exe` or `hoveraim-linux-x64`. On Linux,
-   make it runnable with `chmod +x hoveraim-linux-x64`. It's a command-line tool: run it from a terminal.
-   The examples below call it `hoveraim`.
+   make it runnable with `chmod +x hoveraim-linux-x64`. On Windows, double-click it for a numbered menu
+   (check setup, record, fit, presets, progress), or run commands from a terminal. On Linux, run it with no
+   arguments in a terminal for the same menu. The examples below call it `hoveraim`; renaming the file to
+   `hoveraim.exe` (or `hoveraim`) is optional.
 
 ## First session
 
