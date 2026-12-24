@@ -465,20 +465,18 @@ _W: dict = {}
 
 def _worker_init(pres: list[PlayPre], groups: list[_Group], sim_path: Path, out_dir: Path) -> None:
     lower_priority()
-    _W.update(pres=pres, groups=groups, sim_path=sim_path, out_dir=out_dir, sim=None)
+    _W.update(pres=pres, groups=groups, sim_path=sim_path, out_dir=out_dir, sim=None, ran=set())
 
 
 def _worker_sim() -> SimServer:
     if _W.get("sim") is None:
-        from multiprocessing.util import Finalize
         _W["sim"] = SimServer(_W["sim_path"], _W["out_dir"])
-        Finalize(_W["sim"], _W["sim"].close, exitpriority=10)
     return _W["sim"]
 
 
-def _worker_run(task: tuple[int, dict]) -> list[Metrics]:
-    gi, params = task
+def _worker_run(gi: int, params: dict) -> list[Metrics]:
     g: _Group = _W["groups"][gi]
+    _W["ran"].add(gi)
     sim = _worker_sim()
     parts = [sim.run(fp, params, g.t0, g.t1) for fp in g.files]
     t = np.concatenate([pt for pt, _ in parts]) if parts else np.zeros(0)
@@ -489,10 +487,108 @@ def _worker_run(task: tuple[int, dict]) -> list[Metrics]:
     return [score(t, units, pres[i].play, pres[i]) for i in g.plays]
 
 
+def _worker_info() -> dict:
+    sim = _W.get("sim")
+    pid = sim.proc.pid if sim is not None and sim.proc.poll() is None else None
+    return {"pid": os.getpid(), "nice": os.getpriority(os.PRIO_PROCESS, 0), "sim_pid": pid,
+            "sim_nice": os.getpriority(os.PRIO_PROCESS, pid) if pid else None, "groups_run": sorted(_W["ran"])}
+
+
+def _worker_main(tasks, results, *init) -> None:
+    import signal
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is the main process's to handle: it stops us
+    _worker_init(*init)
+    try:
+        while True:
+            item = tasks.get()
+            if item is None:
+                break
+            i, fn, args = item
+            try:
+                results.put((i, True, fn(*args)))
+            except Exception as e:  # noqa: BLE001  reported by the main process
+                results.put((i, False, f"{type(e).__name__}: {e}"))
+    finally:
+        if _W.get("sim") is not None:
+            _W["sim"].close()
+
+
+class _Workers:
+    """Worker processes with a queue each, so a job can be sent to a chosen worker."""
+
+    def __init__(self, n: int, init: tuple):
+        import queue
+        self._empty = queue.Empty
+        ctx = context()
+        self.results = ctx.Queue()
+        self.tasks = [ctx.Queue() for _ in range(n)]
+        self.procs = [ctx.Process(target=_worker_main, args=(q, self.results, *init), daemon=True) for q in self.tasks]
+        for p in self.procs:
+            p.start()
+
+    def run(self, jobs: list[tuple[int, Callable, tuple]]) -> list:
+        """jobs: (worker, fn, args); results in the same order. Raises if a job fails or a worker dies."""
+        for i, (w, fn, args) in enumerate(jobs):
+            self.tasks[w].put((i, fn, args))
+        out: list = [None] * len(jobs)
+        left = len(jobs)
+        while left:
+            try:
+                i, ok, val = self.results.get(timeout=1.0)
+            except self._empty:
+                dead = [p for p in self.procs if not p.is_alive()]
+                if dead:
+                    raise RuntimeError(f"a fit worker stopped unexpectedly (exit code {dead[0].exitcode})") from None
+                continue
+            if not ok:
+                raise RuntimeError(val)
+            out[i] = val
+            left -= 1
+        return out
+
+    def close(self) -> None:
+        for q in self.tasks:
+            q.put(None)
+        for p in self.procs:
+            p.join(timeout=15)
+        self.terminate()
+
+    def terminate(self) -> None:
+        for p in self.procs:
+            if p.is_alive():
+                p.terminate()
+        for p in self.procs:
+            p.join(timeout=5)
+            if p.is_alive():
+                p.kill()
+                p.join()
+        for q in self.tasks + [self.results]:
+            q.cancel_join_thread()
+            q.close()
+
+
+def _assign(groups: list[_Group], n: int) -> list[list[int]]:
+    """Workers for each group. With at least as many groups as workers each group gets one (longest first onto
+    the least busy worker), so each simulator only ever reads its own groups' logs; with fewer groups, each
+    group is shared by several workers."""
+    order = sorted(range(len(groups)), key=lambda g: -groups[g].cost)
+    owners: list[list[int]] = [[] for _ in groups]
+    if len(groups) >= n:
+        load = [0.0] * n
+        for g in order:
+            w = int(np.argmin(load))
+            owners[g].append(w)
+            load[w] += max(groups[g].cost, 1e-9)
+    else:
+        for w in range(n):
+            owners[order[w % len(groups)]].append(w)
+    return owners
+
+
 class Evaluator:
     """Scores parameter sets on the plays with the real filter. Each of `threads` low-priority worker
-    processes keeps one simulator running; independent parameter sets and plays run side by side.
-    Use as a context manager, or close() it."""
+    processes keeps one simulator running for the play groups it owns; independent parameter sets and play
+    groups run side by side. Use as a context manager, or close() it; terminate() on an error or Ctrl+C."""
 
     def __init__(self, plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1):
         self.plays = list(plays)
@@ -509,19 +605,25 @@ class Evaluator:
             rank.setdefault(p.log.path, len(rank))
         self._order = sorted(range(len(self.plays)), key=lambda i: (rank[self.plays[i].log.path], i))
         self._out_dir = Path(tempfile.mkdtemp(prefix="hoveraim-sim-"))
-        self._pool = context().Pool(max(1, threads), initializer=_worker_init,
-                                    initargs=(pres, self.groups, Path(sim_path), self._out_dir))
+        n = max(1, threads)
+        self._owners = _assign(self.groups, n) if self.groups else []
+        self._workers: _Workers | None = _Workers(n, (pres, self.groups, Path(sim_path), self._out_dir))
         self._baseline: list[Metrics] | None = None
 
     def _run(self, plist: list[dict]) -> list[list[Metrics]]:
         """Per parameter set: metrics per play, in self._order."""
         tasks = [(gi, k) for k in range(len(plist)) for gi in range(len(self.groups))]
         tasks.sort(key=lambda gk: -self.groups[gk[0]].cost)  # longest first, so no worker is left with a big one
-        res = self._pool.map(_worker_run, [(gi, plist[k]) for gi, k in tasks], chunksize=1)
+        jobs = [(self._owners[gi][k % len(self._owners[gi])], _worker_run, (gi, plist[k])) for gi, k in tasks]
+        res = self._workers.run(jobs)
         per: list[dict[int, Metrics]] = [{} for _ in plist]
         for (gi, k), ms in zip(tasks, res):
             per[k].update(zip(self.groups[gi].plays, ms))
         return [[d[i] for i in self._order] for d in per]
+
+    def worker_info(self) -> list[dict]:
+        """Per worker: pid, nice, its simulator's pid and nice, and the play groups it has run."""
+        return self._workers.run([(w, _worker_info, ()) for w in range(len(self._workers.procs))])
 
     def many(self, plist: list[dict]) -> list[Metrics]:
         plist = list(plist)
@@ -550,23 +652,28 @@ class Evaluator:
         return self.many([params])[0]
 
     def close(self) -> None:
-        if self._pool is not None:
-            self._pool.close()
-            self._pool.join()
-            self._pool = None
+        """Let the workers finish and stop their simulators."""
+        if self._workers is not None:
+            w, self._workers = self._workers, None
+            w.close()
+        shutil.rmtree(self._out_dir, ignore_errors=True)
+
+    def terminate(self) -> None:
+        """Stop now (an error or Ctrl+C): workers are killed, their simulators die with them."""
+        if self._workers is not None:
+            w, self._workers = self._workers, None
+            w.terminate()
         shutil.rmtree(self._out_dir, ignore_errors=True)
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *exc):
-        self.close()
+    def __exit__(self, exc_type, *exc):
+        self.terminate() if exc_type is not None else self.close()
 
     def __del__(self):
         try:
-            if self._pool is not None:
-                self._pool.terminate()
-            shutil.rmtree(self._out_dir, ignore_errors=True)
+            self.terminate()
         except Exception:  # noqa: BLE001
             pass
 
@@ -703,6 +810,10 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
             start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], budget))]
             out[name] = _search(run, base, budget, passes, steps, start)
         return {name: out[name] for name in PRESETS}
+    except BaseException:
+        if own:
+            ev.terminate()  # Ctrl+C or an error: don't wait for the workers
+        raise
     finally:
         if own:
             ev.close()
@@ -719,6 +830,10 @@ def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | Non
         before = run(dict(base))
         params, after = _search(run, base, PRESETS["balanced"], passes, steps)
         return (params, before, after) if params is not None else (dict(base), before, before)
+    except BaseException:
+        if own:
+            ev.terminate()  # Ctrl+C or an error: don't wait for the workers
+        raise
     finally:
         if own:
             ev.close()

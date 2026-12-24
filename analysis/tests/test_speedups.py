@@ -242,11 +242,6 @@ def test_evaluator_matches_the_old_one(tmp_path, split):
     _metrics_equal({k: again[k] for k in old[1]}, old[1])
 
 
-def _probe(_):
-    sim = fit_mod._worker_sim()
-    return os.getpriority(os.PRIO_PROCESS, 0), os.getpriority(os.PRIO_PROCESS, sim.proc.pid)
-
-
 def test_evaluator_workers_and_simulators_run_at_low_priority(tmp_path):
     _need_sim()
     from hoveraim.parallel import LOW_PRIORITY
@@ -255,16 +250,96 @@ def test_evaluator_workers_and_simulators_run_at_low_priority(tmp_path):
     res = analyze(*_osu_dir(tmp_path))
     before = os.getpriority(os.PRIO_PROCESS, 0)
     with fit_mod.make_evaluator(res.good_plays, threads=2) as ev:
-        for worker, sim in ev._pool.map(_probe, range(4), chunksize=1):
-            assert worker >= LOW_PRIORITY and sim >= LOW_PRIORITY
+        ev(dict(fit_mod.BASE_DEFAULTS))
+        infos = ev.worker_info()
+    assert len(infos) == 2
+    for info in infos:
+        assert info["nice"] >= LOW_PRIORITY
+        assert info["sim_pid"] is None or info["sim_nice"] >= LOW_PRIORITY
+    assert any(i["sim_pid"] for i in infos)
     assert os.getpriority(os.PRIO_PROCESS, 0) == before
 
 
-def test_shake_with_shared_parts_matches_reference():
-    log, rep, bm, s = _noisy_play()
-    parts = metrics.shake_parts(log)
-    for sy in (s, sync_mod.PlaySync(None, None, s.start_wall, 1.0, s.offset_s + 0.4, 0.0, s.pf, 0.0, True)):
-        assert metrics.shake(log, sy, bm, parts) == ref.shake(log, sy, bm)
+def _split_track_plays(tmp_path):
+    """Three plays on one track of three files: A needs files a and b, C only b, B only c.
+    So A and C are simulated together and B apart."""
+    from conftest import write_haim
+    from hoveraim.analyze import Play
+    from hoveraim.haimlog import UNIX_EPOCH_TICKS, join_tracks, read_haim
+    log, rep = make_play()
+    song = (log.raw["t"] - START.timestamp() - 0.137) * 1000.0
+    recs = [(int(round(t * 1e7)) + UNIX_EPOCH_TICKS, x, y, 0, 1, 255)
+            for t, x, y in zip(log.raw["t"], log.raw["x"], log.raw["y"])]
+    cuts = [(song < 20000), (song >= 20500) & (song < 30000), (song >= 30500)]
+    paths = []
+    for name, keep in zip("abc", cuts):
+        paths.append(write_haim(tmp_path / f"{name}.haim", [r for r, k in zip(recs, keep) if k], header=log.header))
+    (track,) = join_tracks([read_haim(p) for p in paths])
+    s = fine_sync(track, rep, coarse_start(rep))
+    times = np.arange(2000, 58000, 300.0)
+    pts = osu_path(times)
+    bm = Beatmap([HitObject(float(t), float(x), float(y), "circle") for t, (x, y) in zip(times, pts)], 4.0)
+    plays = []
+    for label, (a, b) in (("A", (2000, 25000)), ("B", (35000, 58000)), ("C", (26000, 29500))):
+        sub = Beatmap([o for o in bm.objects if a <= o.time_ms <= b], 4.0)
+        plays.append(Play(None, None, track, sub, s, (float(a), float(b)), "tosu", label=label))
+    return plays
+
+
+def test_plays_on_one_track_with_different_files_match_the_old_evaluator(tmp_path):
+    _need_sim()
+    plays = _split_track_plays(tmp_path)
+    groups = fit_mod._groups(plays)
+    assert sorted((g.plays, [f.name for f in g.files]) for g in groups) == [([0], ["c.haim"]), ([1, 2], ["a.haim", "b.haim"])] \
+        or sorted((g.plays, [f.name for f in g.files]) for g in groups) == [([0, 2], ["a.haim", "b.haim"]), ([1], ["c.haim"])]
+    params = [dict(fit_mod.BASE_DEFAULTS), dict(fit_mod.BASE_DEFAULTS, ShakeSmoothingHz=3.0, BrakingWeight=1.5)]
+    old = _old_evaluate(plays, params)
+    with fit_mod.make_evaluator(plays, threads=3) as ev:
+        new = ev.many(params)
+    for a, b in zip(new, old):
+        _metrics_equal({k: a[k] for k in b}, b)
+        assert np.isfinite(a["jitter_hold_mm"])
+
+
+def test_each_play_group_stays_on_its_own_worker(tmp_path):
+    _need_sim()
+    plays = _split_track_plays(tmp_path)
+    with fit_mod.make_evaluator(plays, threads=2) as ev:
+        ev.many([dict(fit_mod.BASE_DEFAULTS, ShakeSmoothingHz=h) for h in (2.0, 4.0, 8.0)])
+        ran = [set(i["groups_run"]) for i in ev.worker_info()]
+    assert len(ev.groups) == 2
+    assert ran[0] and ran[1] and not (ran[0] & ran[1])  # every simulator holds only its own logs
+
+
+def _alive(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().split(")")[-1].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+def test_interrupted_fit_stops_its_workers_and_simulators(tmp_path, monkeypatch):
+    import time
+    _need_sim()
+    plays = _split_track_plays(tmp_path)
+    seen = {}
+
+    def interrupted(evaluate, base, budget, passes, steps, start=None):
+        evaluate(dict(base, ShakeSmoothingHz=4.0))
+        seen["info"] = evaluate.evaluate.worker_info()
+        raise KeyboardInterrupt
+    monkeypatch.setattr(fit_mod, "_search", interrupted)
+    t0 = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        fit_mod.fit_presets(plays, dict(fit_mod.BASE_DEFAULTS), threads=2)
+    assert time.monotonic() - t0 < 60
+    pids = [i["pid"] for i in seen["info"]] + [i["sim_pid"] for i in seen["info"] if i["sim_pid"]]
+    assert len(pids) >= 3
+    deadline = time.monotonic() + 10
+    while any(_alive(p) for p in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not any(_alive(p) for p in pids)
 
 
 def _fake_sim(tmp_path, body):

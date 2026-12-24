@@ -258,3 +258,21 @@ def test_replay_sync_failure_is_recorded_on_several_workers(tmp_path, monkeypatc
     assert f["source"] == "replay" and f["key"].endswith(".osr") and f["md5"] and f["beatmap"] is not None
     assert f["end"] > f["start"] and f["log"] is not None and "mods" in f
     assert any("sync failed (no match)" in s for s in res.skipped)
+
+
+def test_fit_stopped_with_ctrl_c_says_so(tmp_path, monkeypatch, capsys):
+    import hoveraim.cli as cli
+    import hoveraim.fit as fit_mod
+    osu, logs = _osu_dir(tmp_path)
+
+    def stop(*a, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(fit_mod, "fit_presets", stop)
+    rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"), "--out",
+                   str(tmp_path / "r.html"), "--params-out", str(tmp_path / "p.json"), "--fits-dir", str(tmp_path / "f")])
+    out = capsys.readouterr().out
+    if rc == 1 and "not found" in out:
+        import pytest
+        pytest.skip("HoverAim.Sim not built")
+    assert rc == 130 and "Stopped" in out
+    assert not (tmp_path / "p.json").exists() and not (tmp_path / "f").exists()

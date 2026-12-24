@@ -184,7 +184,11 @@ def _fit(args) -> int:
         write_report(res, args.out)
         return 1
     base = sim_defaults(sim)
-    presets = fit_presets(res.good_plays, base, sim_path=sim, threads=args.threads)
+    try:
+        presets = fit_presets(res.good_plays, base, sim_path=sim, threads=args.threads)
+    except KeyboardInterrupt:
+        print("\nStopped: nothing was saved.")
+        return 130
     curve = fit_habit_curve(res.movements)
     args.params_out.parent.mkdir(parents=True, exist_ok=True)
     args.params_out.write_text(json.dumps({"HabitCurve": curve}, indent=2))
