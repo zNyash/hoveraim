@@ -182,5 +182,6 @@ def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monke
     saved = list((tmp_path / "fits").glob("*.json"))
     assert len(saved) == 1 and saved[0].with_suffix(".html").is_file()
     assert str(saved[0]) in printed
-    (key,) = json.loads(saved[0].read_text())["plays"]
-    assert key.endswith(".osr") and (osu / "Data" / "r" / key).is_file()
+    (play,) = json.loads(saved[0].read_text())["plays"]
+    assert play["key"].endswith(".osr") and (osu / "Data" / "r" / play["key"]).is_file()
+    assert play["logs"] == ["s.haim"]

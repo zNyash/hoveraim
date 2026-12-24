@@ -25,7 +25,7 @@ def test_save_load_round_trip(tmp_path):
     assert set(raw) >= {"when", "version", "plays", "presets", "habit_curve"}
     (f,) = load_fits(tmp_path / "fits")
     assert f["when"] == "2026-12-24T14:03:09"
-    assert f["plays"] == ["a.osr", "tosu:x@1"]
+    assert f["plays"] == [{"key": "a.osr", "logs": []}, {"key": "tosu:x@1", "logs": []}]
     assert f["presets"]["responsive"] is None
     assert f["presets"]["balanced"]["params"]["ShakeSmoothingHz"] == 7.0
     assert f["presets"]["stable"]["metrics"]["lag_fast_ms"] is None
@@ -83,3 +83,19 @@ def test_presets_without_fits(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "No fits yet: run hoveraim fit first."
     assert cli.main(["presets", "--all", "--fits-dir", str(tmp_path / "none")]) == 0
     assert capsys.readouterr().out.strip() == "No fits yet: run hoveraim fit first."
+
+
+def test_plays_carry_their_log_names_and_old_files_still_load(tmp_path, capsys):
+    from hoveraim.history import play_entries
+    d = tmp_path / "fits"
+    plays = [{"key": "a.osr", "logs": ["2026-12-24_062841.haim"]}, {"key": "tosu:x@1-2", "logs": ["b.haim"]}]
+    save_fit(d, _presets(), CURVE, plays, None, datetime(2026, 12, 25, 9, 0, 0))
+    (d / "2026-12-24_090000.json").write_text(json.dumps(
+        {"when": "2026-12-24T09:00:00", "version": "x", "plays": ["old.osr"], "habit_curve": [],
+         "presets": {"responsive": None, "balanced": None, "stable": None}}))
+    old, new = load_fits(d)
+    assert play_entries(new) == plays
+    assert play_entries(old) == [{"key": "old.osr", "logs": []}]
+    assert cli.main(["presets", "--all", "--fits-dir", str(d)]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0].startswith("2026-12-24 09:00  1 plays") and lines[1].startswith("2026-12-25 09:00  2 plays")

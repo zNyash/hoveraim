@@ -106,7 +106,7 @@ def _preset_values(params: dict | None) -> str:
 
 
 def _presets(args) -> int:
-    from .history import DEFAULT_FITS, as_presets, load_fits, when_label
+    from .history import DEFAULT_FITS, as_presets, load_fits, play_entries, when_label
 
     fits = load_fits(args.fits_dir or DEFAULT_FITS)
     if not fits:
@@ -115,10 +115,10 @@ def _presets(args) -> int:
     if args.all:
         for f in fits:
             cells = "  ".join(f"{name} {_preset_values(p)}" for name, (p, _) in as_presets(f).items())
-            print(f"{when_label(f)}  {len(f.get('plays') or [])} plays  {cells}")
+            print(f"{when_label(f)}  {len(play_entries(f))} plays  {cells}")
         return 0
     f = fits[-1]
-    print(f"Fit from {when_label(f)} on {len(f.get('plays') or [])} plays:\n")
+    print(f"Fit from {when_label(f)} on {len(play_entries(f))} plays:\n")
     print(format_presets(as_presets(f)))
     return 0
 
@@ -163,7 +163,7 @@ def _fit(args) -> int:
 
     from .history import DEFAULT_FITS, save_fit
     from .playrecord import play_key
-    saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, curve, [play_key(p) for p in res.good_plays], out,
+    saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, curve, [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in res.good_plays], out,
                      datetime.now())
     print(f"Fit saved to {saved} (see it again any time with: hoveraim presets)")
     return 0

@@ -41,9 +41,21 @@ def fit_version() -> str:
         return "unknown"
 
 
-def save_fit(fits_dir: Path, presets: dict, habit_curve, play_keys: list[str], report_html: Path | None,
+def play_entries(fit: dict) -> list[dict]:
+    """A fit's plays as {"key", "logs"}; fits saved before log names were kept give logs = []."""
+    out = []
+    for p in fit.get("plays") or []:
+        if isinstance(p, str):
+            out.append({"key": p, "logs": []})
+        elif isinstance(p, dict) and "key" in p:
+            out.append({"key": p["key"], "logs": list(p.get("logs") or [])})
+    return out
+
+
+def save_fit(fits_dir: Path, presets: dict, habit_curve, play_keys: list, report_html: Path | None,
              when: datetime) -> Path:
-    """Writes the fit's JSON and a copy of its report (report_html: the written report file). Returns the JSON path."""
+    """Writes the fit's JSON and a copy of its report (report_html: the written report file). Returns the JSON path.
+    play_keys: {"key", "logs"} per play (plain keys are accepted too)."""
     fits_dir = Path(fits_dir)
     fits_dir.mkdir(parents=True, exist_ok=True)
     stem = when.strftime("%Y-%m-%d_%H%M%S")
@@ -53,7 +65,7 @@ def save_fit(fits_dir: Path, presets: dict, habit_curve, play_keys: list[str], r
     doc = {
         "when": when.isoformat(timespec="seconds"),
         "version": fit_version(),
-        "plays": list(play_keys),
+        "plays": play_entries({"plays": list(play_keys)}),
         "presets": {name: (None if params is None else {"params": params, "metrics": metrics})
                     for name, (params, metrics) in presets.items()},
         "habit_curve": habit_curve,
