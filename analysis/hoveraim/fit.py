@@ -523,12 +523,14 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int
 def objective(m: Metrics, budget: tuple[float, float] = PRESETS["balanced"]) -> float:
     """Steadiness only, lower is better; inf over the lag budget. Each of STEADY_KEYS counts as a fraction of
     its value with smoothing off (off_* keys), so a 0.2 mm wobble and a 10 osu!px stop distance weigh the
-    same. Lag only decides what is allowed; stream_shape_mm (lag along the path) is reported, not scored."""
+    same. Lag only decides what is allowed (budget: one limit per LAG_KEYS entry; a lag that could not be
+    measured counts as over it); stream_shape_mm (lag along the path) is reported, not scored."""
     if not m:
         return np.inf
-    fast, slow = budget
-    if m.get("lag_fast_ms", 0) > fast or m.get("lag_slow_ms", 0) > slow:
-        return np.inf
+    for k, limit in zip(LAG_KEYS, budget):
+        lag = m.get(k, 0.0)  # a key the evaluator doesn't give is not limited; a lag it couldn't measure is
+        if not np.isfinite(lag) or lag > limit:
+            return np.inf
     total = 0.0
     for k in STEADY_KEYS:
         v = m.get(k, float("nan"))

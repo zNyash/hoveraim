@@ -197,3 +197,11 @@ def test_presets_go_as_heavy_as_their_lag_budget_allows():
     assert heavy["stable"] > heavy["balanced"] > heavy["responsive"]
     assert res["stable"][1]["stream_wobble_mm"] < res["balanced"][1]["stream_wobble_mm"] \
         < res["responsive"][1]["stream_wobble_mm"]
+
+
+def test_unmeasured_lag_counts_as_over_budget():
+    from hoveraim.fit import objective
+    ok = {"jitter_hold_mm": 1.0, "lag_fast_ms": 0.5, "lag_slow_ms": 1.0}
+    assert np.isfinite(objective(ok))
+    assert objective(dict(ok, lag_fast_ms=float("nan"))) == np.inf
+    assert objective(dict(ok, lag_slow_ms=float("nan"))) == np.inf
