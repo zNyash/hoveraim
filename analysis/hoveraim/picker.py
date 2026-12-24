@@ -96,7 +96,7 @@ def run_picker(cmd: list[str], *, platform: str | None = None, run=subprocess.ru
     if p.returncode == 0:
         chosen = decode_output(p.stdout, platform)
         return ("picked", chosen) if chosen else ("cancelled", None)
-    if p.returncode == 1:  # zenity, kdialog and yad all answer 1 for Cancel
+    if p.returncode == 1 and not paths.is_windows(platform):  # zenity, kdialog and yad answer 1 for Cancel; PowerShell 1 = error
         return "cancelled", None
     return "failed", None
 

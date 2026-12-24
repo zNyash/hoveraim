@@ -351,3 +351,20 @@ def test_set_osu_without_a_path_and_no_terminal(monkeypatch, capsys):
     monkeypatch.setattr(picker, "ask_osu_dir", lambda **kw: pytest.fail("asked without a terminal"))
     assert main(["set-osu"]) == 1
     assert "hoveraim set-osu" in capsys.readouterr().out
+
+
+def test_powershell_error_on_windows_is_a_failure_not_a_cancel():
+    # PowerShell exits 1 when the script throws; cancelling the dialog exits 0 with no output
+    assert picker.run_picker(["powershell.exe"], platform="win32", run=FakeRun((1, ""))) == ("failed", None)
+    assert picker.run_picker(["powershell.exe"], platform="win32", run=FakeRun((0, ""))) == ("cancelled", None)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs Windows PowerShell")
+def test_windows_script_parses_in_powershell():
+    import subprocess
+    script = picker.windows_script("Choose your osu! folder (it's the one with osu!.exe)", r"C:\Users\Jöhn O'Doe\AppData\Local")
+    check = ("$e = $null; [System.Management.Automation.Language.Parser]::ParseInput("
+             "[Console]::In.ReadToEnd(), [ref]$null, [ref]$e) | Out-Null; if ($e) { $e | Out-String; exit 3 }")
+    p = subprocess.run(["powershell", "-NoProfile", "-Command", check], input=script, capture_output=True,
+                       text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stdout + p.stderr
