@@ -15,19 +15,23 @@ milliseconds.
 
 ## Requirements
 
-- OpenTabletDriver 0.6.x. It also installs the .NET 8 runtime that HoverAim needs.
+- The latest OpenTabletDriver 0.6.x. **Update OTD before installing HoverAim:** the OTD installer asks for the
+  .NET runtime it needs, and HoverAim uses that same runtime. An older OTD can leave you with an older .NET, and
+  then `hoveraim fit` can't start its simulator.
 - osu! stable. osu!lazer is not supported.
 - Windows or Linux, x64.
 - [tosu](https://github.com/tosuapp/tosu), so failed and quit plays count too (see First setup).
 
 ## Install
 
-1. Download `HoverAim-<version>-windows.zip` or `HoverAim-<version>-linux.zip` from the
+1. Update OpenTabletDriver to the latest 0.6.x release
+   ([download](https://github.com/OpenTabletDriver/OpenTabletDriver/releases)) and let it install .NET if it asks.
+2. Download `HoverAim-<version>-windows.zip` or `HoverAim-<version>-linux.zip` from the
    [Releases](../../releases) page and unzip it anywhere.
-2. Run the install script in the unzipped folder:
+3. Run the install script in the unzipped folder:
    - Windows: double-click `install.bat`.
    - Linux: `sh install.sh`
-3. Restart OpenTabletDriver if the script asks you to.
+4. Restart OpenTabletDriver if the script asks you to.
 
 The script puts the plugin in OTD's `Plugins/HoverAim` folder and installs the `hoveraim` program:
 - **Windows:** in `%LOCALAPPDATA%\HoverAim`, added to your PATH, with a **HoverAim** Start menu shortcut that
@@ -211,8 +215,9 @@ a number picks an exact count.
 
 **The filters don't show up in OTD.** Check that both DLLs are in `Plugins/HoverAim`, then restart OTD completely.
 
-**"HoverAim needs the .NET 8 runtime".** Install the .NET 8 runtime from Microsoft. OTD needs it too, so it's
-usually there already.
+**"HoverAim needs the .NET 8 runtime".** Update OpenTabletDriver to the latest 0.6.x release first: its installer
+asks for the .NET runtime it needs, which is the one HoverAim uses too. If the message stays, install the .NET 8
+runtime from Microsoft.
 
 ## Building from source
 

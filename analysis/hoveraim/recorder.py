@@ -231,9 +231,11 @@ def run_record(url: str = DEFAULT_URL, directory: Path = DEFAULT_DIR, *, launch:
     if threading.current_thread() is threading.main_thread():
         def _on_term(signum, frame):  # treat like Ctrl+C, so asyncio unwinds cleanly and tosu gets stopped
             signal.raise_signal(signal.SIGINT)
-        restore = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP))
-        signal.signal(signal.SIGTERM, _on_term)
-        signal.signal(signal.SIGHUP, _on_term)
+        # SIGHUP only exists on Linux/macOS; SIGBREAK (Ctrl+Break, closing the console) only on Windows
+        sigs = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, n)]
+        restore = [(s, signal.getsignal(s)) for s in sigs]
+        for s in sigs:
+            signal.signal(s, _on_term)
     try:
         if proc is not None and not wait_for_port(host, port, proc, wait_s):
             if proc.poll() is not None:
@@ -253,5 +255,5 @@ def run_record(url: str = DEFAULT_URL, directory: Path = DEFAULT_DIR, *, launch:
         if proc is not None:
             stop_tosu(proc)
         if restore is not None:
-            signal.signal(signal.SIGTERM, restore[0])
-            signal.signal(signal.SIGHUP, restore[1])
+            for s, h in restore:
+                signal.signal(s, h)
