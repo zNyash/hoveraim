@@ -340,7 +340,8 @@ class SimServer:
         self.proc.stdin.flush()
         reply = self.proc.stdout.readline().strip()
         if not reply.startswith("ok"):
-            raise RuntimeError(f"HoverAim.Sim failed on {log_path}: {reply or 'it exited'}")
+            why = reply or "it exited (built before --serve? rebuild: dotnet build src/HoverAim.Sim -c Release)"
+            raise RuntimeError(f"HoverAim.Sim failed on {log_path}: {why}")
         a = np.fromfile(out, dtype=SIM_DTYPE)
         out.unlink()
         return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
