@@ -247,9 +247,21 @@ def _unchanged(p: Path, stored) -> bool:
         return False
     if [st.st_size, st.st_mtime_ns] == stored[:2]:
         return True
-    if len(stored) == 3 and stored[2] and Path(p).suffix in APPEND_ONLY and st.st_size > stored[0]:
+    # grown (still being written), or the same bytes with a new mtime (a copy)
+    if len(stored) == 3 and stored[2] and Path(p).suffix in APPEND_ONLY and st.st_size >= stored[0]:
         return _sha1_prefix(Path(p), stored[0]) == stored[2]
     return False
+
+
+def locate(p: Path) -> Path:
+    """Where a source is now: a pen log may have been moved from logs/ into logs/old/ (or back)."""
+    p = Path(p)
+    if p.exists() or p.suffix != ".haim":
+        return p
+    for alt in (p.parent / "old" / p.name, p.parent.parent / p.name if p.parent.name == "old" else None):
+        if alt is not None and alt.exists():
+            return alt
+    return p
 
 
 class PlayCache:
@@ -273,9 +285,9 @@ class PlayCache:
     @staticmethod
     def _fresh(d: dict, sources=None) -> bool:
         stored = d.get("sources") or {}
-        if sources is not None and set(stored) != {str(Path(s)) for s in sources}:
+        if sources is not None and {Path(p).name for p in stored} != {Path(s).name for s in sources}:
             return False
-        return bool(stored) and all(_unchanged(Path(p), st) for p, st in stored.items())
+        return bool(stored) and all(_unchanged(locate(Path(p)), st) for p, st in stored.items())
 
     def get(self, key: str, sources: list[Path]) -> PlayRecord | None:
         d = self._load(key)

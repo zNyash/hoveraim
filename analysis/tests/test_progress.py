@@ -167,3 +167,27 @@ def test_measure_play_autopilot_has_no_hand_measures(tmp_path):
     r = measure_play(p)
     assert np.isnan(r.stream_across_sd_osupx) and np.isnan(r.jump_sd_mm_x) and np.isnan(r.shake_hold_mm)
     assert r.results["counts"] == [100, 0, 0, 0]
+
+
+def test_moving_logs_into_old_keeps_the_cache(tmp_path):
+    import os
+    import shutil
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False)
+    cache = PlayCache(tmp_path / "cache")
+    st = {}
+    collect(osu, logs, None, cache, stats=st)
+    assert st["new"] == 1
+    (logs / "old").mkdir()
+    for f in logs.glob("*.haim"):
+        os.rename(f, logs / "old" / f.name)
+    st = {}
+    assert len(collect(osu, logs, None, cache, stats=st)) == 1
+    assert (st["new"], st["cached"]) == (0, 1)
+    # a copy (new mtime, same bytes) back into logs/ is still the same log
+    for f in (logs / "old").glob("*.haim"):
+        shutil.copyfile(f, logs / f.name)
+        os.remove(f)
+        os.utime(logs / f.name, ns=(1, 1))
+    st = {}
+    collect(osu, logs, None, cache, stats=st)
+    assert (st["new"], st["cached"]) == (0, 1)
