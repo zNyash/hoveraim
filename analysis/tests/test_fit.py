@@ -591,14 +591,16 @@ def test_sample_search_confirms_on_all_plays():
     ev = _SampleEval(len(plays))
     res = fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
     assert len(ev.subsets) == 1 and len(ev.subsets[0]) == 28
-    assert len(ev.full_calls) == 1  # one confirm batch on all plays
+    assert len(ev.full_calls) == 2  # calibration (two settings) and one confirm batch on all plays
+    assert len(ev.full_calls[0]) == 2
     for name, budget in PRESETS.items():
         params, m = res[name]
         assert params is not None, name
         assert m["lag_slow_ms"] == pytest.approx(1.15 * 20.0 / params["ShakeSmoothingHz"])  # all-plays metrics
         assert np.isfinite(objective(m, budget)), name
-    # the sample's best responsive setting (lag 4.0 at 5 Hz on the sample) is 4.6 ms on all plays: over budget
-    assert res["responsive"][0]["ShakeSmoothingHz"] > 5.0 * 1.15 * 0.999
+    # lag is 15% higher on all plays: calibrated on two settings, the sample search aims for 4.0 ms on all plays
+    # (5.75 Hz), not 4.0 ms on the sample (5 Hz, over budget on all plays), and not the lightest fallback (20 Hz)
+    assert 5.75 * 0.999 < res["responsive"][0]["ShakeSmoothingHz"] < 7.0
 
 
 def test_no_sampling_with_40_plays_or_fewer():
@@ -606,3 +608,13 @@ def test_no_sampling_with_40_plays_or_fewer():
     ev = _SampleEval(len(plays))
     fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
     assert ev.subsets == []
+
+
+def test_sim_fit_without_crossing_takes_the_end_closest_to_zero():
+    from hoveraim.fit import _zero_crossing
+    xs = np.linspace(0, 2, 9)
+    # all short, a little noisy, slightly closer to 0 in the middle than at either end: the low end wins (spec)
+    e = np.array([-9.54, -9.52, -9.52, -9.52, -9.54, -9.57, -9.61, -9.66, -9.72])
+    assert _zero_crossing(xs, e) == 0.0
+    assert _zero_crossing(xs, -e[::-1]) == 2.0
+    assert _zero_crossing(xs, np.linspace(-1, 1, 9)) == pytest.approx(1.0)

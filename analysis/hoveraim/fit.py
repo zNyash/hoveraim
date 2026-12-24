@@ -1124,6 +1124,21 @@ def pick_sample(plays: list, n: int = SAMPLE_SIZE, max_per_map: int = SAMPLE_MAX
     return sorted(chosen)
 
 
+LAG_SCALE_RANGE = (0.5, 2.0)
+
+
+def _lag_scale(all_ms: list[Metrics], sample_ms: list[Metrics]) -> dict[str, float]:
+    """Per lag measure: (sum on all plays) / (sum on the sample) over the same settings; 1 where unmeasured."""
+    out = {}
+    for k in LAG_KEYS:
+        a = [m.get(k, np.nan) for m in all_ms]
+        s = [m.get(k, np.nan) for m in sample_ms]
+        ok = [i for i in range(len(a)) if np.isfinite(a[i]) and np.isfinite(s[i])]
+        sa, ss = sum(a[i] for i in ok), sum(s[i] for i in ok)
+        out[k] = float(np.clip(sa / ss, *LAG_SCALE_RANGE)) if ok and sa > 0 and ss > 0 else 1.0
+    return out
+
+
 def _best_distinct(top: list, k: int) -> list[dict]:
     out, seen = [], set()
     for _, p in sorted(top, key=lambda sp: sp[0]):
@@ -1155,6 +1170,13 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
             sample = pick_sample(plays, sample_size)
         run = _memo(ev.subset(sample)) if sample is not None else full
         n_search = len(sample) if sample is not None else len(plays)
+        scale = {k: 1.0 for k in LAG_KEYS}
+        if sample is not None:
+            # Lag on the sample runs a few % apart from lag on all plays, by about the same factor at any
+            # setting. Measured on two settings, the sample search then aims at each budget on all plays.
+            progress.phase("calibrate sample", plays=len(plays))
+            refs = [dict(base), lightest(base)]
+            scale = _lag_scale(full.many(refs), run.many(refs))
         out: dict[str, tuple[dict | None, Metrics]] = {}
         tops: dict[str, list[dict]] = {}
         order = sorted(PRESETS.items(), key=lambda kv: kv[1])
@@ -1165,9 +1187,11 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
             progress.phase(name, plays=n_search)
             seeds = [dict(base), lightest(base)] + [p for p, _ in out.values() if p is not None]
             scored = run.many(seeds)
-            start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], budget))]
+            sb = tuple(b / scale[k] for k, b in zip(LAG_KEYS, budget))
+            start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], sb))]
             top: list = []
-            out[name] = _search(run, base, budget, passes, steps, start, progress, top)
+            out[name] = _search(run, base, tuple(b / scale[k] for k, b in zip(LAG_KEYS, budget)), passes, steps,
+                                start, progress, top)
             tops[name] = _best_distinct(top, CONFIRM_TOP)
         if sample is not None:
             progress.phase("confirm on all plays", plays=len(plays))
@@ -1222,8 +1246,8 @@ def _curve(medians_mm, mults) -> list[dict]:
 
 def _zero_crossing(xs: np.ndarray, errs: np.ndarray) -> float:
     """Where errs (measured at xs) crosses 0, linearly interpolated; the first crossing from the x nearest 1
-    (no braking change) outward when there are several. No crossing: the x whose error is closest to 0.
-    All unmeasured: 1."""
+    (no braking change) outward when there are several. No crossing: the end (lowest or highest x) whose error
+    is closer to 0; an interior value is never picked then, as small noise could decide it. All unmeasured: 1."""
     ok = np.isfinite(errs)
     xs, errs = xs[ok], errs[ok]
     if not len(xs):
@@ -1239,7 +1263,7 @@ def _zero_crossing(xs: np.ndarray, errs: np.ndarray) -> float:
         cross.append(float(xs[-1]))
     if cross:
         return min(cross, key=lambda x: abs(x - 1.0))
-    return float(xs[int(np.argmin(np.abs(errs)))])
+    return float(xs[0] if abs(errs[0]) <= abs(errs[-1]) else xs[-1])
 
 
 def fit_habit_curve_sim(evaluate, plays_edges: np.ndarray, medians_mm: np.ndarray, params: dict,

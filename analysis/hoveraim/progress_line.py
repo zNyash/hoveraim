@@ -91,7 +91,8 @@ class Progress:
             parts[0] += f" ({self._step})"
         total = self._sets * self._groups
         if total:
-            parts.append(f"settings {self._sets_done}/{self._sets}")
+            # jobs run longest first across all settings, so whole settings finish late: show the share done
+            parts.append(f"settings {self._jobs_done / self._groups:.1f}/{self._sets}")
             parts.append(f"play groups {self._jobs_done}/{total}")
             if self._jobs_done:
                 left = (now - self._batch_t) / self._jobs_done * (total - self._jobs_done)
