@@ -20,6 +20,7 @@ public sealed class SessionLog : IDisposable
     private readonly Channel<LogRecord> _channel;
     private readonly Task _writerTask;
     private readonly Func<DateTime, bool>? _gate;
+    private readonly Action<string?>? _housekeeping;
     private volatile bool _enabled = true;
     private long _dropped;
 
@@ -28,10 +29,12 @@ public sealed class SessionLog : IDisposable
     private DateTime _lastFlush = DateTime.UtcNow;
 
     public SessionLog(string directory, Func<LogHeader> headerFactory,
-        Func<string, Stream>? openFile = null, int capacity = 65536, Func<DateTime, bool>? gate = null)
+        Func<string, Stream>? openFile = null, int capacity = 65536, Func<DateTime, bool>? gate = null,
+        Action<string?>? housekeeping = null)
     {
         _directory = directory;
         _gate = gate;
+        _housekeeping = housekeeping;
         _headerFactory = headerFactory;
         _openFile = openFile ?? OpenRealFile;
         _channel = Channel.CreateBounded<LogRecord>(new BoundedChannelOptions(capacity)
@@ -62,6 +65,7 @@ public sealed class SessionLog : IDisposable
     private async Task WriteLoop()
     {
         var reader = _channel.Reader;
+        Housekeep(null);
         try
         {
             while (true)
@@ -124,7 +128,15 @@ public sealed class SessionLog : IDisposable
         var header = _headerFactory() with { StartUtcTicks = firstTicks };
         var stream = _openFile(path);
         _writer = new LogWriter(stream, header);
-        CurrentPath = path;
+        CurrentPath = (stream as FileStream)?.Name ?? path; // the real name: "-1" is added when the name is taken
+        Housekeep(CurrentPath);
+    }
+
+    /// <summary>Log cleanup, on the writer thread: at start (no active file) and after each new file opens.</summary>
+    private void Housekeep(string? activePath)
+    {
+        try { _housekeeping?.Invoke(activePath); }
+        catch { /* cleanup must never stop logging */ }
     }
 
     private void FlushNow()
@@ -176,11 +188,15 @@ public sealed class SessionLog : IDisposable
     public static string DefaultDirectory => Path.Combine(HoverAimPaths.DataDirectory, "logs");
 
     /// <summary>Creates the shared log on first call; later calls return the same instance.</summary>
-    public static SessionLog ConfigureShared(Func<LogHeader> headerFactory, Func<DateTime, bool>? gate = null)
+    public static SessionLog ConfigureShared(Func<LogHeader> headerFactory, Func<DateTime, bool>? gate = null,
+        Action<string>? warn = null)
     {
         lock (SharedLock)
         {
-            return _shared ??= new SessionLog(DefaultDirectory, headerFactory, gate: gate);
+            var dir = DefaultDirectory;
+            var settings = Path.Combine(HoverAimPaths.DataDirectory, "settings.json");
+            return _shared ??= new SessionLog(dir, headerFactory, gate: gate, housekeeping: active =>
+                LogRetention.Run(dir, active, LogRetention.MaxLogsFromSettingsFile(settings), warn));
         }
     }
 }

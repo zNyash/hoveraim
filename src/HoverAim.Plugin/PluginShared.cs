@@ -14,7 +14,8 @@ internal static class PluginShared
     private static readonly OsuGate Gate = new(OsuProcess.ForThisOs());
 
     public static SessionLog SessionFor(TabletReference tablet) =>
-        SessionLog.ConfigureShared(() => HeaderFor(tablet), Gate.ShouldLog);
+        SessionLog.ConfigureShared(() => HeaderFor(tablet), Gate.ShouldLog,
+            msg => OpenTabletDriver.Plugin.Log.Write("HoverAim", msg, OpenTabletDriver.Plugin.LogLevel.Warning));
 
     private static LogHeader HeaderFor(TabletReference tablet)
     {
