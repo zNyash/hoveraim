@@ -3,7 +3,7 @@ Description=HoverAim play recorder (reads play state from tosu so failed plays c
 After=default.target
 
 [Service]
-ExecStart=%h/Projects/hoveraim/analysis/.venv/bin/hoveraim record
+ExecStart=%h/Projects/hoveraim/analysis/.venv/bin/hoveraim record --no-tosu
 Restart=on-failure
 RestartSec=10
 Nice=10

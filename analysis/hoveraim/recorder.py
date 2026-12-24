@@ -2,11 +2,18 @@
 
 Reads only what tosu already publishes (it polls osu!'s memory itself); this adds no load to osu!.
 Writes ~/.local/share/hoveraim/plays/tosu-YYYY-MM-DD.jsonl: every message while playing, plus each state change.
+`run_record` starts tosu first when nothing answers on its port, and stops it again on exit (only a tosu it started).
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +21,9 @@ from pathlib import Path
 PLAY = 2
 DEFAULT_URL = "ws://127.0.0.1:24050/websocket/v2"
 DEFAULT_DIR = Path.home() / ".local" / "share" / "hoveraim" / "plays"
+DEFAULT_TOSU_LOG = Path.home() / ".local" / "share" / "hoveraim" / "tosu.log"
+FALLBACK_TOSU = Path("/opt/tosu/tosu")
+TOSU_ENV = "HOVERAIM_TOSU"
 
 
 def _get(d, *keys, default=None):
@@ -90,3 +100,141 @@ async def record(url: str = DEFAULT_URL, directory: Path = DEFAULT_DIR, retry_s:
                 await asyncio.sleep(retry_s)
     finally:
         writer.close()
+
+
+# --- starting tosu ------------------------------------------------------------------------------------------
+
+def host_port(url: str) -> tuple[str, int]:
+    from urllib.parse import urlparse
+
+    u = urlparse(url)
+    return u.hostname or "127.0.0.1", u.port or (443 if u.scheme in ("wss", "https") else 80)
+
+
+def port_open(host: str, port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _runnable(p: Path) -> bool:
+    return p.is_file() and os.access(p, os.X_OK)
+
+
+def find_tosu(explicit: Path | None = None, *, env=None, which=shutil.which,
+              fallback: Path = FALLBACK_TOSU) -> Path | None:
+    """--tosu, then $HOVERAIM_TOSU, then `tosu` on PATH, then /opt/tosu/tosu. A given --tosu is never skipped."""
+    env = os.environ if env is None else env
+    if explicit is not None:
+        return Path(explicit) if _runnable(Path(explicit)) else None
+    candidates = []
+    if env.get(TOSU_ENV):
+        candidates.append(Path(env[TOSU_ENV]))
+    on_path = which("tosu")
+    if on_path:
+        candidates.append(Path(on_path))
+    candidates.append(Path(fallback))
+    return next((p for p in candidates if _runnable(p)), None)
+
+
+def start_tosu(exe: Path, log_path: Path) -> subprocess.Popen:
+    """tosu keeps its config next to itself, so it runs from its own folder. Its output goes to the log file."""
+    exe = Path(exe).resolve()
+    log_path = Path(log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "ab") as log:
+        # own session: Ctrl+C reaches only the recorder, which then stops tosu itself
+        return subprocess.Popen([str(exe)], cwd=exe.parent, stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def wait_for_port(host: str, port: int, proc: subprocess.Popen, timeout: float) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if proc.poll() is not None:
+            return False
+        if port_open(host, port, timeout=0.3):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def stop_tosu(proc: subprocess.Popen, grace_s: float = 3.0) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(grace_s)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+async def _record_while_alive(rec, proc: subprocess.Popen | None) -> int | None:
+    """Runs the recorder; returns tosu's exit code if the tosu we started dies first, else None."""
+    task = asyncio.ensure_future(rec)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.25)
+            if done:
+                task.result()
+                return None
+            if proc is not None and proc.poll() is not None:
+                return proc.returncode
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:  # noqa: BLE001  cancelled on the way out
+                pass
+
+
+def run_record(url: str = DEFAULT_URL, directory: Path = DEFAULT_DIR, *, launch: bool = True,
+               tosu: Path | None = None, log_path: Path | None = None, wait_s: float = 20.0,
+               recorder=None, env=None, which=shutil.which, fallback: Path = FALLBACK_TOSU) -> int:
+    """hoveraim record: start tosu if nothing answers on its port (unless launch=False), then record until Ctrl+C."""
+    recorder = recorder or record
+    log_path = Path(log_path) if log_path else DEFAULT_TOSU_LOG
+    host, port = host_port(url)
+    proc = None
+    if launch and not port_open(host, port):
+        exe = find_tosu(tosu, env=env, which=which, fallback=fallback)
+        if exe is None:
+            looked = f"--tosu {tosu}" if tosu is not None else f"${TOSU_ENV}, PATH, {fallback}"
+            print(f"tosu not found (looked in {looked}); pass --tosu /path/to/tosu, or --no-tosu to only record",
+                  flush=True)
+            return 1
+        print(f"starting tosu ({exe}), log: {log_path}", flush=True)
+        proc = start_tosu(exe, log_path)
+
+    restore = None
+    if threading.current_thread() is threading.main_thread():
+        def _on_term(signum, frame):  # treat like Ctrl+C, so asyncio unwinds cleanly and tosu gets stopped
+            signal.raise_signal(signal.SIGINT)
+        restore = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP))
+        signal.signal(signal.SIGTERM, _on_term)
+        signal.signal(signal.SIGHUP, _on_term)
+    try:
+        if proc is not None and not wait_for_port(host, port, proc, wait_s):
+            if proc.poll() is not None:
+                print(f"tosu exited (code {proc.returncode}) before opening port {port}; see {log_path}", flush=True)
+            else:
+                print(f"tosu did not open port {port} within {wait_s:.0f} s; see {log_path}", flush=True)
+            return 1
+        print(f"recording to {directory} (Ctrl+C to stop)", flush=True)
+        died = asyncio.run(_record_while_alive(recorder(url, directory), proc))
+        if died is not None:
+            print(f"tosu exited (code {died}) while recording; see {log_path}", flush=True)
+            return 1
+        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        if proc is not None:
+            stop_tosu(proc)
+        if restore is not None:
+            signal.signal(signal.SIGTERM, restore[0])
+            signal.signal(signal.SIGHUP, restore[1])
