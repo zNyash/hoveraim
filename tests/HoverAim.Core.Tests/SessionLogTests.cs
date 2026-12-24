@@ -107,3 +107,55 @@ public class SessionLogTests
         log.Dispose();
     }
 }
+
+public class SessionLogGateTests
+{
+    private static readonly long T0 = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc).Ticks;
+    private static LogHeader Header() => new(1, "Wacom CTL-472", 152f, 95f, 15200f, 9500f, 0, "");
+    private static LogRecord Rec(double s) =>
+        new(T0 + (long)(s * TimeSpan.TicksPerSecond), 1f, 2f, 0, RecordFlags.NearProximity, 255);
+
+    private sealed class Files
+    {
+        public readonly Dictionary<string, MemoryStream> Streams = new();
+        public Stream Open(string path)
+        {
+            var ms = new MemoryStream();
+            lock (Streams) Streams[path] = ms;
+            return ms;
+        }
+        public int Count { get { lock (Streams) return Streams.Count; } }
+    }
+
+    [Fact]
+    public void ReportsWhileGateIsShutAreDropped()
+    {
+        var files = new Files();
+        var open0 = new DateTime(T0, DateTimeKind.Utc).AddSeconds(10);
+        var open1 = open0.AddSeconds(20);
+        using (var log = new SessionLog("/logs", Header, files.Open, gate: t => t >= open0 && t < open1))
+        {
+            for (var s = 0; s < 40; s++) log.Append(Rec(s));
+        }
+        var (path, ms) = Assert.Single(files.Streams);
+        Assert.EndsWith("2026-12-23_120010.haim", path);
+        var recs = LogReader.Read(new MemoryStream(ms.ToArray())).Records;
+        Assert.Equal(20, recs.Count);
+    }
+
+    [Fact]
+    public void GateShuttingClosesTheFileEvenWithoutReports()
+    {
+        var files = new Files();
+        var open = true;
+        using var log = new SessionLog("/logs", Header, files.Open, gate: _ => Volatile.Read(ref open));
+        log.Append(Rec(0));
+        SpinWait.SpinUntil(() => files.Count == 1, 2000);
+        Volatile.Write(ref open, false);
+        Thread.Sleep(1600); // the writer checks the gate about once a second while idle
+        Volatile.Write(ref open, true);
+        log.Append(Rec(1)); // only 1 s later: without the gate it would join the first file
+        SpinWait.SpinUntil(() => files.Count == 2, 2000);
+        Assert.Equal(2, files.Count);
+    }
+}

@@ -6,6 +6,8 @@ namespace HoverAim.Core.Log;
 /// Non-blocking session logger. Append() only enqueues; one background task writes.
 /// A new file starts at the first record and whenever two consecutive records are >= 5 s apart.
 /// Any I/O failure disables logging for good; nothing is ever thrown to the caller.
+/// With a gate (osu! running), records arriving while it is shut are dropped, and the open file is closed as soon
+/// as it shuts, even when no records come in. The gate is asked on the writer thread, never in Append().
 /// </summary>
 public sealed class SessionLog : IDisposable
 {
@@ -17,6 +19,7 @@ public sealed class SessionLog : IDisposable
     private readonly Func<string, Stream> _openFile;
     private readonly Channel<LogRecord> _channel;
     private readonly Task _writerTask;
+    private readonly Func<DateTime, bool>? _gate;
     private volatile bool _enabled = true;
     private long _dropped;
 
@@ -25,9 +28,10 @@ public sealed class SessionLog : IDisposable
     private DateTime _lastFlush = DateTime.UtcNow;
 
     public SessionLog(string directory, Func<LogHeader> headerFactory,
-        Func<string, Stream>? openFile = null, int capacity = 65536)
+        Func<string, Stream>? openFile = null, int capacity = 65536, Func<DateTime, bool>? gate = null)
     {
         _directory = directory;
+        _gate = gate;
         _headerFactory = headerFactory;
         _openFile = openFile ?? OpenRealFile;
         _channel = Channel.CreateBounded<LogRecord>(new BoundedChannelOptions(capacity)
@@ -67,6 +71,7 @@ public sealed class SessionLog : IDisposable
                     if (_enabled) WriteOne(r);
                 }
                 if (_writer != null && DateTime.UtcNow - _lastFlush >= FlushInterval) FlushNow();
+                if (_writer != null && !GateOpen(DateTime.UtcNow)) CloseWriter();
 
                 var wait = reader.WaitToReadAsync().AsTask();
                 var done = await Task.WhenAny(wait, Task.Delay(FlushInterval)).ConfigureAwait(false);
@@ -87,6 +92,11 @@ public sealed class SessionLog : IDisposable
     {
         try
         {
+            if (!GateOpen(new DateTime(r.UtcTicks, DateTimeKind.Utc)))
+            {
+                CloseWriter();
+                return;
+            }
             if (_writer == null || r.UtcTicks - _lastTicks >= SessionGap.Ticks)
                 StartSession(r.UtcTicks);
             _writer!.Write(r);
@@ -97,6 +107,13 @@ public sealed class SessionLog : IDisposable
             _enabled = false;
             CloseWriter();
         }
+    }
+
+    private bool GateOpen(DateTime nowUtc)
+    {
+        if (_gate == null) return true;
+        try { return _gate(nowUtc); }
+        catch { return true; } // a broken gate must not stop logging
     }
 
     private void StartSession(long firstTicks)
@@ -159,11 +176,11 @@ public sealed class SessionLog : IDisposable
     public static string DefaultDirectory => Path.Combine(HoverAimPaths.DataDirectory, "logs");
 
     /// <summary>Creates the shared log on first call; later calls return the same instance.</summary>
-    public static SessionLog ConfigureShared(Func<LogHeader> headerFactory)
+    public static SessionLog ConfigureShared(Func<LogHeader> headerFactory, Func<DateTime, bool>? gate = null)
     {
         lock (SharedLock)
         {
-            return _shared ??= new SessionLog(DefaultDirectory, headerFactory);
+            return _shared ??= new SessionLog(DefaultDirectory, headerFactory, gate: gate);
         }
     }
 }

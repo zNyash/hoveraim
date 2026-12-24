@@ -10,8 +10,11 @@ internal static class PluginShared
 {
     public static readonly IClock Clock = new SystemClock();
 
+    // Logs only while osu! runs: process names are checked every 2 s, osu!'s memory is never read.
+    private static readonly OsuGate Gate = new(OsuProcess.ForThisOs());
+
     public static SessionLog SessionFor(TabletReference tablet) =>
-        SessionLog.ConfigureShared(() => HeaderFor(tablet));
+        SessionLog.ConfigureShared(() => HeaderFor(tablet), Gate.ShouldLog);
 
     private static LogHeader HeaderFor(TabletReference tablet)
     {

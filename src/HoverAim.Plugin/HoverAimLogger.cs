@@ -4,7 +4,7 @@ using OpenTabletDriver.Plugin.Tablet;
 
 namespace HoverAim.Plugin;
 
-/// <summary>Pass-through: records every raw report to the HoverAim logs folder (~/.local/share/hoveraim/logs on Linux, %LOCALAPPDATA%\HoverAim\logs on Windows) and emits it unchanged.</summary>
+/// <summary>Pass-through: while osu! is running, records every raw report to the HoverAim logs folder (~/.local/share/hoveraim/logs on Linux, %LOCALAPPDATA%\HoverAim\logs on Windows) and emits it unchanged.</summary>
 [PluginName("HoverAim Logger")]
 public sealed class HoverAimLogger : IPositionedPipelineElement<IDeviceReport>
 {
