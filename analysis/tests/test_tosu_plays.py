@@ -74,3 +74,11 @@ def test_old_tosu_recording_has_no_results(tmp_path):
     rows = [_row(500 + s / 1000, s) for s in range(0, 20000, 150)]
     (p,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows)])
     assert p.results == {}
+
+
+def test_tosu_key_changes_while_the_play_is_still_going(tmp_path):
+    # a play caught mid-way (recorder still appending) must not share a cache key with the finished play
+    rows = [_row(500 + s / 1000, s) for s in range(0, 20000, 150)]
+    (part,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows[:100])])
+    (full,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows)])
+    assert part.name == full.name and part.key != full.key and full.key.startswith("tosu:a.jsonl@")

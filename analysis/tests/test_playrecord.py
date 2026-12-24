@@ -110,3 +110,30 @@ def test_extra_logs_dirs_finds_old_logs(tmp_path):
         os.rename(f, old / f.name)
     assert analyze(osu, logs).good_plays == []
     assert len(analyze(osu, logs, extra_logs_dirs=[old]).good_plays) == 1
+
+
+def test_growing_log_or_tosu_file_keeps_entry_but_rewrite_does_not(tmp_path):
+    # the logger and the recorder append while you play: older plays in those files are unchanged
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    srcs = play_sources(p)
+    cache = PlayCache(tmp_path / "cache")
+    cache.put(rec, srcs)
+    log = p.log.paths[0]
+    with open(log, "ab") as f:
+        f.write(b"\0" * 20)
+    assert cache.valid(rec.key) and cache.get(rec.key, srcs) is not None
+    data = bytearray(log.read_bytes())
+    data[100] ^= 0xFF
+    log.write_bytes(bytes(data))
+    assert not cache.valid(rec.key) and cache.get(rec.key, srcs) is None
+
+
+def test_shrunk_log_invalidates(tmp_path):
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    cache = PlayCache(tmp_path / "cache")
+    cache.put(rec, play_sources(p))
+    log = p.log.paths[0]
+    log.write_bytes(log.read_bytes()[:-20])
+    assert not cache.valid(rec.key)

@@ -1,7 +1,8 @@
 """Per-play measures for `hoveraim progress`: the hand (raw pen) and game results, cached per play.
 
 Every play is measured once. A cache entry is used again only while MEASURE_VERSION and the size and mtime of
-each file it was measured from (replay or tosu recording, and the pen logs) are unchanged.
+each file it was measured from (replay or tosu recording, and the pen logs) are unchanged. Pen logs and tosu
+recordings are appended to while you play, so for those it is enough that the measured part is byte-identical.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ NAN = float("nan")
 
 def play_key(play: Play) -> str:
     if play.tosu is not None:
-        return "tosu:" + play.tosu.name
+        return play.tosu.key
     return play.replay_path.name if play.replay_path is not None else play.name
 
 
@@ -200,12 +201,50 @@ def measure_play(play: Play) -> PlayRecord:
     )
 
 
+APPEND_ONLY = {".haim", ".jsonl"}  # the logger and the recorder only ever append to these
+
+
+def _sha1_prefix(p: Path, n: int) -> str | None:
+    h = hashlib.sha1()
+    try:
+        with open(p, "rb") as f:
+            left = n
+            while left > 0:
+                b = f.read(min(left, 1 << 20))
+                if not b:
+                    return None
+                h.update(b)
+                left -= len(b)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
 def _stamp(p: Path) -> list | None:
+    """[size, mtime_ns], plus a hash of the content for files that are appended to."""
     try:
         st = Path(p).stat()
     except OSError:
         return None
-    return [st.st_size, st.st_mtime_ns]
+    out = [st.st_size, st.st_mtime_ns]
+    if Path(p).suffix in APPEND_ONLY:
+        out.append(_sha1_prefix(Path(p), st.st_size))
+    return out
+
+
+def _unchanged(p: Path, stored) -> bool:
+    """Same size and mtime; or, for an appended-to file, it only grew and the part measured is byte-identical."""
+    try:
+        st = Path(p).stat()
+    except OSError:
+        return False
+    if not isinstance(stored, list) or len(stored) < 2:
+        return False
+    if [st.st_size, st.st_mtime_ns] == stored[:2]:
+        return True
+    if len(stored) == 3 and stored[2] and Path(p).suffix in APPEND_ONLY and st.st_size > stored[0]:
+        return _sha1_prefix(Path(p), stored[0]) == stored[2]
+    return False
 
 
 class PlayCache:
@@ -231,7 +270,7 @@ class PlayCache:
         stored = d.get("sources") or {}
         if sources is not None and set(stored) != {str(Path(s)) for s in sources}:
             return False
-        return bool(stored) and all(_stamp(Path(p)) == st for p, st in stored.items())
+        return bool(stored) and all(_unchanged(Path(p), st) for p, st in stored.items())
 
     def get(self, key: str, sources: list[Path]) -> PlayRecord | None:
         d = self._load(key)

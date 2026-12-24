@@ -91,7 +91,7 @@ DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
 def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
             skip=None, covered=()) -> AnalysisResult:
     """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
-    (key = "tosu:" + name); skipped plays are left out of res.plays and res.skipped. covered: extra
+    (key = TosuPlay.key); skipped plays are left out of res.plays and res.skipped. covered: extra
     (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice."""
     res = AnalysisResult()
     logs = []
@@ -192,7 +192,7 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
         end = tp.start_wall + tp.song_end_ms / tp.speed / 1000.0
         if any(min(end, b) - max(start, a) > 0.5 * (end - start) for a, b in covered):
             continue  # the replay already covers this play
-        if skip is not None and skip("tosu:" + tp.name):
+        if skip is not None and skip(tp.key):
             continue
         label = f"tosu {tp.name}{' (failed)' if tp.failed else ''}"
         log, frac = _best_track(start, end, tracks)

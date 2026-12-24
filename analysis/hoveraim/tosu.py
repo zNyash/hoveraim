@@ -39,6 +39,11 @@ class TosuPlay:
     def name(self) -> str:
         return f"{self.source.name}@{self.start_wall:.0f}"
 
+    @property
+    def key(self) -> str:
+        """Cache key: includes how far the play got, so a play read while still going is a different entry."""
+        return f"tosu:{self.name}-{self.song_end_ms:.0f}"
+
 
 def _runs(rows: list[dict]):
     run: list[dict] = []
