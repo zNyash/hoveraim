@@ -1,63 +1,128 @@
 # HoverAim
 
-A personal OpenTabletDriver filter for osu!, tuned from logged play.
+An OpenTabletDriver filter for osu! stable that is tuned from your own play.
 
-- `src/HoverAim.Core` – log format, session logging, filter maths (no OTD dependency)
-- `src/HoverAim.Plugin` – OTD plugins: **HoverAim Logger**, **HoverAim Filter**
-- `src/HoverAim.Sim` – runs the filter over a log (used by the analysis)
-- `analysis/` – Python: sync logs to osu! stable replays, measure aim, fit filter values, HTML report
+HoverAim logs your pen while you play, lines it up with your replays, runs the real filter over your own pen data
+offline, and suggests three presets to type into OTD.
 
-Design: `docs/superpowers/specs/2026-12-23-hoveraim-filter-design.md`. Log format: `docs/log-format.md`.
+**What it is not.** It is not aim assist. It only smooths your own pen motion. It never reads the game, never
+knows where the circles are, and never moves the cursor toward anything. The analysis happens offline, after you
+play, from your logs and replays. The optional Prediction setting (off by default) only extends your own recent
+motion by a few milliseconds.
 
-## Tuning
+## Requirements
 
-The OTD sliders are the filter's settings: what you see in the UI is what runs.
+- OpenTabletDriver 0.6.x, which also gives you the .NET 8 runtime that HoverAim needs.
+- osu! stable. osu!lazer is not supported.
+- Linux or Windows, x64.
+- Optional: [tosu](https://github.com/tosuapp/tosu), so failed and quit plays count too.
 
-1. Add **HoverAim Logger** (first) and **HoverAim Filter** in OTD and play some maps.
-2. Run `cd analysis && uv run hoveraim fit`. It syncs your logs to your replays, runs the real filter over your
-   own pen data and prints three presets: **responsive** (least lag), **balanced** and **stable** (steadiest).
-3. Type the preset's four values into the HoverAim Filter in OTD.
+## Install
 
-Each preset is the steadiest setting (least stream wobble, shake on circles and stop distance, each counted
-against smoothing off) whose added lag stays within the preset's budget: one limit for fast moves, one for slow
-moves and one for the end of jumps: the final approach to each jump's circle, as the pen slows from jump speed to
-20 mm/s, where braking adds its weight. Stop distance barely moves between settings, so in practice the presets
-differ in stream wobble and shake. The report also shows landing overshoot (how far past the point where you stop
-the cursor swings at the end of a jump); it is shown, not scored.
+1. Download `HoverAim-OTD-plugin-<version>.zip` from the Releases page. Close OTD, then unzip the two DLLs into:
+   - Windows: `%LOCALAPPDATA%\OpenTabletDriver\Plugins\HoverAim\`
+   - Linux: `~/.config/OpenTabletDriver/Plugins/HoverAim/`
+2. Start OTD again. In Filters, add **HoverAim Logger** first, then **HoverAim Filter**. Enable both, then Save
+   and Apply. The Logger must stay on for tuning.
+3. Download the `hoveraim` file for your OS: `hoveraim-windows-x64.exe` or `hoveraim-linux-x64`. On Linux,
+   make it runnable with `chmod +x hoveraim-linux-x64`. It's a command-line tool: run it from a terminal.
+   The examples below call it `hoveraim`.
 
-`fit`, `analyze` and `progress` work on several CPU threads at once. `--threads half` is the default; `--threads quarter`
-leaves more room if you play while it runs, `--threads full` is fastest, and `--threads 3` picks an exact number.
-The workers and the simulator run at low priority (nice 10), so osu! and the rest of the PC come first either way.
-`fit` needs the simulator built (`dotnet build src/HoverAim.Sim -c Release`); rebuild it after updating.
+## First session
 
-`fit` also saves your habit curve to `~/.local/share/hoveraim/params.json`. The filter loads it on its own the next
-time OTD applies settings; it only matters if you raise Habit correction and Braking weight above 0. The report (`report.html`) shows the
-same table, plus what each preset measured on your plays.
+1. Play a few maps with the Logger on. Finished maps save a replay, and that's what HoverAim syncs to.
+2. Run `hoveraim doctor`. It checks OTD's settings, the plugin, both filters, your osu! folder, the bundled
+   simulator, your logs and tosu, and prints ✓ or ✗ with what to do for each.
 
-### Presets and progress
+osu! is found on its own (on Windows in `%LOCALAPPDATA%\osu!` or where the registry says; on Linux in common Wine,
+Lutris and Bottles folders). If it isn't, pass `--osu "<your osu! folder>"`, the folder with `osu!.db` in it.
 
-Every `fit` is saved to `~/.local/share/hoveraim/fits/<date>.json`, with a copy of its report next to it.
+## Recording failed plays: `hoveraim record`
 
-- `uv run hoveraim presets` prints the latest fit's table again straight away, without fitting.
-- `uv run hoveraim presets --all` lists every fit: its date, how many plays it used and each preset's four values.
+osu! stable only saves replays for finished maps. To count failed and quit plays too, keep this running while you
+play:
 
-`uv run hoveraim progress` writes `~/.local/share/hoveraim/progress.html`: how your hand (the raw pen, before the
-filter) and your results changed day by day, with filter-setting changes marked, plus maps you played on more than
-one day. It reads `logs/` and also `logs/old/`: logs you move there no longer count for `fit`, but they're still
-your "before" here. Each play is measured once and cached in `~/.local/share/hoveraim/cache/plays/`, so the first
-run is slow and later ones only measure new plays. The unstable rate is labelled by source: "replay estimate" (from
-the replay's key presses, an approximation) or "tosu" (the game's own, from `hoveraim record`).
-
-## Recording failed plays (tosu)
-
-osu! stable only saves replays for finished maps. To analyse failed/quit plays too, run the recorder while playing:
-
-```bash
-cd analysis && uv run hoveraim record
+```
+hoveraim record
 ```
 
-It starts tosu if it isn't already running (looking at `--tosu PATH`, then `$HOVERAIM_TOSU`, then `tosu` on PATH, then `/opt/tosu/tosu`), waits for it, then records until Ctrl+C. tosu runs from its own folder and logs to `~/.local/share/hoveraim/tosu.log`. On exit it stops tosu again, but only if it started it: a tosu you started yourself is left alone. `--no-tosu` only records and never starts tosu.
+It starts tosu if nothing is running yet. It looks at `--tosu PATH` first, then `HOVERAIM_TOSU`, then `tosu` on
+PATH, then `/opt/tosu/tosu` (Linux) or `%LOCALAPPDATA%\tosu\tosu.exe` (Windows). It records until Ctrl+C, then
+stops tosu again, but only if it started it. `--no-tosu` only records and never starts tosu. It only reads what
+tosu publishes, and the filter never sees any of it.
 
-To record in the background instead, `scripts/install-recorder.sh` installs a systemd user service that runs `hoveraim record --no-tosu`: it idles until you start tosu yourself, then records.
+## Tuning: `hoveraim fit`
 
-It reads tosu's websocket (`ws://127.0.0.1:24050/websocket/v2`) and writes `~/.local/share/hoveraim/plays/tosu-YYYY-MM-DD.jsonl`. `hoveraim analyze` uses these for plays that have no `Data/r` replay. Analysis only: the filter never sees any of it.
+```
+hoveraim fit
+```
+
+This syncs your logs to your plays, runs the real filter over your pen data, and prints three presets:
+**responsive** (least lag), **balanced** and **stable** (steadiest). Type a preset's four values into HoverAim
+Filter in OTD (Shake smoothing, Speed release, Braking weight, Stream steadiness), then Save and Apply. What you see
+in OTD is what runs.
+
+Each preset is the steadiest setting whose added lag stays within that preset's budget. Steadiest means the least
+stream wobble, shake on circles and stop distance. Lag is checked for fast moves, slow moves and the end of jumps.
+The report (`report.html`) shows the same table, plus what each preset measured on your plays.
+
+### The habit curve and braking
+
+`fit` also saves your habit curve (`params.json` in the data folder). The filter loads it by itself the next time
+OTD applies settings. It only does anything when **Habit correction** and **Braking weight** are above 0: it shapes
+braking by how far each jump is. To be honest about it, braking mostly matters on hard stops at the end of jumps. On
+smooth aim it changes little.
+
+## Presets and progress
+
+- `hoveraim presets` prints the latest fit's table again, without fitting. `hoveraim presets --all` lists every
+  fit you've saved.
+- `hoveraim progress` writes `progress.html`: how your raw hand and your results changed day by day. It reads
+  `logs/` and also `logs/old/`, so move old logs there to keep them out of `fit` but still in your history.
+
+## CPU use: `--threads`
+
+`fit`, `analyze` and `progress` use several worker processes at low priority, so osu! comes first. `--threads half`
+is the default. `quarter` leaves more room if you play while it runs, `full` is fastest, and a number picks an
+exact count.
+
+## Where files go
+
+| | Windows | Linux |
+|---|---|---|
+| Logs, fits, reports, habit curve | `%LOCALAPPDATA%\HoverAim\` | `~/.local/share/hoveraim/` (or `$XDG_DATA_HOME/hoveraim`) |
+| OTD settings and plugins | `%LOCALAPPDATA%\OpenTabletDriver\` | `~/.config/OpenTabletDriver/` |
+
+## Troubleshooting and FAQ
+
+- **Start with `hoveraim doctor`.** Each ✗ line says what to do.
+- **"HoverAim needs the .NET 8 runtime".** Install the .NET 8 runtime from Microsoft. OTD needs it too, so it's
+  usually there already.
+- **"osu! not found".** Pass `--osu` with the folder that holds `osu!.db`.
+- **"No synced plays yet".** The Logger must be on while you play, and the plays need a replay or a
+  `hoveraim record` recording.
+- **The filters don't show up in OTD.** Check that both DLLs are in `Plugins/HoverAim`, then restart OTD
+  completely.
+- **Does it work with osu!lazer?** No, only osu! stable.
+- **Is it allowed?** It only smooths your own input, like other OTD smoothing filters, and reads nothing from the
+  game. Check your own community's rules.
+
+## Building from source
+
+You need the .NET 8 SDK and [uv](https://docs.astral.sh/uv/).
+
+```
+dotnet build -c Release                      # plugin, simulator, tests
+dotnet test tests/HoverAim.Core.Tests
+cd analysis && uv run pytest -q              # tool tests
+uv run hoveraim doctor                       # run the tool from source
+uv run python ../packaging/build.py          # dist/hoveraim-<os>-x64
+uv run python ../packaging/plugin_zip.py     # dist/HoverAim-OTD-plugin-<version>.zip
+```
+
+Layout: `src/HoverAim.Core` (log format, filter maths), `src/HoverAim.Plugin` (the OTD plugins),
+`src/HoverAim.Sim` (runs the filter over a log), `analysis/` (the Python tool). Design notes are in `docs/`.
+
+## License
+
+MIT, see `LICENSE`.
