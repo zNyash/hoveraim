@@ -128,9 +128,12 @@ so rhythm and spacing don't change. 0 = off.
 
 ### Habit correction
 
-Makes braking follow your own habits. `hoveraim fit` measures whether you overshoot or stop short on jumps of each
-length and saves that as a curve. This slider sets how much of the curve is used, from 0 to 1. It needs Braking
-weight above 0. 0 = off.
+Makes braking follow your own habits. `hoveraim fit` runs your jumps through the filter and, for each group of
+jump lengths (up to 8 points, at least 300 jumps each), finds the braking multiplier from 0 to 2 at which those jumps
+land neither short nor long on average (0 = no braking, 1 = unchanged, 2 = double). It saves that as a curve. This
+slider sets how much of the curve is used, from 0 to 1. It only changes how strongly braking smooths as you slow
+down, and it does nothing unless Habit correction and Braking weight are both above 0. Both are 0 by default, so
+it is off until you turn it on.
 
 ![Habit correction: an example curve](docs/img/habit-curve.svg)
 

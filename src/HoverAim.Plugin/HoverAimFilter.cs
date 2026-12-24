@@ -42,7 +42,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     public float StreamSteadiness { get; set; }
 
     [Property("Habit correction"), DefaultPropertyValue(0f),
-     ToolTip("0..1. Makes braking follow your own habits: hoveraim fit measures whether you overshoot or stop short on jumps of each length and saves that curve. This sets how much of it is used. Needs Braking weight above 0. 0 = off.")]
+     ToolTip("0..1, off (0) by default. Makes braking follow your own habits: hoveraim fit runs your jumps through the filter and saves, per jump length, a braking multiplier from 0 to 2 that lands them neither short nor long. This sets how much of that curve is used. It only changes how strongly braking smooths and does nothing unless Braking weight is above 0 too.")]
     public float HabitStrength { get; set; }
 
     [BooleanProperty("Prediction", ""), DefaultPropertyValue(false),

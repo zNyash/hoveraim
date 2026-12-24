@@ -182,14 +182,87 @@ def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monke
         pytest.skip("HoverAim.Sim not built")
     assert rc == 0
     assert set(json.loads(out.read_text())) == {"HabitCurve"}
+    assert json.loads(out.read_text())["HabitCurve"] == fit_mod.FLAT_CURVE  # a short test map: too few jumps
     printed = capsys.readouterr().out
     assert "next time OTD applies settings" in printed
+    assert "at least 300" in printed
     saved = list((tmp_path / "fits").glob("*.json"))
     assert len(saved) == 1 and saved[0].with_suffix(".html").is_file()
     assert str(saved[0]) in printed
     (play,) = json.loads(saved[0].read_text())["plays"]
     assert play["key"].endswith(".osr") and (osu / "Data" / "r" / play["key"]).is_file()
     assert play["logs"] == ["s.haim"]
+
+
+class _FakeHabitEvaluator:
+    """Stands in for the simulator: 900 jumps; with the curve flat at 1 the short ones land 4 osu!px short and the
+    long ones 4 long, and each +1 on a point's multiplier lands its group 8 osu!px shorter."""
+
+    def __init__(self, *a, **kw):
+        self.closed = False
+        self.calls = 0
+
+    def habit_distances(self):
+        return np.linspace(12.0, 66.0, 900)
+
+    def many(self, plist):
+        out = []
+        for p in plist:
+            self.calls += 1
+            assert p["HabitStrength"] == 1.0 and p["BrakingWeight"] == 1.0  # stable preset has no braking
+            groups = len(p["_HabitEdges"]) - 1
+            m = {}
+            for k, pt in enumerate(p["HabitCurve"]):
+                a = -4.0 + 8.0 * k / max(groups - 1, 1)
+                m[f"habit_sum_{k}"] = 10.0 * (a - 8.0 * (pt["Multiplier"] - 1.0))
+                m[f"habit_n_{k}"] = 10.0
+            out.append(m)
+        return out
+
+    def __call__(self, p):
+        return self.many([p])[0]
+
+    def close(self):
+        self.closed = True
+
+    def terminate(self):
+        self.closed = True
+
+
+def test_fit_saves_the_simulated_habit_curve(tmp_path, monkeypatch, capsys):
+    import json
+    import hoveraim.cli as cli
+    import hoveraim.fit as fit_mod
+    osu, logs = _osu_dir(tmp_path)
+    seen = {}
+
+    def fake_presets(plays, base, **kw):
+        seen["evaluate"] = kw.get("evaluate")
+        return _presets()
+    ev = _FakeHabitEvaluator()
+    monkeypatch.setattr(fit_mod, "fit_presets", fake_presets)
+    monkeypatch.setattr(fit_mod, "make_evaluator", lambda *a, **kw: ev)
+    out = tmp_path / "params.json"
+    rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
+                   "--out", str(tmp_path / "r.html"), "--params-out", str(out), "--fits-dir", str(tmp_path / "fits")])
+    printed = capsys.readouterr().out
+    if rc == 1 and "not found" in printed:
+        import pytest
+        pytest.skip("HoverAim.Sim not built")
+    assert rc == 0
+    assert seen["evaluate"] is ev and ev.closed  # one evaluator for the presets and the curve
+    curve = json.loads(out.read_text())["HabitCurve"]
+    assert len(curve) == 3 and all(set(p) == {"TravelMm", "Multiplier"} for p in curve)
+    mm = [p["TravelMm"] for p in curve]
+    assert mm == sorted(mm) and 12 < mm[0] < mm[-1] < 66
+    mult = [p["Multiplier"] for p in curve]
+    assert all(0.0 <= m <= 2.0 for m in mult) and mult[0] < 1.0 < mult[-1]
+    assert ev.calls <= 12
+    assert "does nothing unless Habit correction and Braking weight are above 0" in printed
+    report = (tmp_path / "r.html").read_text()
+    assert "Habit curve" in report and "300 jumps" in report
+    saved = json.loads(next((tmp_path / "fits").glob("*.json")).read_text())
+    assert saved["habit_curve"] == curve
 
 
 def test_fit_threads_choice_reaches_analyze_and_the_search(tmp_path, monkeypatch, capsys):
