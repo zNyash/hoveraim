@@ -238,3 +238,23 @@ def test_analyze_gives_the_same_result_on_several_workers(tmp_path):
     assert [(p.name, p.sync) for p in one.plays] == [(p.name, p.sync) for p in many.plays]
     assert repr(one.shake) == repr(many.shake) and one.skipped == many.skipped
     assert [(m.i, m.along, m.across) for m in one.movements] == [(m.i, m.along, m.across) for m in many.movements]
+
+
+def _sync_boom(*a, **k):
+    raise ValueError("no match")
+
+
+def test_replay_sync_failure_is_recorded_on_several_workers(tmp_path, monkeypatch):
+    import hoveraim.analyze as an
+    osu, logs = _osu_dir(tmp_path)
+    _, rep = make_play()  # a second replay of the map, so the syncs really go to workers
+    end2 = rep.end_utc - timedelta(milliseconds=500)
+    write_osr(osu / "Data" / "r" / filetime_name(MD5, end2), frames_text([tuple(f) for f in rep.frames]),
+              end_utc=end2, md5=MD5)
+    monkeypatch.setattr(an, "fine_sync", _sync_boom)  # forked workers see it too
+    res = analyze(osu, logs, threads=3)
+    assert len(res.sync_failed) == 2
+    f = res.sync_failed[0]
+    assert f["source"] == "replay" and f["key"].endswith(".osr") and f["md5"] and f["beatmap"] is not None
+    assert f["end"] > f["start"] and f["log"] is not None and "mods" in f
+    assert any("sync failed (no match)" in s for s in res.skipped)
