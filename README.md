@@ -18,8 +18,8 @@ The OTD sliders are the filter's settings: what you see in the UI is what runs.
    own pen data and prints three presets: **responsive** (least lag), **balanced** and **stable** (steadiest).
 3. Type the preset's four values into the HoverAim Filter in OTD.
 
-`fit` also saves your habit curve to `~/.local/share/hoveraim/params.json`. The filter loads it on its own; it
-only matters if you raise Habit correction and Braking weight above 0. The report (`report.html`) shows the
+`fit` also saves your habit curve to `~/.local/share/hoveraim/params.json`. The filter loads it on its own the next
+time OTD applies settings; it only matters if you raise Habit correction and Braking weight above 0. The report (`report.html`) shows the
 same table, plus what each preset measured on your plays.
 
 ## Recording failed plays (tosu)

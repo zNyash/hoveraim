@@ -70,7 +70,7 @@ def format_presets(presets: dict) -> str:
             for n in names:
                 params, metrics = presets[n]
                 if params is None:
-                    cells.append("no setting met this budget".ljust(w))
+                    cells.append("–*".ljust(w))
                     continue
                 v = (params, metrics)[src].get(key)
                 ok = isinstance(v, (int, float)) and v == v
@@ -78,6 +78,8 @@ def format_presets(presets: dict) -> str:
             lines.append(label.ljust(w) + "".join(cells))
         if src == 0:
             lines.append("")
+    if any(p is None for p, _ in presets.values()):
+        lines += ["", "* no setting met this budget"]
     return "\n".join(lines)
 
 
@@ -104,7 +106,7 @@ def _fit(args) -> int:
     out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out))
     print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
     print(format_presets(presets))
-    print(f"\nHabit curve saved to {args.params_out} (the filter loads it on its own). Report: {out}")
+    print(f"\nHabit curve saved to {args.params_out} (the filter loads it on its own, next time OTD applies settings). Report: {out}")
     return 0
 
 

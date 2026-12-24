@@ -264,9 +264,10 @@ def _memo(evaluate: Callable[[dict], Metrics]) -> Callable[[dict], Metrics]:
 
 
 def _search(evaluate: Callable[[dict], Metrics], base: dict, budget: tuple[float, float],
-            passes: int, steps: int) -> tuple[dict | None, Metrics]:
-    """Coordinate search over SEARCH within one lag budget. (None, {}) if no candidate met it."""
-    cur = dict(base)
+            passes: int, steps: int, start: dict | None = None) -> tuple[dict | None, Metrics]:
+    """Coordinate search over SEARCH within one lag budget, from `start` (default base).
+    (None, {}) if no candidate met it."""
+    cur = dict(start if start is not None else base)
     best_metrics = evaluate(cur)
     best_score = objective(best_metrics, budget)
     found = np.isfinite(best_score)
@@ -294,7 +295,14 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
     """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
     Never changes HabitStrength or prediction."""
     run = _memo(evaluate or make_evaluator(plays, sim_path))
-    return {name: _search(run, base, budget, passes, steps) for name, budget in PRESETS.items()}
+    out: dict[str, tuple[dict | None, Metrics]] = {}
+    # Tightest budget first. A setting that met a tighter budget meets every looser one, so each search
+    # starts from the best of base and the earlier results: a looser preset is never shakier than a tighter one.
+    for name, budget in sorted(PRESETS.items(), key=lambda kv: kv[1]):
+        seeds = [dict(base)] + [p for p, _ in out.values() if p is not None]
+        start = min(seeds, key=lambda p: objective(run(p), budget))
+        out[name] = _search(run, base, budget, passes, steps, start)
+    return {name: out[name] for name in PRESETS}
 
 
 def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,

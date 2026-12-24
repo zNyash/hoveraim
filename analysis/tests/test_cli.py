@@ -150,3 +150,31 @@ def test_presets_section_has_no_params_file_instructions():
                            [{"TravelMm": 12.5, "Multiplier": 0.5}], "/x/params.json")
     assert "Params file" not in html
     assert "type these into OTD" in html
+
+
+def test_format_presets_keeps_columns_apart_when_infeasible():
+    from hoveraim.cli import format_presets
+    pr = _presets()
+    pr["responsive"] = (None, {})
+    out = format_presets(pr)
+    assert out.count("no setting met this budget") == 1  # explained once, not on every row
+    shake = next(line for line in out.splitlines() if line.startswith("Shake smoothing"))
+    cells = shake.split()
+    assert "7.0" in cells and "6.0" in cells  # values stay separate tokens
+
+
+def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monkeypatch, capsys):
+    import json
+    import hoveraim.cli as cli
+    import hoveraim.fit as fit_mod
+    osu, logs = _osu_dir(tmp_path)
+    monkeypatch.setattr(fit_mod, "fit_presets", lambda plays, base, sim_path=None: _presets())
+    out = tmp_path / "params.json"
+    rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
+                   "--out", str(tmp_path / "r.html"), "--params-out", str(out)])
+    if rc == 1 and "not found" in capsys.readouterr().out:
+        import pytest
+        pytest.skip("HoverAim.Sim not built")
+    assert rc == 0
+    assert set(json.loads(out.read_text())) == {"HabitCurve"}
+    assert "next time OTD applies settings" in capsys.readouterr().out

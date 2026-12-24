@@ -49,6 +49,21 @@ def test_presets_respect_their_budgets():
         assert m["lag_fast_ms"] <= fast and m["lag_slow_ms"] <= slow
 
 
+def test_looser_presets_are_never_shakier():
+    # a basin only a tight-budget search walks into: looser presets must still end up at least as steady
+    from hoveraim.fit import objective
+
+    def evaluate(params):
+        hz, sr = params["ShakeSmoothingHz"], params["SpeedRelease"]
+        jit = 1.0 if (4 <= hz <= 6.5 and sr >= 0.75) else 2.0 + hz / 10
+        return {"jitter_hold_mm": jit, "lag_fast_ms": 0.0, "lag_slow_ms": 20.0 / hz}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=evaluate)
+    order = ["responsive", "balanced", "stable"]
+    for tight, loose in zip(order, order[1:]):
+        b = PRESETS[loose]
+        assert objective(res[loose][1], b) <= objective(res[tight][1], b)
+
+
 def test_presets_share_evaluations():
     calls = []
     fit_presets([], dict(BASE_DEFAULTS), evaluate=_lag_vs_hz_eval(calls))

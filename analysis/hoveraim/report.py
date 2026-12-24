@@ -201,4 +201,4 @@ stays within its budget. Habit correction and prediction are yours to set; fitti
 <h3>Simulated on your logged plays</h3>
 <table><tr><th>Measure</th>{head}</tr>{mt}</table>
 <p>Habit curve, saved to <code>{html.escape(str(params_path))}</code> and loaded by the filter on its own
-(used only when Habit correction and Braking weight are above 0): {html.escape(curve)}</p>"""
+the next time OTD applies settings (used only when Habit correction and Braking weight are above 0): {html.escape(curve)}</p>"""
