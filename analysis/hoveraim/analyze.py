@@ -9,9 +9,10 @@ import numpy as np
 from .beatmap import Beatmap, apply_mods, parse_osu
 from .haimlog import HaimLog, join_tracks, read_haim
 from .mapping import Playfield, area_from_header
-from .metrics import Movement, hover_profile, ideal_area, movements, shake
+from .metrics import Movement, hover_profile, ideal_area, movements, shake, shake_parts
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
+from .parallel import pmap
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync
 from .tosu import TosuPlay, fine_sync_objects, read_tosu_plays, tosu_sync
 
@@ -90,11 +91,12 @@ DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
 
 
 def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
-            skip=None, covered=(), measure: bool = True) -> AnalysisResult:
+            skip=None, covered=(), measure: bool = True, threads: int = 1) -> AnalysisResult:
     """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
     (key = TosuPlay.key); skipped plays are left out of res.plays and res.skipped. covered: extra
     (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice.
-    measure=False only finds and syncs plays: movements, shake, hover profiles and ideal area stay empty."""
+    measure=False only finds and syncs plays: movements, shake, hover profiles and ideal area stay empty.
+    threads: low-priority worker processes for syncing replays and measuring plays."""
     res = AnalysisResult()
     logs = []
     log_paths = sorted(Path(logs_dir).glob("*.haim"))
@@ -124,6 +126,7 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         res.skipped.append(f"osu!.db could not be read ({e})")
         return res
 
+    pending = []  # synced side by side once every replay has been read
     for rp in cands:
         if skip is not None and skip(rp.name):
             continue
@@ -152,10 +155,10 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         except Exception as e:  # noqa: BLE001
             res.skipped.append(f"{rp.name}: beatmap could not be read ({e})")
             continue
-        try:
-            sync = fine_sync(log, rep, start)
-        except Exception as e:  # noqa: BLE001
-            res.skipped.append(f"{rp.name}: sync failed ({e})")
+        pending.append((rp, rep, log, bm, start, end))
+    for (rp, rep, log, bm, start, end), sync in zip(pending, pmap(_sync_replay, pending, threads)):
+        if isinstance(sync, str):
+            res.skipped.append(f"{rp.name}: sync failed ({sync})")
             res.sync_failed.append(dict(key=rp.name, sources=[rp, *log.paths], start=start, end=end,
                                         md5=rep.beatmap_md5, mods=rep.mods, source="replay", failed=False,
                                         log=log, beatmap=bm))
@@ -168,20 +171,47 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         return res
 
     shakes = []
+    _SHAKE_PARTS.clear()  # made here, before the workers start, so plays on one log share them
     for p in res.good_plays:
-        try:
-            res.movements += movements(p.log, p.sync, p.beatmap)
-            shakes.append(shake(p.log, p.sync, p.beatmap))
-            for k, rows in hover_profile(p.log, p.sync, p.beatmap).items():
-                prev = res.hover_profiles.get(k)
-                res.hover_profiles[k] = rows if prev is None else np.vstack([prev, rows])
-        except Exception as e:  # noqa: BLE001
-            res.skipped.append(f"{p.name}: measuring failed ({e})")
+        if id(p.log) not in _SHAKE_PARTS:
+            _SHAKE_PARTS[id(p.log)] = shake_parts(p.log)
+    measured = pmap(_measure, res.good_plays, threads)
+    _SHAKE_PARTS.clear()
+    for p, got in zip(res.good_plays, measured):
+        if isinstance(got, str):
+            res.skipped.append(f"{p.name}: measuring failed ({got})")
+            continue
+        movs, sh, prof = got
+        res.movements += movs
+        shakes.append(sh)
+        for k, rows in prof.items():
+            prev = res.hover_profiles.get(k)
+            res.hover_profiles[k] = rows if prev is None else np.vstack([prev, rows])
     res.shake = _merge_shake(shakes)
     if res.good_plays:
         am = area_from_header(res.good_plays[-1].log.header)  # only for jumps that don't know their area
         res.ideal_area = ideal_area(res.movements, am.tablet_w_mm, am.tablet_h_mm)
     return res
+
+
+def _sync_replay(job):
+    _, rep, log, _, start, _ = job
+    try:
+        return fine_sync(log, rep, start)
+    except Exception as e:  # noqa: BLE001
+        return str(e)
+
+
+_SHAKE_PARTS: dict[int, dict] = {}
+
+
+def _measure(p: Play):
+    try:
+        movs = movements(p.log, p.sync, p.beatmap)
+        sh = shake(p.log, p.sync, p.beatmap, _SHAKE_PARTS.get(id(p.log)))
+        return movs, sh, hover_profile(p.log, p.sync, p.beatmap)
+    except Exception as e:  # noqa: BLE001
+        return str(e)
 
 
 def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict, skip=None, covered=()) -> None:

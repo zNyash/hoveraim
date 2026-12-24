@@ -40,3 +40,12 @@ def test_pmap_workers_run_at_low_priority():
     before = os.getpriority(os.PRIO_PROCESS, 0)
     assert all(n >= LOW_PRIORITY for n in pmap(_nice, range(4), 2))
     assert os.getpriority(os.PRIO_PROCESS, 0) == before  # the main process is left alone
+
+
+def test_pmap_with_one_thread_runs_here():
+    me = os.getpid()
+    assert pmap(_pid, range(3), 1) == [me] * 3
+
+
+def _pid(_):
+    return os.getpid()

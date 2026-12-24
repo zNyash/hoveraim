@@ -62,11 +62,12 @@ def _init_fork(task) -> None:
 
 def pmap(fn: Callable, items: Sequence, threads: int) -> list:
     """[fn(x) for x in items] on `threads` low-priority worker processes, in order. fn must be module-level.
-    With fork the items are not copied to the workers; they read the parent's."""
+    With fork the items are not copied to the workers; they read the parent's. One thread or one item runs
+    here in this process (at its own priority)."""
     items = list(items)
-    if not items:
-        return []
-    n = max(1, min(threads, len(items)))
+    if threads <= 1 or len(items) <= 1:
+        return [fn(x) for x in items]  # nothing to share out: no worker processes at all
+    n = min(threads, len(items))
     ctx = context()
     if ctx.get_start_method() == "fork":
         with ctx.Pool(n, initializer=_init_fork, initargs=((fn, items),)) as pool:

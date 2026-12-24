@@ -185,3 +185,56 @@ def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monke
     (play,) = json.loads(saved[0].read_text())["plays"]
     assert play["key"].endswith(".osr") and (osu / "Data" / "r" / play["key"]).is_file()
     assert play["logs"] == ["s.haim"]
+
+
+def test_fit_threads_choice_reaches_analyze_and_the_search(tmp_path, monkeypatch, capsys):
+    import hoveraim.cli as cli
+    import hoveraim.fit as fit_mod
+    from hoveraim.parallel import threads_from
+    osu, logs = _osu_dir(tmp_path)
+    seen = {}
+    real_analyze = cli.analyze
+
+    def spy_analyze(*a, **kw):
+        seen["analyze"] = kw.get("threads")
+        return real_analyze(*a, **kw)
+
+    def spy_presets(plays, base, **kw):
+        seen["fit"] = kw.get("threads")
+        return _presets()
+    monkeypatch.setattr(cli, "analyze", spy_analyze)
+    monkeypatch.setattr(fit_mod, "fit_presets", spy_presets)
+    rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"), "--threads",
+                   "quarter", "--out", str(tmp_path / "r.html"), "--params-out", str(tmp_path / "p.json"),
+                   "--fits-dir", str(tmp_path / "fits")])
+    out = capsys.readouterr().out
+    if rc == 1 and "not found" in out:
+        import pytest
+        pytest.skip("HoverAim.Sim not built")
+    assert seen == {"analyze": threads_from("quarter"), "fit": threads_from("quarter")}
+    assert "low priority" in out
+
+
+def test_threads_default_is_half_and_bad_values_are_refused(tmp_path, monkeypatch, capsys):
+    import pytest
+
+    import hoveraim.cli as cli
+    from hoveraim.parallel import threads_from
+    from hoveraim.analyze import AnalysisResult
+    seen = {}
+    monkeypatch.setattr(cli, "analyze", lambda *a, **kw: seen.setdefault("t", kw["threads"]) and AnalysisResult())
+    monkeypatch.setattr("hoveraim.report.write_report", lambda res, out: out)
+    with pytest.raises(SystemExit):
+        cli.main(["analyze", "--threads", "lots"])
+    assert "full, half, quarter or a number" in capsys.readouterr().err
+    assert cli.main(["analyze", "--out", str(tmp_path / "r.html")]) == 0
+    assert seen["t"] == threads_from("half")
+
+
+def test_analyze_gives_the_same_result_on_several_workers(tmp_path):
+    osu, logs = _osu_dir(tmp_path, tosu=True)
+    one = analyze(osu, logs, tmp_path / "plays", threads=1)
+    many = analyze(osu, logs, tmp_path / "plays", threads=3)
+    assert [(p.name, p.sync) for p in one.plays] == [(p.name, p.sync) for p in many.plays]
+    assert repr(one.shake) == repr(many.shake) and one.skipped == many.skipped
+    assert [(m.i, m.along, m.across) for m in one.movements] == [(m.i, m.along, m.across) for m in many.movements]

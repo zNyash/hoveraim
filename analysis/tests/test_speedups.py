@@ -256,3 +256,10 @@ def test_evaluator_workers_and_simulators_run_at_low_priority(tmp_path):
         for worker, sim in ev._pool.map(_probe, range(4), chunksize=1):
             assert worker >= LOW_PRIORITY and sim >= LOW_PRIORITY
     assert os.getpriority(os.PRIO_PROCESS, 0) == before
+
+
+def test_shake_with_shared_parts_matches_reference():
+    log, rep, bm, s = _noisy_play()
+    parts = metrics.shake_parts(log)
+    for sy in (s, sync_mod.PlaySync(None, None, s.start_wall, 1.0, s.offset_s + 0.4, 0.0, s.pf, 0.0, True)):
+        assert metrics.shake(log, sy, bm, parts) == ref.shake(log, sy, bm)

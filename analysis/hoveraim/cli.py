@@ -15,6 +15,18 @@ DEFAULT_PROGRESS = HOME / ".local" / "share" / "hoveraim" / "progress.html"
 DEFAULT_CACHE = HOME / ".local" / "share" / "hoveraim" / "cache" / "plays"
 
 
+def _threads(spec: str) -> int:
+    from .parallel import threads_from
+    try:
+        return threads_from(spec)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+THREADS_HELP = ("worker processes: full, half or quarter of your CPU threads, or a number (default: half). "
+                "They run at low priority, so osu! and the rest of the PC come first")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="hoveraim")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -23,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     a.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     a.add_argument("--out", type=Path, default=DEFAULT_REPORT)
+    a.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
     f = sub.add_parser("fit", help="analyze, then find three presets to type into OTD; saves the habit curve")
     f.add_argument("--osu", type=Path, default=DEFAULT_OSU)
     f.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
@@ -31,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS, help="where the habit curve is saved")
     f.add_argument("--sim", type=Path, default=None)
     f.add_argument("--fits-dir", type=Path, default=None, help="where every fit is saved (default ~/.local/share/hoveraim/fits)")
+    f.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
     ps = sub.add_parser("presets", help="show the latest fit's presets again, without fitting")
     ps.add_argument("--all", action="store_true", help="one line per saved fit, oldest first")
     ps.add_argument("--fits-dir", type=Path, default=None, help="where fits are saved (default ~/.local/share/hoveraim/fits)")
@@ -50,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "analyze":
         from .report import write_report
-        res = analyze(args.osu, args.logs, args.plays)
+        res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
         out = write_report(res, args.out)
         print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
               f"{len(res.skipped)} skipped. Report: {out}")
@@ -145,13 +159,14 @@ def _fit(args) -> int:
     if not sim.exists():
         print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release")
         return 1
-    res = analyze(args.osu, args.logs, args.plays)
+    print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads).")
+    res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
     if not res.good_plays:
         print("No synced plays yet: play some maps with the HoverAim Logger on, then run again.")
         write_report(res, args.out)
         return 1
     base = sim_defaults(sim)
-    presets = fit_presets(res.good_plays, base, sim_path=sim)
+    presets = fit_presets(res.good_plays, base, sim_path=sim, threads=args.threads)
     curve = fit_habit_curve(res.movements)
     args.params_out.parent.mkdir(parents=True, exist_ok=True)
     args.params_out.write_text(json.dumps({"HabitCurve": curve}, indent=2))

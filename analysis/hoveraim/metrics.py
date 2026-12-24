@@ -220,11 +220,17 @@ def _across_of(r: np.ndarray, t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray
     """across_jitter_rms from a residual already computed."""
     if len(t) < 7 or mask.sum() == 0:
         return float("nan")
-    r = np.sum(r * motion_axis_normal(t, xy_mm), axis=1)
+    return _rms_valid(np.sum(r * motion_axis_normal(t, xy_mm), axis=1), t, mask)
+
+
+def _rms_valid(r1: np.ndarray, t: np.ndarray, mask: np.ndarray) -> float:
+    """RMS of a 1-D residual over the masked samples away from the track's ends."""
+    if len(t) < 7 or mask.sum() == 0:
+        return float("nan")
     v = _valid(mask, t)
     if v.sum() == 0:
         return float("nan")
-    return float(np.sqrt(np.mean(r[v] ** 2)))
+    return float(np.sqrt(np.mean(r1[v] ** 2)))
 
 
 WOBBLE_WINDOW_S = 0.06
@@ -310,23 +316,36 @@ def hold_stream_masks(t: np.ndarray, sync: PlaySync, bm: Beatmap) -> tuple[np.nd
     return hold, stream
 
 
-def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
+def shake_parts(log: HaimLog) -> dict:
+    """The whole-log pieces of shake(): the same for every play on this log, so they can be made once."""
     am = area_from_header(log.header)
     raw = log.raw
     t = raw["t"].astype(float)
     mm = np.column_stack([raw["x"] / am.units_per_mm_x, raw["y"] / am.units_per_mm_y])
+    parts = {"t": t, "still": still_mask(t, mm), "known": raw["hover"] != UNKNOWN_HOVER,
+             "bucket": raw["hover"] // HOVER_BUCKET, "r": None, "across": None}
+    if len(t) >= 7:
+        r = _residual(t, mm)
+        parts["r"], parts["across"] = r, np.sum(r * motion_axis_normal(t, mm), axis=1)
+    return parts
+
+
+def shake(log: HaimLog, sync: PlaySync, bm: Beatmap, parts: dict | None = None) -> dict:
+    """parts: shake_parts(log), when several plays share the log."""
+    pt = parts if parts is not None else shake_parts(log)
+    t, r = pt["t"], pt["r"]
     hold, stream = hold_stream_masks(t, sync, bm)
-    hold &= still_mask(t, mm)
-    r = _residual(t, mm) if len(t) >= 7 else None  # one fit for every hover bucket
+    hold &= pt["still"]
     by_hover = {}
-    known = raw["hover"] != 255
-    for b in np.unique(raw["hover"][known] // HOVER_BUCKET):
-        m = known & (raw["hover"] // HOVER_BUCKET == b) & (hold | stream)
+    known, bucket = pt["known"], pt["bucket"]
+    either = hold | stream
+    for b in np.unique(bucket[known]):
+        m = known & (bucket == b) & either
         if m.sum() >= 20:
             by_hover[int(b) * HOVER_BUCKET] = _jitter_of(r, t, m)
     if r is None:
         return {"hold": float("nan"), "stream": float("nan"), "by_hover": by_hover}
-    return {"hold": _jitter_of(r, t, hold), "stream": _across_of(r, t, mm, stream), "by_hover": by_hover}
+    return {"hold": _jitter_of(r, t, hold), "stream": _rms_valid(pt["across"], t, stream), "by_hover": by_hover}
 
 
 def ideal_area(movs: list[Movement], area_w_mm: float, area_h_mm: float) -> dict:
