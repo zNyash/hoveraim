@@ -213,7 +213,14 @@ def across_jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> flo
     """Sideways shake only (the direction stream steadiness works on); ignores turns along the path."""
     if len(t) < 7 or mask.sum() == 0:
         return float("nan")
-    r = np.sum(_residual(t, xy_mm) * motion_axis_normal(t, xy_mm), axis=1)
+    return _across_of(_residual(t, xy_mm), t, xy_mm, mask)
+
+
+def _across_of(r: np.ndarray, t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
+    """across_jitter_rms from a residual already computed."""
+    if len(t) < 7 or mask.sum() == 0:
+        return float("nan")
+    r = np.sum(r * motion_axis_normal(t, xy_mm), axis=1)
     v = _valid(mask, t)
     if v.sum() == 0:
         return float("nan")
@@ -224,25 +231,39 @@ WOBBLE_WINDOW_S = 0.06
 WOBBLE_MIN_SAMPLES = 200
 
 
+def wobble_grid(t: np.ndarray, mask: np.ndarray, window_s: float = WOBBLE_WINDOW_S):
+    """The 1 kHz grid stream_wobble_rms measures on, and the mask on it. None if there is too little to measure."""
+    t = np.asarray(t, float)
+    if len(t) < 7 or not np.any(mask):
+        return None
+    g = np.arange(t[0], t[-1], 0.001)
+    m = np.interp(g, t, np.asarray(mask, float)) > 0.5
+    pad = int(round(window_s * 1000))
+    m[:pad] = False
+    m[len(m) - pad:] = False
+    if m.sum() < WOBBLE_MIN_SAMPLES:
+        return None
+    return g, m
+
+
+def wobble_on(grid, t: np.ndarray, xy_mm: np.ndarray, window_s: float = WOBBLE_WINDOW_S) -> float:
+    """stream_wobble_rms on a grid from wobble_grid (the grid only depends on t and the mask)."""
+    if grid is None:
+        return float("nan")
+    g, m = grid
+    t = np.asarray(t, float)
+    xy = np.column_stack([np.interp(g, t, np.asarray(xy_mm, float)[:, j]) for j in range(2)])
+    r = np.sum((xy - _smooth(g, xy, window_s)) * motion_axis_normal(g, xy), axis=1)
+    return float(np.sqrt(np.mean(r[m] ** 2)))
+
+
 def stream_wobble_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray, window_s: float = WOBBLE_WINDOW_S) -> float:
     """Fast sideways wobble: RMS of the sideways residual from a `window_s` smooth, on a 1 kHz grid.
 
     The 60 ms window keeps what changes faster than ~16 Hz: shake the eye sees in streams, not the path's turns.
     Resampling first lets raw 133 Hz reports and 1 kHz filter output be compared fairly.
     """
-    t = np.asarray(t, float)
-    if len(t) < 7 or not np.any(mask):
-        return float("nan")
-    g = np.arange(t[0], t[-1], 0.001)
-    xy = np.column_stack([np.interp(g, t, np.asarray(xy_mm, float)[:, j]) for j in range(2)])
-    m = np.interp(g, t, np.asarray(mask, float)) > 0.5
-    pad = int(round(window_s * 1000))
-    m[:pad] = False
-    m[len(m) - pad:] = False
-    if m.sum() < WOBBLE_MIN_SAMPLES:
-        return float("nan")
-    r = np.sum((xy - _smooth(g, xy, window_s)) * motion_axis_normal(g, xy), axis=1)
-    return float(np.sqrt(np.mean(r[m] ** 2)))
+    return wobble_on(wobble_grid(t, mask, window_s), t, xy_mm, window_s)
 
 
 def still_mask(t: np.ndarray, xy_mm: np.ndarray, max_speed: float = STILL_MAX_MM_S) -> np.ndarray:
@@ -303,8 +324,9 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
         m = known & (raw["hover"] // HOVER_BUCKET == b) & (hold | stream)
         if m.sum() >= 20:
             by_hover[int(b) * HOVER_BUCKET] = _jitter_of(r, t, m)
-    hold_j = _jitter_of(r, t, hold) if r is not None else float("nan")
-    return {"hold": hold_j, "stream": across_jitter_rms(t, mm, stream), "by_hover": by_hover}
+    if r is None:
+        return {"hold": float("nan"), "stream": float("nan"), "by_hover": by_hover}
+    return {"hold": _jitter_of(r, t, hold), "stream": _across_of(r, t, mm, stream), "by_hover": by_hover}
 
 
 def ideal_area(movs: list[Movement], area_w_mm: float, area_h_mm: float) -> dict:

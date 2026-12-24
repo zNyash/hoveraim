@@ -1,0 +1,42 @@
+import os
+
+import pytest
+
+from hoveraim.parallel import LOW_PRIORITY, pmap, threads_from
+
+
+@pytest.mark.parametrize("spec, cpus, want", [
+    ("full", 8, 8), ("half", 8, 4), ("quarter", 8, 2), ("HALF", 8, 4), (None, 8, 4),
+    ("quarter", 2, 1), ("half", 1, 1), ("full", 1, 1), ("3", 8, 3), (12, 8, 12), ("1", 8, 1),
+])
+def test_threads_from(spec, cpus, want):
+    assert threads_from(spec, cpus) == want
+
+
+@pytest.mark.parametrize("bad", ["0", "-2", "lots", "", 0])
+def test_threads_from_rejects(bad):
+    with pytest.raises(ValueError):
+        threads_from(bad, 8)
+
+
+def test_threads_from_uses_cpu_count():
+    assert threads_from("full") == max(1, os.cpu_count() or 1)
+
+
+def _square(x):
+    return x * x
+
+
+def _nice(_):
+    return os.getpriority(os.PRIO_PROCESS, 0)
+
+
+def test_pmap_keeps_order():
+    assert pmap(_square, range(20), 3) == [x * x for x in range(20)]
+    assert pmap(_square, [], 3) == []
+
+
+def test_pmap_workers_run_at_low_priority():
+    before = os.getpriority(os.PRIO_PROCESS, 0)
+    assert all(n >= LOW_PRIORITY for n in pmap(_nice, range(4), 2))
+    assert os.getpriority(os.PRIO_PROCESS, 0) == before  # the main process is left alone

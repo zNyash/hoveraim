@@ -1,4 +1,6 @@
 """The fast implementations give the same numbers as the slow ones they replaced (copies in _reference.py)."""
+import os
+
 import numpy as np
 import pytest
 
@@ -96,3 +98,161 @@ def test_fine_sync_matches_reference(monkeypatch):
     slow = fine_sync(log, rep, coarse_start(rep))
     assert fast == slow
     assert fast.ok
+
+
+def test_jitter_and_wobble_match_reference():
+    log, rep, bm, s = _noisy_play()
+    t = log.raw["t"].astype(float)
+    mm = np.column_stack([log.raw["x"], log.raw["y"]]) / 100.0
+    hold, stream = metrics.hold_stream_masks(t, s, bm)
+    for m in (hold, stream, np.zeros(len(t), bool)):
+        assert metrics.jitter_rms(t, mm, m) == ref.jitter_rms(t, mm, m) or np.isnan(ref.jitter_rms(t, mm, m))
+        a, b = metrics.across_jitter_rms(t, mm, m), ref.across_jitter_rms(t, mm, m)
+        assert a == b or (np.isnan(a) and np.isnan(b))
+        a, b = metrics.stream_wobble_rms(t, mm, m), ref.stream_wobble_rms(t, mm, m)
+        assert a == b or (np.isnan(a) and np.isnan(b))
+
+
+# ---------- fit ----------
+
+from hoveraim import fit as fit_mod  # noqa: E402
+
+
+def _fake_sim_output(log, seed=2):
+    """1 kHz, lightly smoothed and noisy, with a gap: what the simulator might give."""
+    rng = np.random.default_rng(seed)
+    rt = log.raw["t"].astype(float)
+    t = np.arange(rt[0], rt[-1], 0.001)
+    t = t[(t < rt[0] + 25.0) | (t > rt[0] + 25.2)]
+    u = np.column_stack([np.interp(t - 0.004, rt, log.raw[c].astype(float)) for c in ("x", "y")])
+    return t, u + rng.normal(0, 1.0, u.shape)
+
+
+def _metrics_equal(a, b):
+    assert a.keys() == b.keys()
+    for k in a:
+        assert a[k] == b[k] or (np.isnan(a[k]) and np.isnan(b[k])), k
+
+
+def test_stop_errors_match_reference():
+    log, rep, bm, s = _noisy_play()
+    t, u = _fake_sim_output(log)
+    song = (t - s.start_wall - s.offset_s) * 1000.0
+    cursor = u / 10.0
+    hits = np.array([o.time_ms for o in bm.objects])
+    targets = np.array([[o.x, o.y] for o in bm.objects])
+    _same(fit_mod.stop_errors(song, cursor, targets, hits), ref.stop_errors(song, cursor, targets, hits))
+    shuffled = np.random.default_rng(1).permutation(len(song))  # not sorted: the slow way, same answer
+    _same(fit_mod.stop_errors(song[shuffled], cursor[shuffled], targets, hits),
+          ref.stop_errors(song[shuffled], cursor[shuffled], targets, hits))
+
+
+def test_score_matches_reference_and_reuses_its_grid():
+    from hoveraim.analyze import Play
+    log, rep, bm, s = _noisy_play()
+    play = Play(None, rep, log, bm, s)
+    pre = fit_mod.PlayPre(play)
+    t, u = _fake_sim_output(log)
+    first = fit_mod.score(t, u, play, pre)
+    _metrics_equal(first, ref.score(t, u, play))
+    assert np.isfinite(first["lag_slow_ms"]) and np.isfinite(first["stream_wobble_mm"])
+    _, u2 = _fake_sim_output(log, seed=3)  # another parameter set: same grid
+    _metrics_equal(fit_mod.score(t, u2, play, pre), ref.score(t, u2, play))
+    assert len(pre._grids) == 1
+    t3, u3 = t[::2], u[::2]  # another grid
+    _metrics_equal(fit_mod.score(t3, u3, play, pre), ref.score(t3, u3, play))
+    _metrics_equal(fit_mod.score(t, u, play), first)  # without a PlayPre
+
+
+def _need_sim():
+    if not fit_mod.DEFAULT_SIM.exists():
+        pytest.skip("HoverAim.Sim not built (dotnet build src/HoverAim.Sim -c Release)")
+
+
+def test_sim_serve_gives_the_same_output_as_one_run_per_process(tmp_path):
+    _need_sim()
+    from test_cli import _osu_dir
+    _, logs = _osu_dir(tmp_path)
+    lp = next(logs.glob("*.haim"))
+    span = fit_mod._file_span(lp)
+    params = [dict(fit_mod.BASE_DEFAULTS), dict(fit_mod.BASE_DEFAULTS, ShakeSmoothingHz=2.5, SpeedRelease=0.7)]
+    srv = fit_mod.SimServer(fit_mod.DEFAULT_SIM, tmp_path)
+    try:
+        for p in params + params:  # the second round comes from the server's cached log
+            a = srv.run(lp, p, span[0] + 3.0, span[1] - 2.0)
+            b = fit_mod.run_sim(fit_mod.DEFAULT_SIM, lp, p, span[0] + 3.0, span[1] - 2.0)
+            _same(a[0], b[0])
+            _same(a[1], b[1])
+        with pytest.raises(RuntimeError):
+            srv.run(tmp_path / "missing.haim", params[0], 0.0, 1.0)
+        assert len(srv.run(lp, params[0], span[0], span[1])[0]) > 1000  # still serving after an error
+    finally:
+        srv.close()
+    assert srv.proc.returncode == 0
+
+
+def _old_evaluate(plays, params):
+    """make_evaluator before the speed-ups: one simulator process per file, score() from _reference."""
+    def run(pr):
+        by_log = {}
+        for p in plays:
+            by_log.setdefault(p.log.path, []).append(p)
+        ms = []
+        for ps in by_log.values():
+            w = [p.sync.wall_of_song(list(p.song_range)) for p in ps]
+            t0, t1 = min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0
+            parts = [fit_mod.run_sim(fit_mod.DEFAULT_SIM, fp, pr, t0, t1) for fp in ps[0].log.paths]
+            t = np.concatenate([pt for pt, _ in parts])
+            units = np.concatenate([pu for _, pu in parts])
+            order = np.argsort(t, kind="stable")
+            ms += [ref.score(t[order], units[order], p) for p in ps]
+        return ms
+    base = run(dict(params[0], **fit_mod.PASSTHROUGH))
+    out = []
+    for pr in params:
+        ms = run(pr)
+        for m, b in zip(ms, base):
+            for k in fit_mod.LAG_KEYS:
+                if k in m and k in b:
+                    m[k] = m[k] - b[k]
+        out.append(fit_mod._mean_metrics([m for m in ms if m]))
+    return out
+
+
+@pytest.mark.parametrize("split", [None, (30000, 31000)])
+def test_evaluator_matches_the_old_one(tmp_path, split):
+    _need_sim()
+    from test_cli import _osu_dir
+    from hoveraim.cli import analyze
+    res = analyze(*_osu_dir(tmp_path, split_gap=split))
+    assert res.good_plays
+    if split:
+        assert len(res.good_plays[0].log.paths) == 2
+    params = [dict(fit_mod.BASE_DEFAULTS), dict(fit_mod.BASE_DEFAULTS, ShakeSmoothingHz=3.0, StreamSteadiness=0.5),
+              dict(fit_mod.BASE_DEFAULTS, SpeedRelease=0.8, BrakingWeight=1.0)]
+    old = _old_evaluate(res.good_plays, params)
+    with fit_mod.make_evaluator(res.good_plays, threads=2) as ev:
+        new = ev.many(params)
+        again = ev(params[1])
+    for a, b in zip(new, old):
+        assert {k: v for k, v in a.items() if not k.startswith(fit_mod.OFF_PREFIX)}.keys() == b.keys()
+        _metrics_equal({k: a[k] for k in b}, b)
+    _metrics_equal({k: again[k] for k in old[1]}, old[1])
+
+
+def _probe(_):
+    sim = fit_mod._worker_sim()
+    return os.getpriority(os.PRIO_PROCESS, 0), os.getpriority(os.PRIO_PROCESS, sim.proc.pid)
+
+
+def test_evaluator_workers_and_simulators_run_at_low_priority(tmp_path):
+    _need_sim()
+    from hoveraim.parallel import LOW_PRIORITY
+    from test_cli import _osu_dir
+    from hoveraim.cli import analyze
+    res = analyze(*_osu_dir(tmp_path))
+    before = os.getpriority(os.PRIO_PROCESS, 0)
+    with fit_mod.make_evaluator(res.good_plays, threads=2) as ev:
+        for worker, sim in ev._pool.map(_probe, range(4), chunksize=1):
+            assert worker >= LOW_PRIORITY and sim >= LOW_PRIORITY
+    assert os.getpriority(os.PRIO_PROCESS, 0) == before

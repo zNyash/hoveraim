@@ -8,7 +8,7 @@ from hoveraim.beatmap import Beatmap
 from hoveraim.haimlog import HaimLog
 from hoveraim.mapping import area_from_header, screen_to_osu, tablet_to_screen
 from hoveraim.metrics import (HOLD_MIN_NEXT_MS, HOLD_WINDOW_MS, HOVER_BUCKET, OFFSETS_MS, UNKNOWN_HOVER, _smooth,
-    across_jitter_rms, classify, jitter_rms, movements_from, still_mask, stream_wobble_rms)
+    WOBBLE_MIN_SAMPLES, WOBBLE_WINDOW_S, _residual, _valid, classify, motion_axis_normal, movements_from, still_mask)
 from hoveraim.sync import GAP_S, PlaySync
 from hoveraim.tosu import OK_MEDIAN_RADII, SEARCH_S
 from hoveraim.mapping import screen_to_osu as _s2o  # noqa: F401
@@ -246,3 +246,46 @@ def _stream_shape(t, sim_mm, raw_t, raw_mm, sync, bm) -> float:
         return float("nan")
     u = vel[moving] / sp[moving, None]
     return float(np.median(np.abs(np.sum((pos[moving] - sim[moving]) * u, axis=1))))
+
+
+def jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
+    """RMS of the residual from a local quadratic fit, over masked samples (both axes)."""
+    if len(t) < 7 or mask.sum() == 0:
+        return float("nan")
+    r = _residual(t, xy_mm)
+    v = _valid(mask, t)
+    if v.sum() == 0:
+        return float("nan")
+    return float(np.sqrt(np.mean(np.sum(r[v] ** 2, axis=1))))
+
+
+def across_jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
+    """Sideways shake only (the direction stream steadiness works on); ignores turns along the path."""
+    if len(t) < 7 or mask.sum() == 0:
+        return float("nan")
+    r = np.sum(_residual(t, xy_mm) * motion_axis_normal(t, xy_mm), axis=1)
+    v = _valid(mask, t)
+    if v.sum() == 0:
+        return float("nan")
+    return float(np.sqrt(np.mean(r[v] ** 2)))
+
+
+def stream_wobble_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray, window_s: float = WOBBLE_WINDOW_S) -> float:
+    """Fast sideways wobble: RMS of the sideways residual from a `window_s` smooth, on a 1 kHz grid.
+
+    The 60 ms window keeps what changes faster than ~16 Hz: shake the eye sees in streams, not the path's turns.
+    Resampling first lets raw 133 Hz reports and 1 kHz filter output be compared fairly.
+    """
+    t = np.asarray(t, float)
+    if len(t) < 7 or not np.any(mask):
+        return float("nan")
+    g = np.arange(t[0], t[-1], 0.001)
+    xy = np.column_stack([np.interp(g, t, np.asarray(xy_mm, float)[:, j]) for j in range(2)])
+    m = np.interp(g, t, np.asarray(mask, float)) > 0.5
+    pad = int(round(window_s * 1000))
+    m[:pad] = False
+    m[len(m) - pad:] = False
+    if m.sum() < WOBBLE_MIN_SAMPLES:
+        return float("nan")
+    r = np.sum((xy - _smooth(g, xy, window_s)) * motion_axis_normal(g, xy), axis=1)
+    return float(np.sqrt(np.mean(r[m] ** 2)))

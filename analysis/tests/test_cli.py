@@ -168,7 +168,7 @@ def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monke
     import hoveraim.cli as cli
     import hoveraim.fit as fit_mod
     osu, logs = _osu_dir(tmp_path)
-    monkeypatch.setattr(fit_mod, "fit_presets", lambda plays, base, sim_path=None: _presets())
+    monkeypatch.setattr(fit_mod, "fit_presets", lambda plays, base, **kw: _presets())
     out = tmp_path / "params.json"
     rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
                    "--out", str(tmp_path / "r.html"), "--params-out", str(out), "--fits-dir", str(tmp_path / "fits")])

@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from .analyze import Play
+from .haimlog import HaimLog, read_haim
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .metrics import Movement, _smooth, across_jitter_rms, hold_stream_masks, jitter_rms, still_mask, stream_wobble_rms
+from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, Movement, _across_of, _jitter_of, _residual, _smooth,
+                      hold_stream_masks, wobble_grid, wobble_on)
+from .parallel import context, lower_priority
 
 # Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
 BASE_DEFAULTS = {
@@ -21,13 +27,14 @@ BASE_DEFAULTS = {
     "PredictionEnabled": False, "PredictionMs": 0.0, "GapResetMs": 25.0, "OutputHz": 1000.0,
 }
 
-SEARCH = {  # name: (low, high)
+SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has settings within its budget.
     "ShakeSmoothingHz": (1.0, 8.0),
     "SpeedRelease": (0.01, 1.0),
     "BrakingWeight": (0.0, 4.0),
     "StreamSteadiness": (0.0, 0.9),
 }
 # Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves).
+# The budget alone decides how heavy a preset may go: within it, the steadiest setting wins.
 PRESETS: dict[str, tuple[float, float]] = {
     "responsive": (1.0, 4.0),
     "balanced": (2.5, 8.0),
@@ -36,29 +43,56 @@ PRESETS: dict[str, tuple[float, float]] = {
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
 # Smoothing switched off: the filter then only glides between reports. Lag is measured against this,
-# so the limits are about what the sliders add (the glide's own ~4 ms is a fixed cost).
+# so the limits are about what the sliders add (the glide's own ~4 ms is a fixed cost). Steadiness is
+# measured against it too: each steadiness measure is scored as a fraction of what it is with smoothing off.
 PASSTHROUGH = {"ShakeSmoothingHz": 10000.0, "SpeedRelease": 0.0, "BrakingWeight": 0.0, "StreamSteadiness": 0.0,
                "PredictionEnabled": False, "PredictionMs": 0.0}
 LAG_KEYS = ("lag_fast_ms", "lag_slow_ms")
+# What the fit makes as small as it can: wobble in streams, shake on circles, how far from the centre you stop.
+STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
+OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
 HABIT_BUCKETS = [(0, 25), (25, 50), (50, 100), (100, 400)]
 DEFAULT_SIM = Path(__file__).resolve().parents[2] / "src" / "HoverAim.Sim" / "bin" / "Release" / "net8.0" / "HoverAim.Sim"
+SIM_DTYPE = np.dtype([("t", "<f8"), ("x", "<f4"), ("y", "<f4")])
 
 Metrics = dict[str, float]
 
 
 # ---------- scoring ----------
 
-def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray, hit_ms: np.ndarray) -> np.ndarray:
-    """For each target: distance from its centre where the cursor is slowest within ±80 ms of the hit time."""
+def _is_sorted(a: np.ndarray) -> bool:
+    return bool(np.all(a[1:] >= a[:-1]))
+
+
+def _stop_windows(song_ms: np.ndarray, hit_ms: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Index ranges of the ±80 ms windows around each hit (None if song_ms is not sorted)."""
+    song_ms = np.asarray(song_ms, float)
+    if not _is_sorted(song_ms):
+        return None
+    hit_ms = np.asarray(hit_ms, float)
+    return (np.searchsorted(song_ms, hit_ms - STOP_WINDOW_MS, "left"),
+            np.searchsorted(song_ms, hit_ms + STOP_WINDOW_MS, "right"))
+
+
+def stop_errors(song_ms: np.ndarray, cursor_osu: np.ndarray, targets: np.ndarray, hit_ms: np.ndarray,
+                windows: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
+    """For each target: distance from its centre where the cursor is slowest within ±80 ms of the hit time.
+    windows: _stop_windows(song_ms, hit_ms), when the same times are scored many times."""
     out = np.full(len(targets), np.nan)
+    song_ms = np.asarray(song_ms, float)
     # 20 ms-smoothed speed: a few ms of standing still between tablet reports is not a stop
-    v = np.linalg.norm(_smooth(np.asarray(song_ms, float) / 1000.0, cursor_osu, STOP_SPEED_WINDOW_S, deriv=1), axis=1)
+    v = np.linalg.norm(_smooth(song_ms / 1000.0, cursor_osu, STOP_SPEED_WINDOW_S, deriv=1), axis=1)
+    if windows is None:
+        windows = _stop_windows(song_ms, hit_ms)
     for i, (tg, h) in enumerate(zip(targets, hit_ms)):
-        m = (song_ms >= h - STOP_WINDOW_MS) & (song_ms <= h + STOP_WINDOW_MS) & np.isfinite(v)
-        if m.sum() < 3:
+        if windows is not None:
+            lo = int(windows[0][i])
+            idx = lo + np.flatnonzero(np.isfinite(v[lo:int(windows[1][i])]))
+        else:
+            idx = np.flatnonzero((song_ms >= h - STOP_WINDOW_MS) & (song_ms <= h + STOP_WINDOW_MS) & np.isfinite(v))
+        if len(idx) < 3:
             continue
-        idx = np.flatnonzero(m)
         j = idx[np.argmin(v[idx])]
         out[i] = float(np.linalg.norm(cursor_osu[j] - tg))
     return out
@@ -70,9 +104,10 @@ SLOW_MIN_RUN_S = 0.050
 RISING_TOL_MM_S2 = 500.0
 
 
-def _raw_motion(t, raw_t, raw_mm):
-    """Raw pen position, smoothed velocity, speed and d(speed)/dt, at times t."""
-    v = _smooth(raw_t, raw_mm, RAW_VEL_WINDOW_S, deriv=1)
+def _raw_motion(t, raw_t, raw_mm, raw_v=None):
+    """Raw pen position, smoothed velocity, speed and d(speed)/dt, at times t.
+    raw_v: the smoothed velocity at raw_t, if already computed."""
+    v = _smooth(raw_t, raw_mm, RAW_VEL_WINDOW_S, deriv=1) if raw_v is None else raw_v
     pos = np.column_stack([np.interp(t, raw_t, raw_mm[:, j]) for j in range(2)])
     vel = np.column_stack([np.interp(t, raw_t, v[:, j]) for j in range(2)])
     sp = np.linalg.norm(vel, axis=1)
@@ -81,21 +116,28 @@ def _raw_motion(t, raw_t, raw_mm):
 
 
 def _lag(pos, vel, sp, sim_mm, m) -> float:
+    return _lag_on(_lag_prep(pos, vel, sp, m), sim_mm)
+
+
+def _lag_prep(pos, vel, sp, m):
+    """The raw-pen side of _lag for one mask (None if too few samples)."""
     if m.sum() < 20:
+        return None
+    return m, pos[m], vel[m] / sp[m, None], sp[m]
+
+
+def _lag_on(prep, sim_mm) -> float:
+    if prep is None:
         return float("nan")
-    u = vel[m] / sp[m, None]
-    return float(np.median(np.sum((pos[m] - sim_mm[m]) * u, axis=1) / sp[m]) * 1000.0)
+    m, pos, u, sp = prep
+    return float(np.median(np.sum((pos - sim_mm[m]) * u, axis=1) / sp) * 1000.0)
 
 
-def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
-    """Added lag at jump speeds while speeding up or steady (braking adds weight on purpose, so it is left out)."""
-    pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
-    return _lag(pos, vel, sp, sim_mm, (sp > min_speed) & (acc >= -RISING_TOL_MM_S2))
+def _fast_mask(sp, acc, min_speed):
+    return (sp > min_speed) & (acc >= -RISING_TOL_MM_S2)
 
 
-def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
-    """Added lag during real slow motion: smoothed speed in 10-60 mm/s for at least 50 ms in a row."""
-    pos, vel, sp, _ = _raw_motion(t, raw_t, raw_mm)
+def _slow_mask(t, sp):
     band = (sp > SLOW_BAND[0]) & (sp <= SLOW_BAND[1])
     keep = np.zeros(len(t), bool)
     i = 0
@@ -109,65 +151,147 @@ def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
             i = j
         else:
             i += 1
-    return _lag(pos, vel, sp, sim_mm, keep)
+    return keep
 
 
-def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play) -> Metrics:
-    log, sync, bm = play.log, play.sync, play.beatmap
-    am = area_from_header(log.header)
-    upmm = np.array([am.units_per_mm_x, am.units_per_mm_y])
-    w0, w1 = sync.wall_of_song(list(play.song_range))
-    m = (sim_t >= w0) & (sim_t <= w1)
+def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
+    """Added lag at jump speeds while speeding up or steady (braking adds weight on purpose, so it is left out)."""
+    pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
+    return _lag(pos, vel, sp, sim_mm, _fast_mask(sp, acc, min_speed))
+
+
+def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
+    """Added lag during real slow motion: smoothed speed in 10-60 mm/s for at least 50 ms in a row."""
+    pos, vel, sp, _ = _raw_motion(t, raw_t, raw_mm)
+    return _lag(pos, vel, sp, sim_mm, _slow_mask(t, sp))
+
+
+class _LogPre:
+    """Whole-log raw pen measures (smoothing over the whole log, as score() always did)."""
+
+    def __init__(self, log: HaimLog):
+        am = area_from_header(log.header)
+        self.upmm = np.array([am.units_per_mm_x, am.units_per_mm_y])
+        self.t = log.raw["t"].astype(float)
+        self.mm = np.column_stack([log.raw["x"], log.raw["y"]]) / self.upmm
+        self.v = _smooth(self.t, self.mm, RAW_VEL_WINDOW_S, deriv=1)
+        self.speed = np.linalg.norm(self.v, axis=1)
+        # still_mask(raw_t, raw_mm), kept as float for interpolation
+        if len(self.t) < 7:
+            self.still = np.zeros(len(self.t))
+        else:
+            sp = np.linalg.norm(_smooth(self.t, self.mm, SMOOTH_WINDOW_S, deriv=1), axis=1)
+            self.still = (sp < STILL_MAX_MM_S).astype(float)
+
+
+@dataclass
+class _Grid:
+    """What score() needs on one simulator time grid (the same for every parameter set)."""
+    t: np.ndarray
+    hold: np.ndarray
+    stream: np.ndarray
+    song_ms: np.ndarray
+    wobble: object
+    lag_fast: object
+    lag_slow: object
+    shape: object
+    stop_windows: object
+
+
+class PlayPre:
+    """Everything score() needs for one play that does not depend on the filter: from the raw pen, the map
+    and the sync. Built once per play; the parts that depend on the simulator's time grid are built on the
+    first score and kept."""
+
+    def __init__(self, play: Play, log_pre: _LogPre | None = None):
+        self.play = play
+        log, sync, bm = play.log, play.sync, play.beatmap
+        lp = log_pre or _LogPre(log)
+        self.am = area_from_header(log.header)
+        self.upmm = lp.upmm
+        self.w0, self.w1 = sync.wall_of_song(list(play.song_range))
+        in_play = (lp.t >= self.w0) & (lp.t <= self.w1)
+        self.fast_cut = max(FAST_MIN_MM_S, float(np.percentile(lp.speed[in_play], 75)))
+        # only the play's stretch of the raw pen, plus a little: interpolation inside it gives the same values
+        lo = max(int(np.searchsorted(lp.t, self.w0, "left")) - 2, 0)
+        hi = min(int(np.searchsorted(lp.t, self.w1, "right")) + 2, len(lp.t))
+        self.raw_t, self.raw_mm, self.raw_v = lp.t[lo:hi].copy(), lp.mm[lo:hi].copy(), lp.v[lo:hi].copy()
+        self.raw_still = lp.still[lo:hi].copy()
+        objs = bm.objects
+        jumps = [o for p, o in zip(objs, objs[1:])
+                 if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
+        self.jump_targets = np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2)
+        self.jump_ms = np.array([o.time_ms for o in jumps])
+        hits = [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
+        self.hit_wall = sync.wall_of_song(hits) if hits else None
+        self._grids: list[_Grid] = []
+
+    def grid(self, t: np.ndarray) -> _Grid:
+        for g in self._grids:
+            if len(g.t) == len(t) and np.array_equal(g.t, t):
+                return g
+        g = self._make_grid(t)
+        self._grids = (self._grids + [g])[-2:]
+        return g
+
+    def _make_grid(self, t: np.ndarray) -> _Grid:
+        sync, bm = self.play.sync, self.play.beatmap
+        hold, stream = hold_stream_masks(t, sync, bm)
+        hold &= np.interp(t, self.raw_t, self.raw_still) > 0.5
+        song_ms = (t - sync.start_wall - sync.offset_s) / (1 + sync.drift) * sync.speed * 1000.0
+        pos, vel, sp, acc = _raw_motion(t, self.raw_t, self.raw_mm, self.raw_v)
+        return _Grid(t.copy(), hold, stream, song_ms, wobble_grid(t, stream),
+                     _lag_prep(pos, vel, sp, _fast_mask(sp, acc, self.fast_cut)),
+                     _lag_prep(pos, vel, sp, _slow_mask(t, sp)),
+                     self._shape_prep(t), _stop_windows(song_ms, self.jump_ms))
+
+    def _shape_prep(self, t):
+        if self.hit_wall is None:
+            return None
+        wt = self.hit_wall
+        ok = (wt >= t[0]) & (wt <= t[-1])
+        if not ok.any():
+            return None
+        wt = wt[ok]
+        pos = np.column_stack([np.interp(wt, self.raw_t, self.raw_mm[:, j]) for j in range(2)])
+        vel = np.column_stack([np.interp(wt, self.raw_t, self.raw_v[:, j]) for j in range(2)])
+        sp = np.linalg.norm(vel, axis=1)
+        moving = sp > 1.0
+        if not moving.any():
+            return None
+        return wt[moving], pos[moving], vel[moving] / sp[moving, None]
+
+
+def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | None = None) -> Metrics:
+    """What one play measures with the filter output (sim_t, sim_units). pre: PlayPre(play), kept between calls."""
+    pre = pre if pre is not None else PlayPre(play)
+    m = (sim_t >= pre.w0) & (sim_t <= pre.w1)
     t, units = sim_t[m], sim_units[m]
     if len(t) < 100:
         return {}
-    mm = units / upmm
-    raw_t = log.raw["t"].astype(float)
-    raw_mm = np.column_stack([log.raw["x"], log.raw["y"]]) / upmm
-    in_play = (raw_t >= w0) & (raw_t <= w1)
-    raw_speed = np.linalg.norm(_smooth(raw_t, raw_mm, RAW_VEL_WINDOW_S, deriv=1), axis=1)
-    fast_cut = max(FAST_MIN_MM_S, float(np.percentile(raw_speed[in_play], 75)))
-    hold, stream = hold_stream_masks(t, sync, bm)
-    raw_still = still_mask(raw_t, raw_mm)
-    hold &= np.interp(t, raw_t, raw_still.astype(float)) > 0.5
-
-    song_ms = (t - sync.start_wall - sync.offset_s) / (1 + sync.drift) * sync.speed * 1000.0
-    cursor = screen_to_osu(sync.pf, tablet_to_screen(am, units))
-    objs = bm.objects
-    jumps = [o for p, o in zip(objs, objs[1:])
-             if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
-    errs = stop_errors(song_ms, cursor, np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2),
-                       np.array([o.time_ms for o in jumps]))
+    g = pre.grid(t)
+    mm = units / pre.upmm
+    r = _residual(t, mm)
+    cursor = screen_to_osu(play.sync.pf, tablet_to_screen(pre.am, units))
+    errs = stop_errors(g.song_ms, cursor, pre.jump_targets, pre.jump_ms, g.stop_windows)
     return {
-        "jitter_hold_mm": jitter_rms(t, mm, hold),
-        "jitter_stream_mm": across_jitter_rms(t, mm, stream),
-        "stream_wobble_mm": stream_wobble_rms(t, mm, stream),
-        "stream_shape_mm": _stream_shape(t, mm, raw_t, raw_mm, sync, bm),
-        "lag_fast_ms": lag_fast_ms(t, mm, raw_t, raw_mm, fast_cut),
-        "lag_slow_ms": lag_slow_ms(t, mm, raw_t, raw_mm),
+        "jitter_hold_mm": _jitter_of(r, t, g.hold),
+        "jitter_stream_mm": _across_of(r, t, mm, g.stream),
+        "stream_wobble_mm": wobble_on(g.wobble, t, mm),
+        "stream_shape_mm": _shape_on(g.shape, t, mm),
+        "lag_fast_ms": _lag_on(g.lag_fast, mm),
+        "lag_slow_ms": _lag_on(g.lag_slow, mm),
         "stop_error_osupx": float(np.nanmedian(errs)) if np.isfinite(errs).any() else float("nan"),
     }
 
 
-def _stream_shape(t, sim_mm, raw_t, raw_mm, sync, bm) -> float:
+def _shape_on(prep, t, sim_mm) -> float:
     """Median along-path distance (mm) between filter output and the hand at stream note times: rounding-off."""
-    objs = bm.objects
-    hits = [o.time_ms for p, o in zip(objs, objs[1:])
-            if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
-    if not hits:
+    if prep is None:
         return float("nan")
-    wt = sync.wall_of_song(hits)
-    ok = (wt >= t[0]) & (wt <= t[-1])
-    if not ok.any():
-        return float("nan")
-    wt = wt[ok]
-    pos, vel, sp, _ = _raw_motion(wt, raw_t, raw_mm)
+    wt, pos, u = prep
     sim = np.column_stack([np.interp(wt, t, sim_mm[:, j]) for j in range(2)])
-    moving = sp > 1.0
-    if not moving.any():
-        return float("nan")
-    u = vel[moving] / sp[moving, None]
-    return float(np.median(np.abs(np.sum((pos[moving] - sim[moving]) * u, axis=1))))
+    return float(np.median(np.abs(np.sum((pos - sim) * u, axis=1))))
 
 
 def _mean_metrics(ms: list[Metrics]) -> Metrics:
@@ -182,50 +306,215 @@ def _mean_metrics(ms: list[Metrics]) -> Metrics:
 # ---------- running the simulator ----------
 
 def run_sim(sim_path: Path, log_path: Path, params: dict, t_from: float, t_to: float) -> tuple[np.ndarray, np.ndarray]:
+    """One simulator run in its own process (the fit keeps one SimServer per worker instead)."""
     with tempfile.TemporaryDirectory() as d:
         pp, op = Path(d) / "p.json", Path(d) / "o.bin"
         pp.write_text(json.dumps(params))
         subprocess.run([str(sim_path), "--log", str(log_path), "--params", str(pp), "--from", repr(float(t_from)),
-                        "--to", repr(float(t_to)), "--out", str(op)], check=True, capture_output=True)
-        a = np.fromfile(op, dtype=[("t", "<f8"), ("x", "<f4"), ("y", "<f4")])
+                        "--to", repr(float(t_to)), "--out", str(op)], check=True, capture_output=True,
+                       preexec_fn=_sim_preexec())
+        a = np.fromfile(op, dtype=SIM_DTYPE)
     return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
+
+
+def _sim_preexec():
+    return lower_priority if os.name == "posix" else None
+
+
+class SimServer:
+    """A long-running `HoverAim.Sim --serve` at low priority: reads each log once, runs many parameter sets."""
+
+    def __init__(self, sim_path: Path, out_dir: Path):
+        self.out_dir = Path(out_dir)
+        self.n = 0
+        # a bigger first GC generation: the filter allocates a little per report, so fewer, cheaper collections
+        env = dict(os.environ, DOTNET_GCgen0size=os.environ.get("DOTNET_GCgen0size", "0x4000000"))
+        self.proc = subprocess.Popen([str(sim_path), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, bufsize=1, preexec_fn=_sim_preexec(), env=env)
+
+    def run(self, log_path: Path, params: dict, t_from: float, t_to: float) -> tuple[np.ndarray, np.ndarray]:
+        self.n += 1
+        out = self.out_dir / f"sim-{os.getpid()}-{self.n}.bin"
+        req = {"log": str(log_path), "params": params, "from": float(t_from), "to": float(t_to), "out": str(out)}
+        self.proc.stdin.write(json.dumps(req) + "\n")
+        self.proc.stdin.flush()
+        reply = self.proc.stdout.readline().strip()
+        if not reply.startswith("ok"):
+            raise RuntimeError(f"HoverAim.Sim failed on {log_path}: {reply or 'it exited'}")
+        a = np.fromfile(out, dtype=SIM_DTYPE)
+        out.unlink()
+        return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            try:
+                self.proc.stdin.close()
+                self.proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                self.proc.kill()
 
 
 def sim_defaults(sim_path: Path = DEFAULT_SIM) -> dict:
     return json.loads(subprocess.run([str(sim_path), "--defaults"], check=True, capture_output=True, text=True).stdout)
 
 
-def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM) -> Callable[[dict], Metrics]:
-    by_log: dict[Path, list[Play]] = {}
-    for p in plays:
-        by_log.setdefault(p.log.path, []).append(p)
+@dataclass
+class _Group:
+    """Plays that share log files: simulated together, each file once per parameter set."""
+    plays: list[int]
+    files: list[Path]
+    t0: float
+    t1: float
+    cost: float = 0.0
 
-    def run(params: dict) -> list[Metrics]:
-        ms = []
-        for log_path, ps in by_log.items():
-            w = [p.sync.wall_of_song(list(p.song_range)) for p in ps]
-            t0, t1 = min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0
-            parts = [run_sim(sim_path, fp, params, t0, t1) for fp in ps[0].log.paths]
-            t = np.concatenate([pt for pt, _ in parts])
-            units = np.concatenate([pu for _, pu in parts]) if parts else np.zeros((0, 2))
-            order = np.argsort(t, kind="stable")
-            t, units = t[order], units[order]
-            ms += [score(t, units, p) for p in ps]
-        return ms
 
-    baseline: list[Metrics] = []
+def _file_span(path: Path) -> tuple[float, float] | None:
+    try:
+        lg = read_haim(path)
+    except (ValueError, OSError):
+        return None
+    return lg.span if len(lg.raw) else None
 
-    def evaluate(params: dict) -> Metrics:
-        if not baseline:
-            baseline.extend(run(dict(params, **PASSTHROUGH)))
-        ms = run(params)
-        for m, b in zip(ms, baseline):
+
+def _groups(plays: list[Play]) -> list[_Group]:
+    """Per log track: the same --from/--to as always (all its plays, ±1 s), but each play only needs the files
+    whose pen samples reach into it, so plays on separate files can be simulated apart."""
+    by_log: dict[Path, list[int]] = {}
+    for i, p in enumerate(plays):
+        by_log.setdefault(p.log.path, []).append(i)
+    out = []
+    for idxs in by_log.values():
+        ps = [plays[i] for i in idxs]
+        w = [p.sync.wall_of_song(list(p.song_range)) for p in ps]
+        t0, t1 = min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0
+        paths = list(ps[0].log.paths)
+        spans = [_file_span(fp) for fp in paths]
+        need = [{k for k, sp in enumerate(spans) if sp is None or (sp[0] <= b and sp[1] >= a)} for a, b in w]
+        comps: list[tuple[list[int], set[int]]] = []
+        for i, files in zip(idxs, need):
+            hit = [c for c in comps if c[1] & files]
+            merged = ([i] + [j for c in hit for j in c[0]], files.union(*[c[1] for c in hit]))
+            comps = [c for c in comps if not (c[1] & files)] + [merged]
+        for members, files in comps:
+            fl = [paths[k] for k in sorted(files)]
+            cost = sum((min(sp[1], t1) - max(sp[0], t0)) if sp else t1 - t0 for sp in (spans[k] for k in sorted(files)))
+            out.append(_Group(sorted(members), fl, t0, t1, cost))
+    return out
+
+
+_W: dict = {}
+
+
+def _worker_init(pres: list[PlayPre], groups: list[_Group], sim_path: Path, out_dir: Path) -> None:
+    lower_priority()
+    _W.update(pres=pres, groups=groups, sim_path=sim_path, out_dir=out_dir, sim=None)
+
+
+def _worker_sim() -> SimServer:
+    if _W.get("sim") is None:
+        from multiprocessing.util import Finalize
+        _W["sim"] = SimServer(_W["sim_path"], _W["out_dir"])
+        Finalize(_W["sim"], _W["sim"].close, exitpriority=10)
+    return _W["sim"]
+
+
+def _worker_run(task: tuple[int, dict]) -> list[Metrics]:
+    gi, params = task
+    g: _Group = _W["groups"][gi]
+    sim = _worker_sim()
+    parts = [sim.run(fp, params, g.t0, g.t1) for fp in g.files]
+    t = np.concatenate([pt for pt, _ in parts]) if parts else np.zeros(0)
+    units = np.concatenate([pu for _, pu in parts]) if parts else np.zeros((0, 2))
+    order = np.argsort(t, kind="stable")
+    t, units = t[order], units[order]
+    pres = _W["pres"]
+    return [score(t, units, pres[i].play, pres[i]) for i in g.plays]
+
+
+class Evaluator:
+    """Scores parameter sets on the plays with the real filter. Each of `threads` low-priority worker
+    processes keeps one simulator running; independent parameter sets and plays run side by side.
+    Use as a context manager, or close() it."""
+
+    def __init__(self, plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1):
+        self.plays = list(plays)
+        log_pres: dict[int, _LogPre] = {}
+        for p in self.plays:
+            if id(p.log) not in log_pres:
+                log_pres[id(p.log)] = _LogPre(p.log)
+        pres = [PlayPre(p, log_pres[id(p.log)]) for p in self.plays]
+        del log_pres
+        self.groups = _groups(self.plays)
+        # results go back in the order score() always used: by track, then by play
+        rank: dict[Path, int] = {}
+        for p in self.plays:
+            rank.setdefault(p.log.path, len(rank))
+        self._order = sorted(range(len(self.plays)), key=lambda i: (rank[self.plays[i].log.path], i))
+        self._out_dir = Path(tempfile.mkdtemp(prefix="hoveraim-sim-"))
+        self._pool = context().Pool(max(1, threads), initializer=_worker_init,
+                                    initargs=(pres, self.groups, Path(sim_path), self._out_dir))
+        self._baseline: list[Metrics] | None = None
+
+    def _run(self, plist: list[dict]) -> list[list[Metrics]]:
+        """Per parameter set: metrics per play, in self._order."""
+        tasks = [(gi, k) for k in range(len(plist)) for gi in range(len(self.groups))]
+        tasks.sort(key=lambda gk: -self.groups[gk[0]].cost)  # longest first, so no worker is left with a big one
+        res = self._pool.map(_worker_run, [(gi, plist[k]) for gi, k in tasks], chunksize=1)
+        per: list[dict[int, Metrics]] = [{} for _ in plist]
+        for (gi, k), ms in zip(tasks, res):
+            per[k].update(zip(self.groups[gi].plays, ms))
+        return [[d[i] for i in self._order] for d in per]
+
+    def many(self, plist: list[dict]) -> list[Metrics]:
+        plist = list(plist)
+        if not plist:
+            return []
+        first = self._baseline is None
+        runs = self._run(([dict(plist[0], **PASSTHROUGH)] if first else []) + plist)
+        if first:
+            self._baseline = runs.pop(0)
+        return [self._combine(ms) for ms in runs]
+
+    def _combine(self, ms: list[Metrics]) -> Metrics:
+        base = self._baseline or []
+        for m, b in zip(ms, base):
             for k in LAG_KEYS:
                 if k in m and k in b:
                     m[k] = m[k] - b[k]
-        return _mean_metrics([m for m in ms if m])
+        used = [i for i, m in enumerate(ms) if m]
+        out = _mean_metrics([ms[i] for i in used])
+        off = _mean_metrics([base[i] for i in used if i < len(base)])
+        for k in STEADY_KEYS:
+            out[OFF_PREFIX + k] = off.get(k, float("nan"))
+        return out
 
-    return evaluate
+    def __call__(self, params: dict) -> Metrics:
+        return self.many([params])[0]
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            self._pool.join()
+            self._pool = None
+        shutil.rmtree(self._out_dir, ignore_errors=True)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __del__(self):
+        try:
+            if self._pool is not None:
+                self._pool.terminate()
+            shutil.rmtree(self._out_dir, ignore_errors=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1) -> Evaluator:
+    return Evaluator(plays, sim_path, threads)
 
 
 # ---------- fitting ----------
@@ -252,21 +541,37 @@ def fit_habit_curve(movs: list[Movement]) -> list[dict]:
     return curve
 
 
-def _memo(evaluate: Callable[[dict], Metrics]) -> Callable[[dict], Metrics]:
-    cache: dict[str, Metrics] = {}
+@dataclass
+class _Memo:
+    """One shared cache: no setting is simulated twice. many() runs the new ones side by side."""
+    evaluate: Callable[[dict], Metrics]
+    cache: dict[str, Metrics] = field(default_factory=dict)
 
-    def run(params: dict) -> Metrics:
-        key = json.dumps(params, sort_keys=True)
-        if key not in cache:
-            cache[key] = evaluate(params)
-        return cache[key]
-    return run
+    def __call__(self, params: dict) -> Metrics:
+        return self.many([params])[0]
+
+    def many(self, plist: list[dict]) -> list[Metrics]:
+        keys = [json.dumps(p, sort_keys=True) for p in plist]
+        todo: dict[str, dict] = {}
+        for k, p in zip(keys, plist):
+            if k not in self.cache and k not in todo:
+                todo[k] = p
+        if todo:
+            batch = getattr(self.evaluate, "many", None)
+            res = batch(list(todo.values())) if batch else [self.evaluate(p) for p in todo.values()]
+            self.cache.update(zip(todo, res))
+        return [self.cache[k] for k in keys]
 
 
-def _search(evaluate: Callable[[dict], Metrics], base: dict, budget: tuple[float, float],
+def _memo(evaluate: Callable[[dict], Metrics]) -> _Memo:
+    return evaluate if isinstance(evaluate, _Memo) else _Memo(evaluate)
+
+
+def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
             passes: int, steps: int, start: dict | None = None) -> tuple[dict | None, Metrics]:
     """Coordinate search over SEARCH within one lag budget, from `start` (default base).
-    (None, {}) if no candidate met it."""
+    (None, {}) if no candidate met it. A coordinate's candidates only differ in that slider, so they are
+    evaluated together and then compared in order, exactly as one at a time."""
     cur = dict(start if start is not None else base)
     best_metrics = evaluate(cur)
     best_score = objective(best_metrics, budget)
@@ -274,9 +579,8 @@ def _search(evaluate: Callable[[dict], Metrics], base: dict, budget: tuple[float
     ranges = dict(SEARCH)
     for _ in range(passes):
         for name, (lo, hi) in ranges.items():
-            for v in np.linspace(lo, hi, steps):
-                cand = dict(cur, **{name: float(v)})
-                m = evaluate(cand)
+            cands = [dict(cur, **{name: float(v)}) for v in np.linspace(lo, hi, steps)]
+            for cand, m in zip(cands, evaluate.many(cands)):
                 sc = objective(m, budget)
                 if sc < best_score:
                     best_score, best_metrics, cur, found = sc, m, cand, True
@@ -291,24 +595,39 @@ def _search(evaluate: Callable[[dict], Metrics], base: dict, budget: tuple[float
 
 
 def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
-                sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5) -> dict[str, tuple[dict | None, Metrics]]:
+                sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5,
+                threads: int = 1) -> dict[str, tuple[dict | None, Metrics]]:
     """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
     Never changes HabitStrength or prediction."""
-    run = _memo(evaluate or make_evaluator(plays, sim_path))
-    out: dict[str, tuple[dict | None, Metrics]] = {}
-    # Tightest budget first. A setting that met a tighter budget meets every looser one, so each search
-    # starts from the best of base and the earlier results: a looser preset is never shakier than a tighter one.
-    for name, budget in sorted(PRESETS.items(), key=lambda kv: kv[1]):
-        seeds = [dict(base)] + [p for p, _ in out.values() if p is not None]
-        start = min(seeds, key=lambda p: objective(run(p), budget))
-        out[name] = _search(run, base, budget, passes, steps, start)
-    return {name: out[name] for name in PRESETS}
+    own = evaluate is None
+    ev = make_evaluator(plays, sim_path, threads) if own else evaluate
+    try:
+        run = _memo(ev)
+        out: dict[str, tuple[dict | None, Metrics]] = {}
+        # Tightest budget first. A setting that met a tighter budget meets every looser one, so each search
+        # starts from the best of base and the earlier results: a looser preset is never shakier than a tighter one.
+        for name, budget in sorted(PRESETS.items(), key=lambda kv: kv[1]):
+            seeds = [dict(base)] + [p for p, _ in out.values() if p is not None]
+            scored = run.many(seeds)
+            start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], budget))]
+            out[name] = _search(run, base, budget, passes, steps, start)
+        return {name: out[name] for name in PRESETS}
+    finally:
+        if own:
+            ev.close()
 
 
 def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
-        sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5) -> tuple[dict, Metrics, Metrics]:
+        sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5,
+        threads: int = 1) -> tuple[dict, Metrics, Metrics]:
     """The balanced preset alone. Returns (params, before, after); params = base if nothing met the budget."""
-    run = _memo(evaluate or make_evaluator(plays, sim_path))
-    before = run(dict(base))
-    params, after = _search(run, base, PRESETS["balanced"], passes, steps)
-    return (params, before, after) if params is not None else (dict(base), before, before)
+    own = evaluate is None
+    ev = make_evaluator(plays, sim_path, threads) if own else evaluate
+    try:
+        run = _memo(ev)
+        before = run(dict(base))
+        params, after = _search(run, base, PRESETS["balanced"], passes, steps)
+        return (params, before, after) if params is not None else (dict(base), before, before)
+    finally:
+        if own:
+            ev.close()
