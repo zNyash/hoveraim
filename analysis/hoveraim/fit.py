@@ -62,6 +62,7 @@ STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
 HABIT_BUCKETS = [(0, 25), (25, 50), (50, 100), (100, 400)]
+HABIT_PREFIXES = ("habit_sum_", "habit_n_")
 DOTNET_URL = "https://dotnet.microsoft.com/download/dotnet/8.0"
 DOTNET_HINT = f"HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too): {DOTNET_URL}"
 SIM_ENV = "HOVERAIM_SIM"
@@ -312,6 +313,7 @@ class _Grid:
     shape: object
     stop_windows: object
     landing: np.ndarray
+    habit_at: tuple[np.ndarray, np.ndarray, np.ndarray]  # per jump: grid index after its hit time, weight, usable
 
 
 class PlayPre:
@@ -339,6 +341,11 @@ class PlayPre:
         self.jump_targets = np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2)
         self.jump_ms = np.array([o.time_ms for o in jumps])
         prev = {id(o): p for p, o in zip(objs, objs[1:])}
+        # habit groups: hand distance (tablet mm) and direction (osu!px) of each jump, from the object before it
+        d = (self.jump_targets - np.array([[prev[id(o)].x, prev[id(o)].y] for o in jumps]).reshape(-1, 2))
+        self.jump_dir = d / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
+        mm_per_osupx = sync.pf.scale / np.array(self.am.px_per_mm)  # as metrics.movements_from
+        self.jump_hand_mm = np.hypot(np.abs(d[:, 0]) * mm_per_osupx[0], np.abs(d[:, 1]) * mm_per_osupx[1])
         jump_from_ms = np.array([prev[id(o)].time_ms for o in jumps])
         nxt = {id(p): o for p, o in zip(objs, objs[1:])}
         # landing span (overshoot): halfway through the jump to 80 ms after the hit, or 20 ms before the next note
@@ -347,6 +354,7 @@ class PlayPre:
                                      else o.time_ms + STOP_WINDOW_MS] for o in jumps]).reshape(-1, 2)
         self.jump_from_wall = sync.wall_of_song(jump_from_ms) if len(jumps) else np.zeros(0)
         self.jump_wall = sync.wall_of_song(self.jump_ms) if len(jumps) else np.zeros(0)
+        self.jump_in_play = (self.jump_wall >= self.w0) & (self.jump_wall <= self.w1)
         hits = [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
         self.hit_wall = sync.wall_of_song(hits) if hits else None
         self._grids: list[_Grid] = []
@@ -371,7 +379,8 @@ class PlayPre:
                      _lag_prep(pos, vel, sp, _jump_end_mask(t, sp, acc, self.jump_from_wall, self.jump_wall,
                                                           self.fast_cut)),
                      self._shape_prep(t), _stop_windows(song_ms, self.jump_ms),
-                     np.searchsorted(song_ms, self.landing_ms, "left").reshape(-1, 2))
+                     np.searchsorted(song_ms, self.landing_ms, "left").reshape(-1, 2),
+                     _habit_at(song_ms, self.jump_ms))
 
     def _shape_prep(self, t):
         if self.hit_wall is None:
@@ -390,8 +399,82 @@ class PlayPre:
         return wt[moving], pos[moving], vel[moving] / sp[moving, None]
 
 
-def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | None = None) -> Metrics:
-    """What one play measures with the filter output (sim_t, sim_units). pre: PlayPre(play), kept between calls."""
+HABIT_MAX_GAP_MS = 50.0  # no filter output this close around a jump's hit time: its landing is not measured
+
+
+def _habit_at(song_ms: np.ndarray, hit_ms: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Linear interpolation at each hit time on a sorted grid: (index after it, weight of that sample, usable)."""
+    n = len(song_ms)
+    if n < 2 or not _is_sorted(song_ms):
+        z = np.zeros(len(hit_ms), int)
+        return z, np.zeros(len(hit_ms)), np.zeros(len(hit_ms), bool)
+    i = np.clip(np.searchsorted(song_ms, hit_ms, "left"), 1, n - 1)
+    gap = song_ms[i] - song_ms[i - 1]
+    ok = (hit_ms >= song_ms[0]) & (hit_ms <= song_ms[-1]) & (gap <= HABIT_MAX_GAP_MS)
+    w = np.clip((hit_ms - song_ms[i - 1]) / np.maximum(gap, 1e-9), 0.0, 1.0)
+    return i, w, ok
+
+
+def habit_groups(dists_mm: np.ndarray, max_points: int = 8, min_per: int = 300) -> np.ndarray:
+    """Edges of equal-count groups of jumps by hand distance (mm): min(max_points, n // min_per) groups, so each
+    has at least min_per jumps. len = groups + 1 (first = shortest, last = longest jump); empty when too few.
+    A jump's group: np.searchsorted(edges[1:-1], dist, "right")."""
+    d = np.asarray(dists_mm, float)
+    d = d[np.isfinite(d)]
+    n = min(max_points, len(d) // min_per)
+    if n < 1:
+        return np.zeros(0)
+    return np.quantile(d, np.linspace(0.0, 1.0, n + 1))
+
+
+def habit_points(dists_mm: np.ndarray, edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Per group: median hand distance (mm, the curve point's TravelMm) and jump count."""
+    d = np.asarray(dists_mm, float)
+    d = d[np.isfinite(d)]
+    if len(edges) < 2:
+        return np.zeros(0), np.zeros(0, int)
+    k = np.searchsorted(edges[1:-1], d, "right")
+    n = len(edges) - 1
+    return (np.array([float(np.median(d[k == g])) if (k == g).any() else float("nan") for g in range(n)]),
+            np.bincount(k, minlength=n)[:n])
+
+
+def habit_errors(m: Metrics) -> np.ndarray:
+    """Mean landing error per habit group (osu!px along the jump, + = overaim); NaN where no jump was measured."""
+    out = []
+    k = 0
+    while f"habit_n_{k}" in m:
+        n = m[f"habit_n_{k}"]
+        out.append(m[f"habit_sum_{k}"] / n if n > 0 else float("nan"))
+        k += 1
+    return np.array(out)
+
+
+def _habit_sums(pre: PlayPre, g: _Grid, cursor: np.ndarray, edges) -> Metrics:
+    """Per group: sum of landing errors along the jump at the hit time (osu!px, + = overaim) and how many."""
+    edges = np.asarray(edges, float)
+    groups = len(edges) - 1
+    i, w, ok = g.habit_at
+    ok = ok & pre.jump_in_play
+    out: Metrics = {}
+    if ok.any():
+        c = cursor[i[ok] - 1] * (1 - w[ok])[:, None] + cursor[i[ok]] * w[ok][:, None]
+        err = np.sum((c - pre.jump_targets[ok]) * pre.jump_dir[ok], axis=1)
+        k = np.searchsorted(edges[1:-1], pre.jump_hand_mm[ok], "right")
+        fin = np.isfinite(err)
+        err, k = err[fin], k[fin]
+    else:
+        err, k = np.zeros(0), np.zeros(0, int)
+    for gi in range(groups):
+        out[f"habit_sum_{gi}"] = float(np.sum(err[k == gi]))
+        out[f"habit_n_{gi}"] = float(np.sum(k == gi))
+    return out
+
+
+def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | None = None,
+          edges=None) -> Metrics:
+    """What one play measures with the filter output (sim_t, sim_units). pre: PlayPre(play), kept between calls.
+    edges: habit_groups(...) edges; with them, habit_sum_k / habit_n_k per group (pooled by Evaluator._combine)."""
     pre = pre if pre is not None else PlayPre(play)
     m = (sim_t >= pre.w0) & (sim_t <= pre.w1)
     t, units = sim_t[m], sim_units[m]
@@ -404,7 +487,8 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | N
     rest = _rest_points(g.song_ms, cursor, pre.jump_ms, g.stop_windows)
     errs = stop_errors(g.song_ms, cursor, pre.jump_targets, pre.jump_ms, rest=rest)
     over = overshoots_mm(mm, rest, g.landing)
-    return {
+    habit = _habit_sums(pre, g, cursor, edges) if edges is not None and len(edges) >= 2 else {}
+    return habit | {
         "jitter_hold_mm": _jitter_of(r, t, g.hold),
         "jitter_stream_mm": _across_of(r, t, mm, g.stream),
         "stream_wobble_mm": wobble_on(g.wobble, t, mm),
@@ -596,13 +680,15 @@ def _worker_run(gi: int, params: dict) -> list[Metrics]:
     g: _Group = _W["groups"][gi]
     _W["ran"].add(gi)
     sim = _worker_sim()
+    edges = params.get("_HabitEdges")
+    params = {k: v for k, v in params.items() if not k.startswith("_")}  # "_" keys are for score(), not the filter
     parts = [sim.run(fp, params, g.t0, g.t1) for fp in g.files]
     t = np.concatenate([pt for pt, _ in parts]) if parts else np.zeros(0)
     units = np.concatenate([pu for _, pu in parts]) if parts else np.zeros((0, 2))
     order = np.argsort(t, kind="stable")
     t, units = t[order], units[order]
     pres = _W["pres"]
-    return [score(t, units, pres[i].play, pres[i]) for i in g.plays]
+    return [score(t, units, pres[i].play, pres[i], edges) for i in g.plays]
 
 
 def _worker_info() -> dict:
@@ -716,6 +802,7 @@ class Evaluator:
                 log_pres[id(p.log)] = _LogPre(p.log)
         pres = [PlayPre(p, log_pres[id(p.log)]) for p in self.plays]
         del log_pres
+        self._hand_mm = np.concatenate([pr.jump_hand_mm[pr.jump_in_play] for pr in pres]) if pres else np.zeros(0)
         self.groups = _groups(self.plays)
         # results go back in the order score() always used: by track, then by play
         rank: dict[Path, int] = {}
@@ -739,6 +826,10 @@ class Evaluator:
             per[k].update(zip(self.groups[gi].plays, ms))
         return [[d[i] for i in self._order] for d in per]
 
+    def habit_distances(self) -> np.ndarray:
+        """Hand distance (tablet mm) of every jump score() measures landing error on, over all plays."""
+        return self._hand_mm
+
     def worker_info(self) -> list[dict]:
         """Per worker: pid, nice, its simulator's pid and nice, and the play groups it has run."""
         return self._workers.run([(w, _worker_info, ()) for w in range(len(self._workers.procs))])
@@ -760,7 +851,13 @@ class Evaluator:
                 if k in m and k in b:
                     m[k] = m[k] - b[k]
         used = [i for i, m in enumerate(ms) if m]
+        # habit landing sums are pooled over all jumps of all plays: summed, never averaged per play
+        habit = {}
+        for i in used:
+            for k in [k for k in ms[i] if k.startswith(HABIT_PREFIXES)]:
+                habit[k] = habit.get(k, 0.0) + ms[i].pop(k)
         out = _mean_metrics([ms[i] for i in used])
+        out.update(habit)
         off = _mean_metrics([base[i] for i in used if i < len(base)])
         for k in STEADY_KEYS:
             out[OFF_PREFIX + k] = off.get(k, float("nan"))

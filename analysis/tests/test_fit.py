@@ -348,3 +348,79 @@ def test_smoothing_is_searched_on_a_log_scale_with_fine_last_steps():
     sr = _candidates("SpeedRelease", 0.0, 1.0, 5)
     assert np.allclose(sr, np.linspace(0.0, 1.0, 5))
     assert _narrow("SpeedRelease", 0.5, 0.0, 1.0) == pytest.approx((0.25, 0.75))
+
+
+# ---------- habit curve ----------
+
+def test_habit_groups_equal_count():
+    from hoveraim.fit import habit_groups
+    d = np.random.default_rng(0).uniform(12, 66, 3000)
+    edges = habit_groups(d)
+    assert len(edges) == 9
+    k = np.searchsorted(edges[1:-1], d, "right")
+    counts = np.bincount(k, minlength=8)
+    assert len(counts) == 8 and counts.max() - counts.min() <= 1
+    assert len(habit_groups(d[:500])) == 2  # one group
+    assert len(habit_groups(d[:299])) == 0  # too few: no fit
+
+
+def _habit_play(short_px=5.0):
+    """A map of long jumps and a filter output that lands `short_px` osu!px short of every jump target, along
+    the jump, at its hit time. Returns (play, sim_t, sim_units)."""
+    from hoveraim.analyze import Play
+    from hoveraim.beatmap import Beatmap, HitObject
+    from hoveraim.mapping import Playfield
+    from hoveraim.sync import PlaySync
+    from synth import START, make_play, osu_to_units
+    log, _ = make_play()
+    rng = np.random.default_rng(3)
+    times = np.arange(2000.0, 56000.0, 600.0)
+    xs = np.where(np.arange(len(times)) % 2 == 0, 60.0, 452.0) + rng.uniform(-30, 30, len(times))
+    ys = rng.uniform(40, 340, len(times))
+    bm = Beatmap([HitObject(float(t), float(x), float(y), "circle") for t, x, y in zip(times, xs, ys)], 4.0)
+    sync = PlaySync(None, None, START.timestamp(), 1.0, 0.137, 0.0, Playfield(2.25, 384.0, 130.0), 0.0, True)
+    play = Play(None, None, log, bm, sync, song_range=(0.0, 58000.0))
+    pts = np.column_stack([xs, ys])
+    land = pts.copy()
+    d = pts[1:] - pts[:-1]
+    land[1:] = pts[1:] - short_px * d / np.linalg.norm(d, axis=1)[:, None]
+    w0, w1 = sync.wall_of_song([0.0, 58000.0])
+    t = np.arange(w0 - 0.5, w1 + 0.5, 0.001)
+    song = (t - START.timestamp() - 0.137) * 1000.0
+    kt = np.repeat(times, 2) + np.tile([-20.0, 20.0], len(times))  # rests on each landing point around its hit
+    cur = np.column_stack([np.interp(song, kt, np.repeat(land[:, j], 2)) for j in range(2)])
+    return play, t, osu_to_units(cur)
+
+
+def test_score_habit_sums():
+    from hoveraim.fit import PlayPre, habit_errors, habit_groups, score
+    play, t, units = _habit_play()
+    pre = PlayPre(play)
+    assert len(pre.jump_hand_mm) == len(pre.jump_targets) > 50
+    assert np.all((pre.jump_hand_mm > 20) & (pre.jump_hand_mm < 60))
+    assert np.allclose(np.linalg.norm(pre.jump_dir, axis=1), 1.0)
+    edges = habit_groups(pre.jump_hand_mm[pre.jump_in_play], max_points=3, min_per=10)
+    assert len(edges) == 4
+    m = score(t, units, play, pre, edges=edges)
+    assert sum(m[f"habit_n_{k}"] for k in range(3)) == pre.jump_in_play.sum()
+    assert np.allclose(habit_errors(m), -5.0, atol=0.05)
+    # only the first half simulated: the jumps it has no output for are left out, not counted as 0
+    half = t < t[0] + 30.0
+    m2 = score(t[half], units[half], play, pre, edges=edges)
+    n2 = sum(m2[f"habit_n_{k}"] for k in range(3))
+    assert 0 < n2 < pre.jump_in_play.sum()
+    assert np.allclose(habit_errors(m2)[np.isfinite(habit_errors(m2))], -5.0, atol=0.05)
+    assert not any(k.startswith("habit_") for k in score(t, units, play, pre))  # no edges, no habit keys
+
+
+def test_combine_sums_habit_keys():
+    from types import SimpleNamespace
+
+    from hoveraim.fit import Evaluator, habit_errors
+    a = {"jitter_hold_mm": 1.0, "lag_fast_ms": 2.0, "habit_sum_0": -20.0, "habit_n_0": 10.0}
+    b = {"jitter_hold_mm": 3.0, "lag_fast_ms": 4.0, "habit_sum_0": -30.0, "habit_n_0": 30.0}
+    base = [{"lag_fast_ms": 1.0, "habit_sum_0": 99.0, "habit_n_0": 1.0}] * 2
+    out = Evaluator._combine(SimpleNamespace(_baseline=base), [a, b])
+    assert out["habit_sum_0"] == -50.0 and out["habit_n_0"] == 40.0
+    assert habit_errors(out)[0] == pytest.approx(-1.25)
+    assert out["jitter_hold_mm"] == pytest.approx(2.0) and out["lag_fast_ms"] == pytest.approx(2.0)
