@@ -11,11 +11,14 @@ Design: `docs/superpowers/specs/2026-12-23-hoveraim-filter-design.md`. Log forma
 
 ## Recording failed plays (tosu)
 
-osu! stable only saves replays for finished maps. To analyse failed/quit plays too, run tosu while playing and the recorder alongside it:
+osu! stable only saves replays for finished maps. To analyse failed/quit plays too, run the recorder while playing:
 
 ```bash
-scripts/install-recorder.sh            # systemd user service, idles until tosu is up
-# or, one-off: cd analysis && uv run hoveraim record
+cd analysis && uv run hoveraim record
 ```
+
+It starts tosu if it isn't already running (looking at `--tosu PATH`, then `$HOVERAIM_TOSU`, then `tosu` on PATH, then `/opt/tosu/tosu`), waits for it, then records until Ctrl+C. tosu runs from its own folder and logs to `~/.local/share/hoveraim/tosu.log`. On exit it stops tosu again, but only if it started it: a tosu you started yourself is left alone. `--no-tosu` only records and never starts tosu.
+
+To record in the background instead, `scripts/install-recorder.sh` installs a systemd user service that runs `hoveraim record --no-tosu`: it idles until you start tosu yourself, then records.
 
 It reads tosu's websocket (`ws://127.0.0.1:24050/websocket/v2`) and writes `~/.local/share/hoveraim/plays/tosu-YYYY-MM-DD.jsonl`. `hoveraim analyze` uses these for plays that have no `Data/r` replay. Analysis only: the filter never sees any of it.
