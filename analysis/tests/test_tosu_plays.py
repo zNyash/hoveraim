@@ -58,3 +58,19 @@ def test_fine_sync_objects_recovers_offset():
     s = fine_sync_objects(log, bm, rough, song_range=(0, 58000))
     assert s.ok
     assert s.wall_of_song(0) == pytest.approx(START.timestamp() + 0.137, abs=0.003)
+
+
+def test_tosu_play_results_from_last_row(tmp_path):
+    rows = [_row(500 + s / 1000, s) for s in range(0, 20000, 150)]
+    for i, r in enumerate(rows):
+        r.update(hits=[i, 0, 0, 0], acc=100.0, ur=70.0, combo=i)
+    rows[-1].update(hits=[120, 7, 1, 3], acc=95.5, ur=88.5, combo=140)
+    (p,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows)])
+    assert p.results == {"counts": [120, 7, 1, 3], "accuracy": pytest.approx(0.955), "max_combo": 140,
+                         "ur": 88.5, "ur_source": "tosu"}
+
+
+def test_old_tosu_recording_has_no_results(tmp_path):
+    rows = [_row(500 + s / 1000, s) for s in range(0, 20000, 150)]
+    (p,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows)])
+    assert p.results == {}

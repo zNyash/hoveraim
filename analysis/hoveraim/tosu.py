@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +33,7 @@ class TosuPlay:
     end_wall: float
     failed: bool
     paused: bool
+    results: dict = field(default_factory=dict)  # tosu's own end-of-play numbers; {} for older recordings
 
     @property
     def name(self) -> str:
@@ -79,6 +80,22 @@ def _fit(run: list[dict], speed: float) -> tuple[float, float] | None:
     return float(a), float(slope - 1.0)
 
 
+def run_results(run: list[dict]) -> dict:
+    """Hit counts, accuracy, combo and UR from the last row that has them; {} when none do."""
+    last = next((r for r in reversed(run) if "hits" in r), None)
+    if last is None:
+        return {}
+    out: dict = {"counts": [int(c) for c in last["hits"]]}
+    if "acc" in last:
+        out["accuracy"] = float(last["acc"]) / 100.0
+    if "combo" in last:
+        out["max_combo"] = int(last["combo"])
+    if "ur" in last:
+        out["ur"] = float(last["ur"])
+    out["ur_source"] = "tosu"
+    return out
+
+
 def read_tosu_plays(paths: list[Path], min_length_ms: float = 5000) -> list[TosuPlay]:
     plays = []
     for path in paths:
@@ -99,7 +116,8 @@ def read_tosu_plays(paths: list[Path], min_length_ms: float = 5000) -> list[Tosu
             a, drift = fit
             plays.append(TosuPlay(Path(path), run[-1]["md5"], run[-1]["mods"], speed, run[-1]["mode"], a, drift,
                                   float(max(min(live), 0.0)), float(max(live)), run[-1]["t"],
-                                  any(r["failed"] for r in run), any(r["paused"] for r in run)))
+                                  any(r["failed"] for r in run), any(r["paused"] for r in run),
+                                  run_results(run)))
     return plays
 
 

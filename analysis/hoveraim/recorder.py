@@ -34,6 +34,22 @@ def _get(d, *keys, default=None):
     return d
 
 
+def _results(msg: dict) -> dict:
+    """tosu's end-of-play numbers, each left out when tosu doesn't send it."""
+    out = {}
+    hits = _get(msg, "play", "hits")
+    if isinstance(hits, dict) and all(k in hits for k in ("300", "100", "50", "0")):
+        out["hits"] = [int(hits[k] or 0) for k in ("300", "100", "50", "0")]
+    for key, path in (("acc", ("play", "accuracy")), ("ur", ("play", "unstableRate"))):
+        v = _get(msg, *path)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[key] = float(v)
+    combo = _get(msg, "play", "combo", "max")
+    if isinstance(combo, (int, float)) and not isinstance(combo, bool):
+        out["combo"] = int(combo)
+    return out
+
+
 def reduce_message(msg: dict, wall: float) -> dict:
     return {
         "t": wall,
@@ -46,6 +62,7 @@ def reduce_message(msg: dict, wall: float) -> dict:
         "paused": bool(_get(msg, "game", "paused", default=False)),
         "mode": int(_get(msg, "play", "mode", "number", default=_get(msg, "beatmap", "mode", "number", default=0)) or 0),
         "player": _get(msg, "play", "playerName", default="") or "",
+        **_results(msg),
     }
 
 

@@ -69,3 +69,18 @@ def test_record_against_fake_tosu(tmp_path):
     lines = [json.loads(x) for f in tmp_path.glob("*.jsonl") for x in f.read_text().splitlines()]
     assert [x["live"] for x in lines if x["state"] == 2][:3] == [0, 150, 300]
     assert lines[3]["state"] == 7
+
+
+def test_reduce_message_keeps_end_of_play_results():
+    msg = dict(MSG, play=dict(MSG["play"], hits={"300": 120, "100": 7, "50": 1, "0": 3, "geki": 9, "katu": 2},
+                              accuracy=95.123, unstableRate=88.5, combo={"current": 10, "max": 140}))
+    r = reduce_message(msg, wall=1.0)
+    assert r["hits"] == [120, 7, 1, 3]
+    assert r["acc"] == 95.123
+    assert r["ur"] == 88.5
+    assert r["combo"] == 140
+
+
+def test_reduce_message_without_results_has_no_result_keys():
+    r = reduce_message(MSG, wall=1.0)
+    assert not {"hits", "acc", "ur", "combo"} & set(r)
