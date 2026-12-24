@@ -89,10 +89,11 @@ DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
 
 
 def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
-            skip=None, covered=()) -> AnalysisResult:
+            skip=None, covered=(), measure: bool = True) -> AnalysisResult:
     """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
     (key = TosuPlay.key); skipped plays are left out of res.plays and res.skipped. covered: extra
-    (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice."""
+    (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice.
+    measure=False only finds and syncs plays: movements, shake, hover profiles and ideal area stay empty."""
     res = AnalysisResult()
     logs = []
     log_paths = sorted(Path(logs_dir).glob("*.haim"))
@@ -159,6 +160,8 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         res.plays.append(Play(rp, rep, log, bm, sync))
 
     _add_tosu_plays(res, tosu_plays, tracks, db, skip, covered)
+    if not measure:
+        return res
 
     shakes = []
     for p in res.good_plays:
@@ -169,7 +172,7 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
                 prev = res.hover_profiles.get(k)
                 res.hover_profiles[k] = rows if prev is None else np.vstack([prev, rows])
         except Exception as e:  # noqa: BLE001
-            res.skipped.append(f"{p.replay_path.name}: measuring failed ({e})")
+            res.skipped.append(f"{p.name}: measuring failed ({e})")
     res.shake = _merge_shake(shakes)
     if res.good_plays:
         am = area_from_header(res.good_plays[-1].log.header)  # only for jumps that don't know their area

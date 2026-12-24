@@ -62,7 +62,7 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
                if r.source == "replay" and np.isfinite(r.end_utc)]
     old = Path(logs_dir) / "old"
     res = analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=[old] if old.is_dir() else [], skip=skip,
-                  covered=covered)
+                  covered=covered, measure=False)
     cached = sum(1 for r in found.values() if r.ok)
     new = 0
     errors = []

@@ -150,3 +150,14 @@ def test_tosu_relax_and_autopilot_have_no_ur(tmp_path):
         r = measure_play(p).results
         assert np.isnan(r["ur"]) == nan and np.isnan(r["tap_mean_ms"]) == nan
         assert r["accuracy"] == 0.98 and r["ur_source"] == "tosu"
+
+
+def test_measuring_failure_on_a_tosu_play_is_reported_not_raised(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), replay=False, tosu=True, extra_replays=False)
+
+    def boom(*a, **k):
+        raise ValueError("bad")
+
+    monkeypatch.setattr(analyze_mod, "shake", boom)
+    res = analyze(osu, logs, tmp_path / "plays")
+    assert any(s.startswith("tosu tosu-2026-12-23.jsonl@") and "measuring failed (bad)" in s for s in res.skipped)

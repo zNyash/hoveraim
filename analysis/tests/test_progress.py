@@ -191,3 +191,20 @@ def test_moving_logs_into_old_keeps_the_cache(tmp_path):
     st = {}
     collect(osu, logs, None, cache, stats=st)
     assert (st["new"], st["cached"]) == (0, 1)
+
+
+def test_collect_does_not_measure_twice(tmp_path, monkeypatch):
+    import hoveraim.analyze as an
+
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise AssertionError("analyze measured the play too")
+
+    for name in ("shake", "hover_profile", "movements"):
+        monkeypatch.setattr(an, name, boom)
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text())
+    st = {}
+    assert len(collect(osu, logs, None, PlayCache(tmp_path / "cache"), stats=st)) == 1 and st["new"] == 1
+    assert calls == []
