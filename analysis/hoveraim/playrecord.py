@@ -21,7 +21,7 @@ from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
 
-MEASURE_VERSION = 1
+MEASURE_VERSION = 2
 SLIDERS = ("ShakeSmoothingHz", "SpeedRelease", "BrakingWeight", "StreamSteadiness")
 MARGIN_S = 1.0
 NAN = float("nan")
@@ -189,6 +189,9 @@ def measure_play(play: Play) -> PlayRecord:
         results = replay_results(play.replay, bm)
     else:
         results = {}
+
+    if _base(play)["mods"] & MOD_AUTOPILOT:  # the game aims: nothing here is the player's hand
+        return PlayRecord(**_base(play), results=results)
 
     return PlayRecord(
         **_base(play),

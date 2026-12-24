@@ -129,3 +129,41 @@ def test_cli_progress(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert str(out) in printed and "1 new" in printed and "0 from the cache" in printed
     assert "Not enough history yet" in out.read_text()
+
+
+def _res(acc, ur=90.0, misses=1):
+    return {"counts": [100, 2, 0, misses], "accuracy": acc, "max_combo": 90, "ur": ur, "tap_mean_ms": -5.0,
+            "taps": 100, "ur_source": "replay estimate"}
+
+
+def test_relax_kept_out_of_accuracy_and_ur():
+    recs = [_rec("n", D1, results=_res(0.95, 90.0, 4)), _rec("r", D1.replace(hour=16), mods=128,
+                                                          results=_res(0.80, NAN, 30)),
+            _rec("n2", D2, results=_res(0.97, 80.0, 2)), _rec("r2", D2.replace(hour=16), mods=128 | 8,
+                                                          results=_res(0.85, NAN, 20))]
+    days = by_day(recs)
+    assert days[0]["accuracy"] == 0.95 and days[0]["accuracy_relax"] == 0.80
+    assert days[0]["misses"] == 4 and days[0]["ur_replay"] == 90.0
+    lines = headline(days)
+    assert "Accuracy went from 95.00% to 97.00% (+2.00 points)." in lines
+    assert "Accuracy (Relax) went from 80.00% to 85.00% (+5.00 points)." in lines
+    html = progress_html(recs)
+    assert "Accuracy (Relax)" in html and "Relax plays are kept apart" in html
+
+
+def test_autopilot_left_out_of_hand_measures():
+    recs = [_rec("n", D1, stream=8.0), _rec("ap", D1.replace(hour=16), mods=8192, stream=2.0,
+                                          results=_res(0.99))]
+    d = by_day(recs)[0]
+    assert d["stream_across_sd_osupx"] == 8.0 and d["stream_plays"] == 1
+    assert d["accuracy"] == 0.98  # autopilot accuracy is not the player's either
+
+
+def test_measure_play_autopilot_has_no_hand_measures(tmp_path):
+    from hoveraim.playrecord import measure_play
+    from test_playrecord import _play
+    p, _, _ = _play(tmp_path)
+    p.replay.mods = 8192
+    r = measure_play(p)
+    assert np.isnan(r.stream_across_sd_osupx) and np.isnan(r.jump_sd_mm_x) and np.isnan(r.shake_hold_mm)
+    assert r.results["counts"] == [100, 0, 0, 0]

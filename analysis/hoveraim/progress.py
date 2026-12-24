@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from .analyze import analyze  # noqa: E402
+from .results import MOD_AUTOPILOT, MOD_RELAX  # noqa: E402
 from .playrecord import PlayCache, PlayRecord, measure_play, play_sources, unsynced_record  # noqa: E402
 from .report import CSS, _png  # noqa: E402
 
@@ -37,6 +38,7 @@ HEADLINE = [("stream_across_sd_osupx", "Stream spread", "osu!px", 1, False),
             ("stop_error_osupx", "Stop distance from jump circles", "osu!px", 1, False),
             ("shake_hold_mm", "Shake on circles", "mm", 3, False),
             ("accuracy", "Accuracy", "%", 2, True),
+            ("accuracy_relax", "Accuracy (Relax)", "%", 2, True),
             ("ur_replay", "Unstable rate (replay estimate)", "", 0, False),
             ("ur_tosu", "Unstable rate (tosu)", "", 0, False)]
 
@@ -123,16 +125,20 @@ def by_day(records: list[PlayRecord]) -> list[dict]:
     out = []
     for date in sorted(groups):
         rs = groups[date]
+        hand = [r for r in rs if not r.mods & MOD_AUTOPILOT]  # with Autopilot the game aims
+        normal = [r for r in hand if not r.mods & MOD_RELAX]  # Relax taps for you: its results are apart
+        relax = [r for r in hand if r.mods & MOD_RELAX]
         d = {"date": date, "plays": len(rs),
-             "stream_plays": sum(np.isfinite(r.stream_across_sd_osupx) for r in rs),
-             "jump_plays": sum(np.isfinite(r.jump_sd_mm_x) for r in rs)}
+             "stream_plays": sum(np.isfinite(r.stream_across_sd_osupx) for r in hand),
+             "jump_plays": sum(np.isfinite(r.jump_sd_mm_x) for r in hand)}
         for k in HAND:
-            d[k] = _med(getattr(r, k) for r in rs)
-        d["accuracy"] = _med(r.results.get("accuracy") for r in rs)
-        d["misses"] = _mean(_misses(r) for r in rs)
-        d["ur_replay"] = _med(_ur(r, "replay estimate") for r in rs)
-        d["ur_tosu"] = _med(_ur(r, "tosu") for r in rs)
-        d["tap_mean_ms"] = _med(r.results.get("tap_mean_ms") for r in rs)
+            d[k] = _med(getattr(r, k) for r in hand)
+        d["accuracy"] = _med(r.results.get("accuracy") for r in normal)
+        d["accuracy_relax"] = _med(r.results.get("accuracy") for r in relax)
+        d["misses"] = _mean(_misses(r) for r in normal)
+        d["ur_replay"] = _med(_ur(r, "replay estimate") for r in normal)
+        d["ur_tosu"] = _med(_ur(r, "tosu") for r in normal)
+        d["tap_mean_ms"] = _med(r.results.get("tap_mean_ms") for r in normal)
         out.append(d)
     return out
 
@@ -289,9 +295,10 @@ def _jumps(days, changes) -> str:
 def _results(days, changes) -> str:
     chart = _chart(days, changes, [("ur_replay", "UR (replay estimate)"), ("ur_tosu", "UR (tosu)")], "UR",
                    "Unstable rate, by source")
-    rows = [[d["date"], str(d["plays"]), _f(d["accuracy"], 2, 100, "%"), _f(d["misses"], 1),
+    rows = [[d["date"], str(d["plays"]), _f(d["accuracy"], 2, 100, "%"), _f(d["accuracy_relax"], 2, 100, "%"),
+             _f(d["misses"], 1),
              _f(d["ur_replay"], 0), _f(d["ur_tosu"], 0), _f(d["tap_mean_ms"], 1)] for d in days]
-    return chart + _table(["Day", "Plays", "Accuracy (median)", "Misses per play", "UR (replay estimate)",
+    return chart + _table(["Day", "Plays", "Accuracy (median)", "Accuracy (Relax)", "Misses per play", "UR (replay estimate)",
                            "UR (tosu)", "Mean tap offset, replay estimate (ms, − = early)"], rows)
 
 
@@ -353,7 +360,10 @@ def progress_html(records: list[PlayRecord]) -> str:
              "stream note gap and jump distance, so a day of harder maps can be told apart from a day of worse aim. "
              "UR is labelled by source: the replay estimate matches each circle to the first key press within its "
              "50 window and only approximates the in-game UR; tosu's is the game's own. Relax/Autopilot plays and "
-             "older tosu recordings have none (–).</p>")
+             "older tosu recordings have none (–). Relax plays are kept apart: they count for the hand measures, "
+             "but their accuracy is shown on its own (Accuracy (Relax)) and they are left out of the other results. "
+             "Autopilot plays are left out of everything except the per-play table, since the game aims for "
+             "you.</p>")
     if days:
         streams, jumps, results = _streams(days, changes), _jumps(days, changes), _results(days, changes)
     else:
