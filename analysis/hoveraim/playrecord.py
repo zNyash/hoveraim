@@ -161,6 +161,16 @@ def _base(play: Play) -> dict:
                 setting=setting, area_mm=area)
 
 
+def sync_failed_record(d: dict) -> PlayRecord:
+    """A play whose sync raised (analyze's res.sync_failed): cached as ok=False so it isn't tried every run."""
+    am = area_from_header(d["log"].header)
+    bm = d.get("beatmap")
+    return PlayRecord(key=d["key"], start_utc=float(d["start"]), end_utc=float(d["end"]), md5=d["md5"],
+                      title=bm.title if bm else "", version=bm.version if bm else "", mods=int(d["mods"]),
+                      source=d["source"], failed=bool(d["failed"]), setting=setting_of(d["log"].header),
+                      area_mm=[float(am.tablet_w_mm), float(am.tablet_h_mm)], ok=False)
+
+
 def unsynced_record(play: Play) -> PlayRecord:
     return PlayRecord(**_base(play), ok=False)
 

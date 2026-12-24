@@ -52,6 +52,7 @@ class AnalysisResult:
     skipped: list[str] = field(default_factory=list)
     hours_logged: float = 0.0
     hover_profiles: dict = field(default_factory=dict)  # kind -> rows of hover distance around hits
+    sync_failed: list = field(default_factory=list)  # plays whose sync raised (also in skipped): dicts for caching
 
     @property
     def good_plays(self) -> list[Play]:
@@ -155,6 +156,9 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
             sync = fine_sync(log, rep, start)
         except Exception as e:  # noqa: BLE001
             res.skipped.append(f"{rp.name}: sync failed ({e})")
+            res.sync_failed.append(dict(key=rp.name, sources=[rp, *log.paths], start=start, end=end,
+                                        md5=rep.beatmap_md5, mods=rep.mods, source="replay", failed=False,
+                                        log=log, beatmap=bm))
             continue
         sync.replay_path = rp
         res.plays.append(Play(rp, rep, log, bm, sync))
@@ -212,6 +216,9 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
                                      (tp.song_start_ms, tp.song_end_ms))
         except Exception as e:  # noqa: BLE001
             res.skipped.append(f"{label}: could not be synced ({e})")
+            res.sync_failed.append(dict(key=tp.key, sources=[tp.source, *log.paths], start=start, end=end,
+                                        md5=tp.md5, mods=tp.mods, source="tosu", failed=tp.failed, log=log,
+                                        beatmap=None))
             continue
         sync.replay_path = tp.source
         # only the notes actually played: after a fail/quit the pen is in menus or another map

@@ -208,3 +208,49 @@ def test_collect_does_not_measure_twice(tmp_path, monkeypatch):
     st = {}
     assert len(collect(osu, logs, None, PlayCache(tmp_path / "cache"), stats=st)) == 1 and st["new"] == 1
     assert calls == []
+
+
+def _count_and_raise(calls):
+    def f(*a, **k):
+        calls.append(1)
+        raise ValueError("nope")
+    return f
+
+
+def test_sync_failure_is_cached_and_not_retried(tmp_path, monkeypatch):
+    import hoveraim.analyze as an
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False)
+    cache = PlayCache(tmp_path / "cache")
+    calls = []
+    monkeypatch.setattr(an, "fine_sync", _count_and_raise(calls))
+    st = {}
+    assert collect(osu, logs, None, cache, stats=st) == [] and calls == [1]
+    assert (st["flagged"], st["skipped"]) == (1, 0)  # counted once, as could not be synced
+    st = {}
+    assert collect(osu, logs, None, cache, stats=st) == [] and calls == [1]
+    assert st["flagged"] == 1 and st["new"] == 0
+
+
+def test_tosu_sync_failure_is_cached(tmp_path, monkeypatch):
+    import hoveraim.analyze as an
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), replay=False, tosu=True, extra_replays=False)
+    cache = PlayCache(tmp_path / "cache")
+    calls = []
+    monkeypatch.setattr(an, "fine_sync_objects", _count_and_raise(calls))
+    collect(osu, logs, tmp_path / "plays", cache)
+    st = {}
+    collect(osu, logs, tmp_path / "plays", cache, stats=st)
+    assert calls == [1] and st["flagged"] == 1
+
+
+def test_measuring_failure_is_cached(tmp_path, monkeypatch):
+    import hoveraim.progress as pg
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False)
+    cache = PlayCache(tmp_path / "cache")
+    calls = []
+    monkeypatch.setattr(pg, "measure_play", _count_and_raise(calls))
+    st = {}
+    assert collect(osu, logs, None, cache, stats=st) == [] and any("measuring failed" in n for n in st["notes"])
+    st = {}
+    collect(osu, logs, None, cache, stats=st)
+    assert calls == [1] and st["flagged"] == 1

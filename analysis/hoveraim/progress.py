@@ -18,7 +18,8 @@ import numpy as np  # noqa: E402
 
 from .analyze import analyze  # noqa: E402
 from .results import MOD_AUTOPILOT, MOD_RELAX  # noqa: E402
-from .playrecord import PlayCache, PlayRecord, measure_play, play_sources, unsynced_record  # noqa: E402
+from .playrecord import (PlayCache, PlayRecord, measure_play, play_sources, sync_failed_record,  # noqa: E402
+                         unsynced_record)  # noqa: E402
 from .report import CSS, _png  # noqa: E402
 
 NOT_ENOUGH = "Not enough history yet: play on at least two days."
@@ -69,14 +70,18 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
     for p in res.plays:
         try:
             rec = measure_play(p) if p.sync.ok else unsynced_record(p)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001  cached as flagged, so it isn't retried every run
             errors.append(f"{p.name}: measuring failed ({e})")
-            continue
+            rec = unsynced_record(p)
         cache.put(rec, play_sources(p))
         found[rec.key] = rec
         new += rec.ok
+    for d in res.sync_failed:
+        rec = sync_failed_record(d)
+        cache.put(rec, d["sources"])
+        found[rec.key] = rec
     good = sorted((r for r in found.values() if r.ok), key=lambda r: r.start_utc)
-    stats.update(new=int(new), cached=cached, skipped=len(res.skipped) + len(errors),
+    stats.update(new=int(new), cached=cached, skipped=len(res.skipped) - len(res.sync_failed),
                  flagged=sum(1 for r in found.values() if not r.ok), notes=res.skipped + errors)
     return good
 
