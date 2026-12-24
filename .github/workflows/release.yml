@@ -21,6 +21,12 @@ jobs:
         with:
           name: plugin
           path: dist/HoverAim-OTD-plugin-*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-dlls
+          path: |
+            src/HoverAim.Plugin/bin/Release/net8.0/HoverAim.Plugin.dll
+            src/HoverAim.Plugin/bin/Release/net8.0/HoverAim.Core.dll
 
   hoveraim:
     strategy:
@@ -51,10 +57,19 @@ jobs:
     needs: [plugin, hoveraim]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          path: out
+          path: art
           merge-multiple: true
+      - name: Zips per OS (plugin, hoveraim, install scripts)
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          mkdir -p out
+          python3 packaging/release_zip.py --os linux --version "$v" --dlls art --exe art/hoveraim-linux-x64 --out out
+          python3 packaging/release_zip.py --os windows --version "$v" --dlls art --exe art/hoveraim-windows-x64.exe --out out
+          cp art/HoverAim-OTD-plugin-*.zip art/hoveraim-linux-x64 art/hoveraim-windows-x64.exe out/
+          ls -l out
       - name: Release notes with file sizes
         run: |
           {
@@ -64,9 +79,10 @@ jobs:
               printf -- '- `%s` (%s MB)\n' "$(basename "$f")" "$(awk "BEGIN{printf \"%.1f\", $(stat -c %s "$f")/1000000}")"
             done
             echo
-            echo "Install: unzip the plugin into OTD's Plugins/HoverAim folder (see INSTALL.txt inside), restart OTD,"
-            echo "add HoverAim Logger then HoverAim Filter, then run \`hoveraim doctor\`. Needs OpenTabletDriver 0.6.x"
-            echo "(with its .NET 8 runtime) and osu! stable, on Linux or Windows x64."
+            echo "Install: download HoverAim-<version>-windows.zip or -linux.zip, unzip it, and run install.bat"
+            echo "(double-click) or \`sh install.sh\`. Then in OTD enable HoverAim Logger and run \`hoveraim doctor\`."
+            echo "The plugin zip and the bare hoveraim files are there for manual installs (see INSTALL.txt)."
+            echo "Needs OpenTabletDriver 0.6.x (with its .NET 8 runtime) and osu! stable, on Linux or Windows x64."
           } > notes.md
           cat notes.md
       - name: Draft release

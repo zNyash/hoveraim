@@ -24,3 +24,90 @@ jobs:
       - name: pytest
         working-directory: analysis
         run: uv run --python 3.13 pytest -q
+
+  # The release zip's install and uninstall scripts, run for real in a temp profile whose folder names have a space
+  # and non-ASCII letters (like many Windows user names). A stand-in file plays the hoveraim program.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build the plugin
+        run: dotnet build src/HoverAim.Plugin -c Release --nologo
+      - name: Release zip
+        shell: bash
+        run: |
+          os=linux; py=python3
+          if [ "$RUNNER_OS" = Windows ]; then os=windows; py=python; fi
+          echo "stand-in program" > "$RUNNER_TEMP/stand-in"
+          "$py" packaging/release_zip.py --os "$os" --version 0.0.0 --exe "$RUNNER_TEMP/stand-in"
+      - name: Install, reinstall, uninstall (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -eu
+          prof="$RUNNER_TEMP/Jöhn Smïth"
+          unz="$prof/Downloads/Hover Aim"
+          mkdir -p "$unz"
+          unzip -q dist/HoverAim-0.0.0-linux.zip -d "$unz"
+          export HOME="$prof" XDG_CONFIG_HOME= XDG_DATA_HOME= PATH="$prof/.local/bin:$PATH"
+          plug="$HOME/.config/OpenTabletDriver/Plugins/HoverAim"
+          sh "$unz/install.sh"
+          test -f "$plug/HoverAim.Plugin.dll" && test -f "$plug/HoverAim.Core.dll"
+          test -x "$HOME/.local/bin/hoveraim"
+          sh "$unz/install.sh"
+          [ "$(ls "$plug" | wc -l)" -eq 2 ]
+          mkdir -p "$HOME/.local/share/hoveraim/logs" && echo x > "$HOME/.local/share/hoveraim/logs/a.haim"
+          echo n | sh "$unz/uninstall.sh"
+          test ! -e "$plug" && test ! -e "$HOME/.local/bin/hoveraim"
+          test -f "$HOME/.local/share/hoveraim/logs/a.haim"
+          echo y | sh "$unz/uninstall.sh"
+          test ! -e "$HOME/.local/share/hoveraim"
+      - name: Install, reinstall, uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prof = Join-Path $env:RUNNER_TEMP 'Jöhn Smïth'
+          $env:LOCALAPPDATA = Join-Path $prof 'AppData\Local'
+          $env:APPDATA = Join-Path $prof 'AppData\Roaming'
+          $env:HOVERAIM_NO_PAUSE = '1'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
+          $unz = Join-Path $prof 'Downloads\Hover Aim'
+          Expand-Archive -Path dist\HoverAim-0.0.0-windows.zip -DestinationPath $unz
+          $plug = Join-Path $env:LOCALAPPDATA 'OpenTabletDriver\Plugins\HoverAim'
+          $app = Join-Path $env:LOCALAPPDATA 'HoverAim'
+          $exe = Join-Path $app 'hoveraim.exe'
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\HoverAim.lnk'
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" } else { Write-Host "ok: $what" } }
+          function PathCount {
+            $raw = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            @([string]$raw -split ';' | Where-Object { $_.TrimEnd('\') -ieq $app }).Count
+          }
+          & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'install exit code'
+          Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Plugin.dll')) 'plugin dll'
+          Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Core.dll')) 'core dll'
+          Check (Test-Path -LiteralPath $exe) 'hoveraim.exe'
+          Check (Test-Path -LiteralPath $lnk) 'Start menu shortcut'
+          Check ((New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -ieq $exe) 'shortcut target'
+          Check ((PathCount) -eq 1) 'one PATH entry'
+          & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'reinstall exit code'
+          Check ((PathCount) -eq 1) 'still one PATH entry after reinstall'
+          Check (@(Get-ChildItem -LiteralPath $plug).Count -eq 2) 'no extra plugin files'
+          New-Item -ItemType Directory -Force -Path (Join-Path $app 'logs') | Out-Null
+          Set-Content -LiteralPath (Join-Path $app 'logs\a.haim') -Value 'x'
+          'n' | & (Join-Path $unz 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'uninstall exit code'
+          Check (-not (Test-Path -LiteralPath $plug)) 'plugin removed'
+          Check (-not (Test-Path -LiteralPath $exe)) 'hoveraim.exe removed'
+          Check (-not (Test-Path -LiteralPath $lnk)) 'shortcut removed'
+          Check ((PathCount) -eq 0) 'PATH entry removed'
+          Check (Test-Path -LiteralPath (Join-Path $app 'logs\a.haim')) 'data kept on n'
+          & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'install again'
+          'y' | & (Join-Path $unz 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'uninstall with y'
+          Check (-not (Test-Path -LiteralPath $app)) 'data deleted on y'
