@@ -166,6 +166,7 @@ SLIDERS = [("ShakeSmoothingHz", "Shake smoothing (Hz)"), ("SpeedRelease", "Speed
 METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Sideways shake left in streams (mm)"),
            ("stream_wobble_mm", "Fast sideways wobble in streams (mm)"), ("stream_shape_mm", "Stream notes rounded off (mm)"),
            ("lag_fast_ms", "Added lag, fast moves (ms)"), ("lag_slow_ms", "Added lag, slow moves (ms)"),
+           ("lag_decel_ms", "Added lag as jumps slow down (ms)"),
            ("stop_error_osupx", "Stop distance from circle centre (osu!px)")]
 
 

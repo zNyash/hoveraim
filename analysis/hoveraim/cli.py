@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 PRESET_ROWS = [("ShakeSmoothingHz", "Shake smoothing (Hz)", "{:.1f}"), ("SpeedRelease", "Speed release", "{:.2f}"),
                ("BrakingWeight", "Braking weight", "{:.2f}"), ("StreamSteadiness", "Stream steadiness", "{:.2f}")]
 METRIC_ROWS = [("lag_fast_ms", "Added lag, fast (ms)", "{:.1f}"), ("lag_slow_ms", "Added lag, slow (ms)", "{:.1f}"),
+               ("lag_decel_ms", "Added lag, jump end (ms)", "{:.1f}"),
                ("jitter_hold_mm", "Shake on circles (mm)", "{:.4f}"),
                ("stream_wobble_mm", "Stream wobble (mm)", "{:.4f}"),
                ("stop_error_osupx", "Stop distance (osu!px)", "{:.2f}")]

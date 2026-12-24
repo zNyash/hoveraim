@@ -44,7 +44,7 @@ def test_presets_respect_their_budgets():
     assert set(res) == set(PRESETS)
     hz = {name: res[name][0]["ShakeSmoothingHz"] for name in PRESETS}
     assert hz["stable"] < hz["balanced"] < hz["responsive"]
-    for name, (fast, slow) in PRESETS.items():
+    for name, (fast, slow, *_) in PRESETS.items():
         m = res[name][1]
         assert m["lag_fast_ms"] <= fast and m["lag_slow_ms"] <= slow
 
@@ -187,7 +187,7 @@ def test_presets_go_as_heavy_as_their_lag_budget_allows():
     assert SEARCH["ShakeSmoothingHz"][1] >= 20 and SEARCH["SpeedRelease"][1] >= 3
     res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_heavier_is_steadier)
     heavy = {}
-    for name, (fast, slow) in PRESETS.items():
+    for name, (fast, slow, *_) in PRESETS.items():
         params, m = res[name]
         assert params is not None, name
         assert m["lag_fast_ms"] <= fast and m["lag_slow_ms"] <= slow
@@ -205,3 +205,45 @@ def test_unmeasured_lag_counts_as_over_budget():
     assert np.isfinite(objective(ok))
     assert objective(dict(ok, lag_fast_ms=float("nan"))) == np.inf
     assert objective(dict(ok, lag_slow_ms=float("nan"))) == np.inf
+
+
+def test_presets_budget_end_of_jump_lag():
+    from hoveraim.fit import LAG_KEYS, objective
+    assert LAG_KEYS == ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms")
+    assert {n: b[2] for n, b in PRESETS.items()} == {"responsive": 2.0, "balanced": 5.0, "stable": 10.0}
+    m = {"jitter_hold_mm": 1.0, "lag_fast_ms": 0.5, "lag_slow_ms": 1.0, "lag_decel_ms": 3.0}
+    assert objective(m, PRESETS["responsive"]) == np.inf
+    assert np.isfinite(objective(m, PRESETS["balanced"]))
+
+
+def _braking_helps(params):
+    """Braking steadies the stop and costs lag only at the end of a jump."""
+    hz, sr, bw = params["ShakeSmoothingHz"], params["SpeedRelease"], params["BrakingWeight"]
+    heavy = 1.0 / hz + 0.2 / (sr + 0.5)
+    steady = 1 + 5 * heavy + bw
+    return {"stream_wobble_mm": 0.01 / steady, "jitter_hold_mm": 0.004 / steady, "stop_error_osupx": 8.0,
+            "lag_fast_ms": 6.0 * heavy, "lag_slow_ms": 24.0 * heavy, "lag_decel_ms": 6.0 * heavy + 2.5 * bw}
+
+
+def test_braking_is_held_back_by_the_end_of_jump_budget():
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_braking_helps)
+    bw = {n: res[n][0]["BrakingWeight"] for n in PRESETS}
+    for name, budget in PRESETS.items():
+        assert res[name][1]["lag_decel_ms"] <= budget[2]
+    assert bw["responsive"] < 1.0 and bw["responsive"] <= bw["balanced"] <= bw["stable"]
+
+
+def test_lag_decel_measures_the_slowing_down_part_of_jumps():
+    from hoveraim.fit import _fast_mask, _raw_motion, lag_decel_ms, lag_fast_ms
+    t = np.arange(0, 2.0, 0.001)
+    # a jump: speeds up, then slows down to a stop at 120 mm
+    x = 120 * (1 - np.cos(np.pi * np.clip(t - 0.5, 0, 0.3) / 0.3)) / 2
+    raw_t = t[::7]
+    raw = np.column_stack([x[::7], np.zeros(len(raw_t))])
+    late = np.column_stack([np.interp(t - 0.006, t, x), np.zeros(len(t))])  # the output trails by 6 ms
+    assert lag_decel_ms(t, late, raw_t, raw, 150.0) == pytest.approx(6.0, abs=1.0)
+    assert lag_fast_ms(t, late, raw_t, raw, 150.0) == pytest.approx(6.0, abs=1.0)
+    pos, vel, sp, acc = _raw_motion(t, raw_t, raw)
+    from hoveraim.fit import _decel_mask
+    assert not (_decel_mask(sp, acc, 150.0) & _fast_mask(sp, acc, 150.0)).any()
+    assert ((_decel_mask(sp, acc, 150.0) | _fast_mask(sp, acc, 150.0)) == (sp > 150.0)).all()

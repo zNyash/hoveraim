@@ -33,12 +33,13 @@ SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has s
     "BrakingWeight": (0.0, 4.0),
     "StreamSteadiness": (0.0, 0.9),
 }
-# Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves).
-# The budget alone decides how heavy a preset may go: within it, the steadiest setting wins.
-PRESETS: dict[str, tuple[float, float]] = {
-    "responsive": (1.0, 4.0),
-    "balanced": (2.5, 8.0),
-    "stable": (5.0, 15.0),
+# Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves, end of jumps).
+# The budget alone decides how heavy a preset may go: within it, the steadiest setting wins. The end-of-jump
+# limit is what keeps braking in check: braking only adds lag while a jump slows down.
+PRESETS: dict[str, tuple[float, float, float]] = {
+    "responsive": (1.0, 4.0, 2.0),
+    "balanced": (2.5, 8.0, 5.0),
+    "stable": (5.0, 15.0, 10.0),
 }
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
@@ -47,7 +48,7 @@ STOP_SPEED_WINDOW_S = 0.020
 # measured against it too: each steadiness measure is scored as a fraction of what it is with smoothing off.
 PASSTHROUGH = {"ShakeSmoothingHz": 10000.0, "SpeedRelease": 0.0, "BrakingWeight": 0.0, "StreamSteadiness": 0.0,
                "PredictionEnabled": False, "PredictionMs": 0.0}
-LAG_KEYS = ("lag_fast_ms", "lag_slow_ms")
+LAG_KEYS = ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms")  # in the order of a PRESETS budget
 # What the fit makes as small as it can: wobble in streams, shake on circles, how far from the centre you stop.
 STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
@@ -137,6 +138,11 @@ def _fast_mask(sp, acc, min_speed):
     return (sp > min_speed) & (acc >= -RISING_TOL_MM_S2)
 
 
+def _decel_mask(sp, acc, min_speed):
+    """Jump speeds while slowing down: the part of a jump _fast_mask leaves out, where braking acts."""
+    return (sp > min_speed) & ~(acc >= -RISING_TOL_MM_S2)
+
+
 def _slow_mask(t, sp):
     band = (sp > SLOW_BAND[0]) & (sp <= SLOW_BAND[1])
     keep = np.zeros(len(t), bool)
@@ -158,6 +164,12 @@ def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
     """Added lag at jump speeds while speeding up or steady (braking adds weight on purpose, so it is left out)."""
     pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
     return _lag(pos, vel, sp, sim_mm, _fast_mask(sp, acc, min_speed))
+
+
+def lag_decel_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
+    """Added lag at jump speeds while slowing down: how far behind the cursor is as a jump ends."""
+    pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
+    return _lag(pos, vel, sp, sim_mm, _decel_mask(sp, acc, min_speed))
 
 
 def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
@@ -194,6 +206,7 @@ class _Grid:
     wobble: object
     lag_fast: object
     lag_slow: object
+    lag_decel: object
     shape: object
     stop_windows: object
 
@@ -243,6 +256,7 @@ class PlayPre:
         return _Grid(t.copy(), hold, stream, song_ms, wobble_grid(t, stream),
                      _lag_prep(pos, vel, sp, _fast_mask(sp, acc, self.fast_cut)),
                      _lag_prep(pos, vel, sp, _slow_mask(t, sp)),
+                     _lag_prep(pos, vel, sp, _decel_mask(sp, acc, self.fast_cut)),
                      self._shape_prep(t), _stop_windows(song_ms, self.jump_ms))
 
     def _shape_prep(self, t):
@@ -281,6 +295,7 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | N
         "stream_shape_mm": _shape_on(g.shape, t, mm),
         "lag_fast_ms": _lag_on(g.lag_fast, mm),
         "lag_slow_ms": _lag_on(g.lag_slow, mm),
+        "lag_decel_ms": _lag_on(g.lag_decel, mm),
         "stop_error_osupx": float(np.nanmedian(errs)) if np.isfinite(errs).any() else float("nan"),
     }
 
@@ -520,7 +535,7 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int
 
 # ---------- fitting ----------
 
-def objective(m: Metrics, budget: tuple[float, float] = PRESETS["balanced"]) -> float:
+def objective(m: Metrics, budget: tuple[float, ...] = PRESETS["balanced"]) -> float:
     """Steadiness only, lower is better; inf over the lag budget. Each of STEADY_KEYS counts as a fraction of
     its value with smoothing off (off_* keys), so a 0.2 mm wobble and a 10 osu!px stop distance weigh the
     same. Lag only decides what is allowed (budget: one limit per LAG_KEYS entry; a lag that could not be
