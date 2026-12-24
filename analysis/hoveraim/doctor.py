@@ -65,6 +65,17 @@ def _enabled_in(data, path: str) -> tuple[list[str], bool]:
     return on, present
 
 
+def _check_filter(data) -> Check:
+    """HoverAim Filter is optional until the first fit: off is a warning, not a failure."""
+    c = _check_enabled(data, FILTER_PATH, "Filter enabled", "HoverAim Filter", "")
+    if c.ok:
+        return c
+    on, present = _enabled_in(data, FILTER_PATH) if data is not None else ([], False)
+    what = "is off" if present else "is not added"
+    return Check("Filter enabled", None, f"HoverAim Filter {what}: fine until your first hoveraim fit, then enable it "
+                                         "in OTD (Filters), type a preset's values, Save and Apply")
+
+
 def _check_enabled(data, path: str, label: str, plugin_name: str, extra: str) -> Check:
     if data is None:
         return Check(label, False, f"can't tell without OTD settings: in OTD, Filters, enable {plugin_name}{extra}")
@@ -202,7 +213,7 @@ def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = N
         _safe("Plugin installed", _check_plugin, Path(plugin_dir)),
         _safe("Logger enabled", _check_enabled, data, LOGGER_PATH, "Logger enabled", "HoverAim Logger",
               " (it must be on: tuning reads its logs)"),
-        _safe("Filter enabled", _check_enabled, data, FILTER_PATH, "Filter enabled", "HoverAim Filter", ""),
+        _safe("Filter enabled", _check_filter, data),
         _safe("osu! folder", _check_osu, osu_candidates, env, platform),
         _safe("osu! resolution", _check_resolution, osu_candidates, env, platform),
         _safe("Simulator runs", _check_sim, sim),

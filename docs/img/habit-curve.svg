@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 380" width="720" height="380" role="img" aria-label="Habit correction: an example braking curve by jump length">
+<title>Habit correction: an example braking curve by jump length</title>
+<style>
+  text { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; }
+  .mut { fill: #59636e; }
+  .t { font-size: 17px; font-weight: 600; }
+  .s { font-size: 13px; }
+  .xs { font-size: 12px; }
+  .axis { stroke: #8c959f; stroke-width: 1; fill: none; }
+  .grid { stroke: #d8dee4; stroke-width: 1; fill: none; }
+  .raw { stroke: #cf222e; stroke-width: 1.6; fill: none; }
+  .out { stroke: #0969da; stroke-width: 2.4; fill: none; }
+  .alt { stroke: #8250df; stroke-width: 2; fill: none; stroke-dasharray: 6 4; }
+  .faint { stroke: #8c959f; stroke-width: 1.4; fill: none; stroke-dasharray: 4 4; }
+  .rawf { fill: #cf222e; } .outf { fill: #0969da; } .altf { fill: #8250df; } .axf { fill: #8c959f; }
+  .ring { stroke: #8c959f; stroke-width: 1.5; fill: none; }
+  .band { fill: #2da44e; fill-opacity: 0.12; }
+  .bandl { stroke: #2da44e; stroke-width: 1; fill: none; stroke-dasharray: 3 3; }
+  .rawt { fill: #cf222e; } .outt { fill: #0969da; } .altt { fill: #8250df; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e6edf3; }
+    .mut { fill: #9198a1; }
+    .axis { stroke: #6e7681; }
+    .grid { stroke: #30363d; }
+    .raw { stroke: #ff7b72; } .rawf, .rawt { fill: #ff7b72; }
+    .out { stroke: #58a6ff; } .outf, .outt { fill: #58a6ff; }
+    .alt { stroke: #bc8cff; } .altf, .altt { fill: #bc8cff; }
+    .faint, .ring { stroke: #6e7681; } .axf { fill: #6e7681; }
+    .band { fill: #3fb950; fill-opacity: 0.15; } .bandl { stroke: #3fb950; }
+  }
+</style>
+<text x="20.0" y="30.0" class="t" text-anchor="start">Habit correction: braking that follows your own jumps</text>
+<text x="20.0" y="52.0" class="s mut" text-anchor="start">hoveraim fit measures, for each jump length, whether you tend to overshoot or stop short.</text>
+<path class="grid" d="M80,300.0 L640,300.0"/>
+<text x="72.0" y="304.0" class="xs mut" text-anchor="end">×0.5</text>
+<path class="grid" d="M80,226.7 L640,226.7"/>
+<text x="72.0" y="230.7" class="xs mut" text-anchor="end">×1</text>
+<path class="grid" d="M80,153.3 L640,153.3"/>
+<text x="72.0" y="157.3" class="xs mut" text-anchor="end">×1.5</text>
+<path class="grid" d="M80,80.0 L640,80.0"/>
+<text x="72.0" y="84.0" class="xs mut" text-anchor="end">×2</text>
+<text x="80.0" y="318.0" class="xs mut" text-anchor="middle">0</text>
+<text x="187.7" y="318.0" class="xs mut" text-anchor="middle">50</text>
+<text x="295.4" y="318.0" class="xs mut" text-anchor="middle">100</text>
+<text x="403.1" y="318.0" class="xs mut" text-anchor="middle">150</text>
+<text x="510.8" y="318.0" class="xs mut" text-anchor="middle">200</text>
+<text x="618.5" y="318.0" class="xs mut" text-anchor="middle">250</text>
+<path class="axis" d="M80,80 L80,300 L640,300"/>
+<text x="360.0" y="334.0" class="xs mut" text-anchor="middle">how far your hand moves in the jump (mm)</text>
+<text x="30.0" y="190.0" class="xs mut" text-anchor="middle" transform="rotate(-90 30 190.0)">braking</text>
+<path class="faint" d="M80,226.7 L640,226.7"/>
+<text x="640.0" y="242.7" class="xs mut" text-anchor="end">×1 = Braking weight as set</text>
+<path class="out" d="M80.0,248.7 L106.9,248.7 L160.8,226.7 L241.5,175.3 L618.5,138.7 L640.0,138.7"/>
+<circle class="outf" cx="106.9" cy="248.7" r="4.5"/>
+<circle class="outf" cx="160.8" cy="226.7" r="4.5"/>
+<circle class="outf" cx="241.5" cy="175.3" r="4.5"/>
+<circle class="outf" cx="618.5" cy="138.7" r="4.5"/>
+<text x="110.9" y="270.7" class="xs mut" text-anchor="start">short jumps: you stop short,</text>
+<text x="110.9" y="286.7" class="xs mut" text-anchor="start">so a little less braking</text>
+<text x="614.5" y="110.7" class="xs mut" text-anchor="end">long jumps: you overshoot,</text>
+<text x="614.5" y="126.7" class="xs mut" text-anchor="end">so more braking</text>
+<text x="20.0" y="360.0" class="xs mut" text-anchor="start">An example. hoveraim fit saves yours; Habit correction sets how much of it is used (0 = none, 1 = all).</text>
+</svg>

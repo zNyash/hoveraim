@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 410" width="720" height="410" role="img" aria-label="Speed release: smoothing cutoff rises with pen speed">
+<title>Speed release: smoothing cutoff rises with pen speed</title>
+<style>
+  text { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; }
+  .mut { fill: #59636e; }
+  .t { font-size: 17px; font-weight: 600; }
+  .s { font-size: 13px; }
+  .xs { font-size: 12px; }
+  .axis { stroke: #8c959f; stroke-width: 1; fill: none; }
+  .grid { stroke: #d8dee4; stroke-width: 1; fill: none; }
+  .raw { stroke: #cf222e; stroke-width: 1.6; fill: none; }
+  .out { stroke: #0969da; stroke-width: 2.4; fill: none; }
+  .alt { stroke: #8250df; stroke-width: 2; fill: none; stroke-dasharray: 6 4; }
+  .faint { stroke: #8c959f; stroke-width: 1.4; fill: none; stroke-dasharray: 4 4; }
+  .rawf { fill: #cf222e; } .outf { fill: #0969da; } .altf { fill: #8250df; } .axf { fill: #8c959f; }
+  .ring { stroke: #8c959f; stroke-width: 1.5; fill: none; }
+  .band { fill: #2da44e; fill-opacity: 0.12; }
+  .bandl { stroke: #2da44e; stroke-width: 1; fill: none; stroke-dasharray: 3 3; }
+  .rawt { fill: #cf222e; } .outt { fill: #0969da; } .altt { fill: #8250df; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e6edf3; }
+    .mut { fill: #9198a1; }
+    .axis { stroke: #6e7681; }
+    .grid { stroke: #30363d; }
+    .raw { stroke: #ff7b72; } .rawf, .rawt { fill: #ff7b72; }
+    .out { stroke: #58a6ff; } .outf, .outt { fill: #58a6ff; }
+    .alt { stroke: #bc8cff; } .altf, .altt { fill: #bc8cff; }
+    .faint, .ring { stroke: #6e7681; } .axf { fill: #6e7681; }
+    .band { fill: #3fb950; fill-opacity: 0.15; } .bandl { stroke: #3fb950; }
+  }
+</style>
+<text x="20.0" y="30.0" class="t" text-anchor="start">Speed release: smoothing gets out of the way as you speed up</text>
+<text x="20.0" y="52.0" class="s mut" text-anchor="start">cutoff = Shake smoothing + Speed release × pen speed (here 6 Hz and 0.2). Higher cutoff = less lag.</text>
+<text x="20.0" y="70.0" class="s mut" text-anchor="start">Higher Speed release: steeper line, freer fast moves. Lower: flatter, heavier fast moves.</text>
+<path class="grid" d="M80,305.1 L640,305.1"/>
+<text x="72.0" y="309.1" class="xs mut" text-anchor="end">10</text>
+<path class="grid" d="M80,270.3 L640,270.3"/>
+<text x="72.0" y="274.3" class="xs mut" text-anchor="end">20</text>
+<path class="grid" d="M80,235.4 L640,235.4"/>
+<text x="72.0" y="239.4" class="xs mut" text-anchor="end">30</text>
+<path class="grid" d="M80,200.6 L640,200.6"/>
+<text x="72.0" y="204.6" class="xs mut" text-anchor="end">40</text>
+<path class="grid" d="M80,165.7 L640,165.7"/>
+<text x="72.0" y="169.7" class="xs mut" text-anchor="end">50</text>
+<path class="grid" d="M80,130.9 L640,130.9"/>
+<text x="72.0" y="134.9" class="xs mut" text-anchor="end">60</text>
+<text x="80.0" y="358.0" class="xs mut" text-anchor="middle">0</text>
+<text x="173.3" y="358.0" class="xs mut" text-anchor="middle">50</text>
+<text x="266.7" y="358.0" class="xs mut" text-anchor="middle">100</text>
+<text x="360.0" y="358.0" class="xs mut" text-anchor="middle">150</text>
+<text x="453.3" y="358.0" class="xs mut" text-anchor="middle">200</text>
+<text x="546.7" y="358.0" class="xs mut" text-anchor="middle">250</text>
+<text x="640.0" y="358.0" class="xs mut" text-anchor="middle">300</text>
+<path class="axis" d="M80,96 L80,340 L640,340"/>
+<text x="360.0" y="374.0" class="xs mut" text-anchor="middle">pen speed (mm per second)</text>
+<text x="36.0" y="218.0" class="xs mut" text-anchor="middle" transform="rotate(-90 36 218.0)">smoothing cutoff (Hz)</text>
+<path class="out" d="M80.0,319.1 L640.0,109.9"/>
+<circle cx="89.3" cy="315.6" r="5" class="outf"/>
+<path class="axis" d="M89.3,308.6 L89.3,275.6"/>
+<text x="89.3" y="253.6" class="s" text-anchor="start" font-weight="600">hold</text>
+<text x="89.3" y="269.6" class="xs mut" text-anchor="start">7 Hz ≈ 23 ms</text>
+<circle cx="154.7" cy="291.2" r="5" class="outf"/>
+<text x="166.7" y="311.2" class="s" text-anchor="start" font-weight="600">slow slider</text>
+<text x="166.7" y="327.2" class="xs mut" text-anchor="start">14 Hz ≈ 11 ms</text>
+<circle cx="304.0" cy="235.4" r="5" class="outf"/>
+<text x="316.0" y="255.4" class="s" text-anchor="start" font-weight="600">stream</text>
+<text x="316.0" y="271.4" class="xs mut" text-anchor="start">30 Hz ≈ 5 ms</text>
+<circle cx="546.7" cy="144.8" r="5" class="outf"/>
+<text x="558.7" y="164.8" class="s" text-anchor="start" font-weight="600">jump</text>
+<text x="558.7" y="180.8" class="xs mut" text-anchor="start">56 Hz ≈ 3 ms</text>
+<text x="640.0" y="398.0" class="xs mut" text-anchor="end">ms = roughly how far behind your pen the cursor runs at that speed</text>
+</svg>

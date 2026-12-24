@@ -26,34 +26,34 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     public TabletReference? TabletReference { get; set; }
 
     [Property("Shake smoothing"), Unit("Hz"), DefaultPropertyValue(6.0f),
-     ToolTip("How heavy the aim is when barely moving. Lower = heavier.")]
+     ToolTip("How heavy the cursor feels when you're barely moving. Lower is heavier and steadier but adds lag; higher is lighter and more raw. Hz is the cutoff for the smoothing: movement that wobbles faster than this many times per second gets smoothed out.")]
     public float ShakeSmoothingHz { get; set; }
 
     [Property("Speed release"), Unit("Hz per mm/s"), DefaultPropertyValue(0.2f),
-     ToolTip("How fast smoothing gets out of the way as you speed up. Higher = freer fast movement.")]
+     ToolTip("How fast smoothing gets out of the way as you speed up. Higher = freer fast movement; lower = heavier fast movement. Cutoff = Shake smoothing + this x pen speed (mm/s).")]
     public float SpeedRelease { get; set; }
 
     [Property("Braking weight"), DefaultPropertyValue(0f),
-     ToolTip("Extra heaviness while you slow down, so stopping on a circle is easier. 0 = off.")]
+     ToolTip("Extra weight while you slow down at the end of a jump, so the cursor slides past the circle less. Costs a little lag at the end of jumps. 0 = off.")]
     public float BrakingWeight { get; set; }
 
     [Property("Stream steadiness"), DefaultPropertyValue(0f),
-     ToolTip("0..1. Extra sideways stability during streams and spaced streams. Positions along the stream are kept.")]
+     ToolTip("0..1. Extra sideways stability when your pen moves in a stream-like way (quick back-and-forth, or steady even-speed motion). Judged only from your own pen movement; it never reads the game. Positions along your movement are kept, so rhythm and spacing don't change. 0 = off.")]
     public float StreamSteadiness { get; set; }
 
     [Property("Habit correction"), DefaultPropertyValue(0f),
-     ToolTip("0..1. Shapes braking with the curve `hoveraim fit` saves to params.json in the HoverAim data folder. Needs Braking weight above 0. 0 = off.")]
+     ToolTip("0..1. Makes braking follow your own habits: hoveraim fit measures whether you overshoot or stop short on jumps of each length and saves that curve. This sets how much of it is used. Needs Braking weight above 0. 0 = off.")]
     public float HabitStrength { get; set; }
 
     [BooleanProperty("Prediction", ""), DefaultPropertyValue(false),
-     ToolTip("Hide the remaining smoothing delay by predicting a few ms ahead from your own pen motion.")]
+     ToolTip("Looks a few ms ahead along your own movement, to hide the lag smoothing adds. Too much makes the cursor run past where you stop.")]
     public bool PredictionEnabled { get; set; }
 
-    [Property("Prediction (ms)"), Unit("ms"), DefaultPropertyValue(0f), ToolTip("0..10 ms. Used only when Prediction is on.")]
+    [Property("Prediction (ms)"), Unit("ms"), DefaultPropertyValue(0f), ToolTip("How far ahead Prediction looks, 0..10 ms. Used only when Prediction is on.")]
     public float PredictionMs { get; set; }
 
     [BooleanProperty("Log filtered output", ""), DefaultPropertyValue(true),
-     ToolTip("Adds the filter's output to the HoverAim Logger session file (for tuning).")]
+     ToolTip("Also writes what the filter sent to the cursor into the HoverAim log, so hoveraim can compare it with your raw pen. Leave it on.")]
     public bool LogFilteredOutput { get; set; }
 
     private FilterParams Params()

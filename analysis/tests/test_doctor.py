@@ -75,7 +75,7 @@ def test_everything_in_place_passes(tmp_path):
 def test_each_check_fails_on_its_own(tmp_path):
     c = _by_name(run_checks(**_setup(tmp_path / "a", settings=None)))
     assert c["OTD settings"].ok is False and "settings.json" in c["OTD settings"].detail
-    assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is False
+    assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is None
 
     c = _by_name(run_checks(**_setup(tmp_path / "b", settings=ALL_ON, dlls=False)))
     assert c["Plugin installed"].ok is False and "HoverAim.Plugin.dll" in c["Plugin installed"].detail
@@ -84,7 +84,9 @@ def test_each_check_fails_on_its_own(tmp_path):
     assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is True
 
     c = _by_name(run_checks(**_setup(tmp_path / "d", settings=_settings([(LOGGER, True)]))))
-    assert c["Logger enabled"].ok is True and c["Filter enabled"].ok is False
+    # the Filter is optional until the first fit: a warning, not a failure
+    assert c["Logger enabled"].ok is True and c["Filter enabled"].ok is None
+    assert "first hoveraim fit" in c["Filter enabled"].detail
 
     c = _by_name(run_checks(**_setup(tmp_path / "e", settings=ALL_ON, osu=False)))
     assert c["osu! folder"].ok is False and "--osu" in c["osu! folder"].detail
@@ -121,7 +123,7 @@ def test_nothing_installed_at_all_every_check_runs(tmp_path):
                             tosu_candidates=[], tosu_running=lambda: False)
         assert [c.name for c in checks] == NAMES
         assert all(isinstance(c, Check) for c in checks)
-        assert [c.ok for c in checks] == [False] * 5 + [None] + [False] * 2 + [True] + [None]
+        assert [c.ok for c in checks] == [False] * 3 + [None, False, None] + [False] * 2 + [True] + [None]
         assert all(c.detail for c in checks)
 
 
