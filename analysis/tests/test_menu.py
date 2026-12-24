@@ -183,4 +183,4 @@ def test_version_flag(capsys):
 
 def test_version_matches_pyproject():
     text = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-    assert re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1) == hoveraim.__version__ == "0.1.4"
+    assert re.search(r'^version\s*=\s*"([^"]+)"', text, re.M).group(1) == hoveraim.__version__
