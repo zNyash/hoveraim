@@ -282,3 +282,11 @@ def test_report_says_stop_distance_barely_moves():
     from hoveraim.report import presets_section
     html = presets_section({}, _presets(), [{"TravelMm": 10.0, "Multiplier": 1.0}], "p.json")
     assert "barely moves" in html and "jump ends" in html
+
+
+def test_preset_table_labels_leave_a_gap_before_the_values():
+    from hoveraim.cli import METRIC_ROWS, PRESET_ROWS, format_presets
+    assert all(len(label) < 24 for _, label, _ in PRESET_ROWS + METRIC_ROWS)
+    for line in format_presets(_presets()).splitlines()[1:]:
+        if line.strip():
+            assert "  " in line.rstrip()  # label and first value never run together
