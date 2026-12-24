@@ -232,7 +232,8 @@ def test_threads_default_is_half_and_bad_values_are_refused(tmp_path, monkeypatc
     with pytest.raises(SystemExit):
         cli.main(["analyze", "--threads", "lots"])
     assert "full, half, quarter or a number" in capsys.readouterr().err
-    assert cli.main(["analyze", "--out", str(tmp_path / "r.html")]) == 0
+    osu = tmp_path / "osu"; osu.mkdir(); (osu / "osu!.db").write_bytes(b"")
+    assert cli.main(["analyze", "--osu", str(osu), "--out", str(tmp_path / "r.html")]) == 0
     assert seen["t"] == threads_from("half")
 
 

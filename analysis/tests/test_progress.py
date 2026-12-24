@@ -295,6 +295,7 @@ def test_cli_progress_threads(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pr, "write_progress", lambda recs, out: out)
     k = dict(new=0, cached=0, flagged=0, skipped=0)
     monkeypatch.setattr(pr, "collect", lambda *a, stats, threads, **kw: (stats.update(k), seen.setdefault("t", threads), [])[2])
-    assert cli.main(["progress", "--threads", "quarter", "--out", str(tmp_path / "p.html"),
+    osu = tmp_path / "osu"; osu.mkdir(); (osu / "osu!.db").write_bytes(b"")
+    assert cli.main(["progress", "--osu", str(osu), "--threads", "quarter", "--out", str(tmp_path / "p.html"),
                      "--cache", str(tmp_path / "c")]) == 0
     assert seen["t"] == threads_from("quarter")
