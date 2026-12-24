@@ -265,3 +265,29 @@ def test_shake_with_shared_parts_matches_reference():
     parts = metrics.shake_parts(log)
     for sy in (s, sync_mod.PlaySync(None, None, s.start_wall, 1.0, s.offset_s + 0.4, 0.0, s.pf, 0.0, True)):
         assert metrics.shake(log, sy, bm, parts) == ref.shake(log, sy, bm)
+
+
+def _fake_sim(tmp_path, body):
+    import sys
+    p = tmp_path / "fakesim"
+    p.write_text(f"#!{sys.executable}\nimport sys, time\n{body}\n")
+    p.chmod(0o755)
+    return p
+
+
+@pytest.mark.parametrize("body, says, not_says", [
+    ("sys.stdin.readline(); time.sleep(30)", "no answer in 1 s", "rebuild"),
+    ("sys.stdin.readline(); sys.exit(3)", "exited with code 3", "rebuild"),
+    ("print('usage: hoveraim-sim ...', file=sys.stderr); sys.exit(2)", "rebuild", None),
+    ("sys.stdin.readline(); print('error file not found', flush=True); time.sleep(30)", "file not found", "rebuild"),
+])
+def test_sim_server_errors_say_what_happened(tmp_path, body, says, not_says):
+    import time
+    srv = fit_mod.SimServer(_fake_sim(tmp_path, body), tmp_path, timeout_s=1.0)
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError) as e:
+        srv.run(tmp_path / "x.haim", {}, 0.0, 1.0)
+    assert time.monotonic() - t0 < 10
+    assert says in str(e.value) and (not_says is None or not_says not in str(e.value))
+    srv.close()
+    assert srv.proc.poll() is not None  # never left running

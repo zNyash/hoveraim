@@ -336,31 +336,68 @@ def run_sim(sim_path: Path, log_path: Path, params: dict, t_from: float, t_to: f
     return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
 
 
+def _sim_child_setup() -> None:
+    """In the simulator process before it starts: low priority, and on Linux it dies with the process that
+    started it, so an interrupted fit never leaves simulators behind."""
+    lower_priority()
+    try:
+        import ctypes
+        import signal
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
+    except Exception:  # noqa: BLE001  not Linux: closing stdin still ends it
+        pass
+
+
 def _sim_preexec():
-    return lower_priority if os.name == "posix" else None
+    return _sim_child_setup if os.name == "posix" else None
+
+
+SIM_TIMEOUT_S = 120.0
+REBUILD = "rebuild it: dotnet build src/HoverAim.Sim -c Release"
 
 
 class SimServer:
     """A long-running `HoverAim.Sim --serve` at low priority: reads each log once, runs many parameter sets."""
 
-    def __init__(self, sim_path: Path, out_dir: Path):
+    def __init__(self, sim_path: Path, out_dir: Path, timeout_s: float = SIM_TIMEOUT_S):
         self.out_dir = Path(out_dir)
+        self.timeout_s = timeout_s
         self.n = 0
         # a bigger first GC generation: the filter allocates a little per report, so fewer, cheaper collections
         env = dict(os.environ, DOTNET_GCgen0size=os.environ.get("DOTNET_GCgen0size", "0x4000000"))
         self.proc = subprocess.Popen([str(sim_path), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      text=True, bufsize=1, preexec_fn=_sim_preexec(), env=env)
 
+    def _reply(self, log_path: Path) -> str:
+        import select
+        try:
+            ready, _, _ = select.select([self.proc.stdout], [], [], self.timeout_s)
+        except (OSError, ValueError):  # no select on pipes here: wait without a limit
+            ready = [self.proc.stdout]
+        if not ready:
+            self.proc.kill()
+            self.proc.wait()
+            raise RuntimeError(f"HoverAim.Sim gave no answer in {self.timeout_s:g} s on {log_path}; stopped it")
+        reply = self.proc.stdout.readline().strip()
+        if reply:
+            return reply
+        code = self.proc.wait(timeout=10)
+        if code == 2:  # its usage error: a simulator from before --serve
+            raise RuntimeError(f"HoverAim.Sim does not know --serve (built before it?): {REBUILD}")
+        raise RuntimeError(f"HoverAim.Sim exited with code {code} while running {log_path}")
+
     def run(self, log_path: Path, params: dict, t_from: float, t_to: float) -> tuple[np.ndarray, np.ndarray]:
         self.n += 1
         out = self.out_dir / f"sim-{os.getpid()}-{self.n}.bin"
         req = {"log": str(log_path), "params": params, "from": float(t_from), "to": float(t_to), "out": str(out)}
-        self.proc.stdin.write(json.dumps(req) + "\n")
-        self.proc.stdin.flush()
-        reply = self.proc.stdout.readline().strip()
+        try:
+            self.proc.stdin.write(json.dumps(req) + "\n")
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError):
+            pass  # it has exited: _reply says how
+        reply = self._reply(log_path)
         if not reply.startswith("ok"):
-            why = reply or "it exited (built before --serve? rebuild: dotnet build src/HoverAim.Sim -c Release)"
-            raise RuntimeError(f"HoverAim.Sim failed on {log_path}: {why}")
+            raise RuntimeError(f"HoverAim.Sim could not run {log_path}: {reply.removeprefix('error ').strip()}")
         a = np.fromfile(out, dtype=SIM_DTYPE)
         out.unlink()
         return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
@@ -369,9 +406,10 @@ class SimServer:
         if self.proc.poll() is None:
             try:
                 self.proc.stdin.close()
-                self.proc.wait(timeout=10)
+                self.proc.wait(timeout=5)
             except (OSError, subprocess.TimeoutExpired):
                 self.proc.kill()
+                self.proc.wait()
 
 
 def sim_defaults(sim_path: Path = DEFAULT_SIM) -> dict:
