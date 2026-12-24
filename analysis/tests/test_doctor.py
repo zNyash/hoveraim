@@ -198,3 +198,8 @@ def test_a_running_tosu_counts_even_without_a_binary(tmp_path):
 def test_tosu_warning_only_when_neither_running_nor_installed(tmp_path):
     c = _by_name(run_checks(**_setup(tmp_path, settings=ALL_ON, sim_body=False, tosu=False)))["tosu found"]
     assert c.ok is None and "not running" in c.detail
+
+
+def test_a_running_tosu_that_is_also_installed_says_where(tmp_path):
+    c = _by_name(run_checks(**_setup(tmp_path, settings=ALL_ON, sim_body=False, tosu_running=True)))["tosu found"]
+    assert c.ok is True and "running on 127.0.0.1:24050 (installed at " in c.detail and "osu-winello" not in c.detail

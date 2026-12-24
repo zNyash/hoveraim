@@ -143,10 +143,11 @@ def _tosu_answers() -> bool:
 
 def _check_tosu(candidates: list, running=None) -> Check:
     from .recorder import DEFAULT_URL, _runnable, host_port
+    installed = next((Path(c) for c in candidates if _runnable(Path(c))), None)
     if (running or _tosu_answers)():
         host, port = host_port(DEFAULT_URL)
-        return Check("tosu found", True, f"tosu running on {host}:{port} (started by something else, e.g. "
-                                         "osu-winello; hoveraim record uses it)")
+        how = f"installed at {installed}" if installed else "started by something else, e.g. osu-winello"
+        return Check("tosu found", True, f"tosu running on {host}:{port} ({how}; hoveraim record uses it)")
     for c in candidates:
         if _runnable(Path(c)):
             return Check("tosu found", True, str(c))
