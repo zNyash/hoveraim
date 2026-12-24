@@ -119,3 +119,14 @@ def _own_data_dir(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(d))
     monkeypatch.setenv("LOCALAPPDATA", str(d))
     return d
+
+
+@pytest.fixture(autouse=True)
+def _no_real_logs(_own_data_dir, monkeypatch):
+    """cli's default folders were worked out at import, before _own_data_dir: point them at the test's own folder,
+    so no test can mark or delete logs in this PC's real HoverAim folder."""
+    import hoveraim.cli as cli
+    monkeypatch.setattr(cli, "DATA", _own_data_dir / "hoveraim")
+    for name, rel in (("DEFAULT_LOGS", "logs"), ("DEFAULT_REPORT", "report.html"), ("DEFAULT_PARAMS", "params.json"),
+                      ("DEFAULT_PROGRESS", "progress.html"), ("DEFAULT_CACHE", "cache/plays")):
+        monkeypatch.setattr(cli, name, _own_data_dir / "hoveraim" / rel)

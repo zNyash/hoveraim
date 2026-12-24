@@ -136,6 +136,13 @@ def _check_logs(logs_dir: Path) -> Check:
     return Check("Logs present", False, f"no pen logs in {logs_dir} yet: enable HoverAim Logger in OTD and play a few maps")
 
 
+def _check_disk(logs_dir: Path, settings: dict) -> Check:
+    from .logclean import disk_use, max_logs, mb
+    n, size = disk_use(logs_dir)
+    return Check("Log disk use", True, f"{n} log{'s' if n != 1 else ''}, {mb(size)} (limit {max_logs(settings)}; "
+                                       "hoveraim clean frees unused ones)")
+
+
 def _tosu_answers() -> bool:
     from .recorder import DEFAULT_URL, host_port, port_open
     return port_open(*host_port(DEFAULT_URL))
@@ -200,6 +207,7 @@ def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = N
         _safe("osu! resolution", _check_resolution, osu_candidates, env, platform),
         _safe("Simulator runs", _check_sim, sim),
         _safe("Logs present", _check_logs, Path(logs_dir)),
+        _safe("Log disk use", _check_disk, Path(logs_dir), paths.load_settings(env, platform)),
         _safe("tosu found", _check_tosu, tosu_candidates, tosu_running),
     ]
 

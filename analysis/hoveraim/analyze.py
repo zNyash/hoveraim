@@ -58,6 +58,7 @@ class AnalysisResult:
     sync_failed: list = field(default_factory=list)  # plays whose sync raised (also in skipped): dicts for caching
     found: dict = field(default_factory=dict)  # what was on disk, for explain_no_plays
     why: Counter = field(default_factory=Counter)  # skipped plays by reason (not_logged, no_beatmap, sync, ...)
+    unused_logs: list[Path] = field(default_factory=list)  # logs/ files checked and found to hold no play
 
     def skip(self, kind: str, text: str) -> None:
         self.skipped.append(text)
@@ -107,6 +108,8 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
     threads: low-priority worker processes for syncing replays and measuring plays."""
     res = AnalysisResult()
     logs = []
+    read_ok = []  # every log read, including ones too short to use
+    unreadable = False
     log_paths = sorted(Path(logs_dir).glob("*.haim"))
     for d in extra_logs_dirs:
         log_paths += sorted(Path(d).glob("*.haim"))
@@ -115,7 +118,9 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
             log = read_haim(lp)
         except (ValueError, OSError) as e:
             res.skip("unreadable", f"{lp.name}: unreadable log ({e})")
+            unreadable = True
             continue
+        read_ok.append(log)
         if len(log.raw) >= 2:
             res.hours_logged += (log.span[1] - log.span[0]) / 3600.0
             logs.append(log)
@@ -134,11 +139,14 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
             tosu_plays = read_tosu_plays(sorted(Path(plays_dir).glob("tosu-*.jsonl")))
         except OSError as e:
             res.skip("unreadable", f"tosu recordings unreadable ({e})")
+            unreadable = True
     try:
         db = load_osudb(Path(osu_dir) / "osu!.db") if cands or tosu_plays else {}
     except Exception as e:  # noqa: BLE001
         res.skip("no_db", f"osu!.db could not be read ({e})")
         return res
+    if not unreadable:
+        res.unused_logs = _unused_logs(Path(logs_dir), read_ok, tracks, cands, tosu_plays)
 
     pending = []  # synced side by side once every replay has been read
     resolutions = {}  # player name -> osu! resolution from their cfg
@@ -211,6 +219,35 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         am = area_from_header(res.good_plays[-1].log.header)  # only for jumps that don't know their area
         res.ideal_area = ideal_area(res.movements, am.tablet_w_mm, am.tablet_h_mm)
     return res
+
+
+def _unused_logs(logs_dir: Path, logs: list[HaimLog], tracks: list[HaimLog], cands: list[Path],
+                 tosu_plays) -> list[Path]:
+    """Logs in logs_dir (not old/) with no play near them: no replay saved while their track ran (or in the 10
+    minutes after, as replays are matched) and no tosu play overlapping it. The newest log, and one OTD may still be
+    writing, are never listed. Every play near a track counts, whatever became of it (synced, flagged, skipped)."""
+    from .logclean import active_log
+    used = set()
+    ends = []
+    for rp in cands:
+        try:
+            ends.append(filetime_from_name(rp).timestamp())
+        except (ValueError, IndexError):
+            continue
+    ranges = [(tp.start_wall + tp.song_start_ms / tp.speed / 1000.0, tp.start_wall + tp.song_end_ms / tp.speed / 1000.0)
+              for tp in tosu_plays]
+    for tr in tracks:
+        a, b = tr.span
+        if any(a - MATCH_SLACK_S <= e <= b + NEAR_SESSION_S for e in ends) or \
+                any(s0 <= b + MATCH_SLACK_S and s1 >= a - MATCH_SLACK_S for s0, s1 in ranges):
+            used.update(Path(p) for p in tr.paths)
+    mine = [lg for lg in logs if Path(lg.path).parent == logs_dir]
+    if not mine:
+        return []
+    newest = max(mine, key=lambda lg: (lg.span[1], str(lg.path))).path
+    active = active_log(logs_dir)
+    return sorted(Path(lg.path) for lg in mine
+                  if Path(lg.path) not in used and Path(lg.path) != Path(newest) and Path(lg.path) != active)
 
 
 def _count(folder, pattern: str) -> int:

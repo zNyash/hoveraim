@@ -83,6 +83,10 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("--tosu", type=Path, default=None,
                      help=f"tosu executable (default: $HOVERAIM_TOSU, then tosu on PATH, then {paths.default_tosu()})")
     rec.add_argument("--no-tosu", action="store_true", help="never start tosu; only record (wait for it if it's down)")
+    cl = sub.add_parser("clean", help="delete logs with no play in them (or every log with --all), after asking")
+    cl.add_argument("--all", action="store_true", help="delete every log in the logs folder, not only unused ones")
+    cl.add_argument("--yes", action="store_true", help="don't ask first (for scripts)")
+    cl.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     args = ap.parse_args(argv)
     if args.cmd == "menu":
         from . import menu
@@ -92,6 +96,9 @@ def main(argv: list[str] | None = None) -> int:
         return doctor.print_checks(doctor.run_checks())
     if args.cmd == "set-osu":
         return _set_osu(args.path)
+    if args.cmd == "clean":
+        from .logclean import run_clean
+        return run_clean(args.logs, all_logs=args.all, yes=args.yes)
     if args.cmd in ("analyze", "fit", "progress"):
         cands = None
         if args.osu is not None:
@@ -118,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.threads.note:
             print(f"--threads {args.threads.note}.")
         res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
+        _mark_unused(args.logs, res)
         out = write_report(res, args.out)
         if not res.good_plays:
             from .analyze import explain_no_plays
@@ -135,6 +143,14 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "progress":
         return _progress(args)
     return 0
+
+
+def _mark_unused(logs_dir: Path, res) -> None:
+    """Lists the logs analyze found no play in, for the plugin to delete (see logclean)."""
+    from .logclean import mark_unused
+    names = [p.name for p in getattr(res, "unused_logs", [])]
+    if names:
+        mark_unused(logs_dir, names)
 
 
 def _interactive() -> bool:
@@ -239,6 +255,8 @@ def _progress(args) -> int:
         print(f"--threads {args.threads.note}.")
     st: dict = {}
     records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st, threads=args.threads)
+    if "res" in st:
+        _mark_unused(args.logs, st["res"])
     out = write_progress(records, args.out)
     if not records and "res" in st:
         from .analyze import explain_no_plays
@@ -274,6 +292,7 @@ def _fit(args) -> int:
     note = f", {args.threads.note}" if getattr(args.threads, "note", "") else ""
     print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
     res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
+    _mark_unused(args.logs, res)
     if not res.good_plays:
         from .analyze import explain_no_plays
         print(explain_no_plays(res))

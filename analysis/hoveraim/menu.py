@@ -18,7 +18,9 @@ CHOICES = [
     ("4", "Fit presets (fit)", ["fit"]),
     ("5", "Show saved presets (presets)", ["presets"]),
     ("6", "Progress report (progress)", ["progress"]),
-    ("7", "Help (all commands)", ["--help"]),
+    ("7", "Delete unused logs (clean)", ["clean"]),
+    ("8", "Delete every log (clean --all)", ["clean", "--all"]),
+    ("9", "Help (all commands)", ["--help"]),
 ]
 QUIT = {"q", "quit", "exit"}
 running = False  # True while the menu is up: commands may then ask the player things (like the osu! folder)

@@ -11,7 +11,7 @@ from hoveraim.doctor import Check, run_checks
 FILTER = "HoverAim.Plugin.HoverAimFilter"
 LOGGER = "HoverAim.Plugin.HoverAimLogger"
 NAMES = ["OTD settings", "Plugin installed", "Logger enabled", "Filter enabled", "osu! folder", "osu! resolution",
-         "Simulator runs", "Logs present", "tosu found"]
+         "Simulator runs", "Logs present", "Log disk use", "tosu found"]
 
 
 def _settings(filters):
@@ -121,7 +121,7 @@ def test_nothing_installed_at_all_every_check_runs(tmp_path):
                             tosu_candidates=[], tosu_running=lambda: False)
         assert [c.name for c in checks] == NAMES
         assert all(isinstance(c, Check) for c in checks)
-        assert [c.ok for c in checks] == [False] * 5 + [None] + [False] * 2 + [None]
+        assert [c.ok for c in checks] == [False] * 5 + [None] + [False] * 2 + [True] + [None]
         assert all(c.detail for c in checks)
 
 

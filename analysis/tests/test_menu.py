@@ -46,7 +46,8 @@ def _run(*answers, dispatch=None, opened=None):
 
 
 @pytest.mark.parametrize("choice,argv", [("1", ["doctor"]), ("2", ["set-osu"]), ("3", ["record"]), ("4", ["fit"]),
-                                         ("5", ["presets"]), ("6", ["progress"]), ("7", ["--help"])])
+                                         ("5", ["presets"]), ("6", ["progress"]), ("7", ["clean"]),
+                                         ("8", ["clean", "--all"]), ("9", ["--help"])])
 def test_each_choice_runs_its_command(choice, argv, capsys):
     rc, d = _run(choice, "", "q")
     assert rc == 0
@@ -59,7 +60,8 @@ def test_header_shows_version_and_all_choices(capsys):
     out = capsys.readouterr().out
     assert f"HoverAim {hoveraim.__version__}" in out
     for label in ("Check setup (doctor)", "Set osu! folder (set-osu)", "Record while playing (record)", "Fit presets (fit)",
-                  "Show saved presets (presets)", "Progress report (progress)", "Help (all commands)", "Quit"):
+                  "Show saved presets (presets)", "Progress report (progress)", "Delete unused logs (clean)", "Delete every log (clean --all)",
+                  "Help (all commands)", "Quit"):
         assert label in out
 
 
@@ -70,11 +72,11 @@ def test_quit_words(word):
 
 
 def test_invalid_input_reprompts(capsys):
-    rc, d = _run("8", "", "banana", "5", "", "q")
+    rc, d = _run("10", "", "banana", "5", "", "q")
     assert d.calls == [["presets"]]
     out = capsys.readouterr().out
     assert out.count("Choose") >= 5
-    assert "Type a number from 1 to 7, or q to quit." in out
+    assert "Type a number from 1 to 9, or q to quit." in out
 
 
 def test_exception_inside_a_command_returns_to_the_menu(capsys):
