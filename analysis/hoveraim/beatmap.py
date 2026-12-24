@@ -1,4 +1,4 @@
-"""Minimal .osu parser: circle size and hit object positions/times."""
+"""Minimal .osu parser: title, difficulty name, circle size, OD and hit object positions/times."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -23,6 +23,9 @@ class HitObject:
 class Beatmap:
     objects: list[HitObject]
     cs: float
+    title: str = ""
+    version: str = ""
+    od: float = 5.0
 
     @property
     def radius_osupx(self) -> float:
@@ -32,6 +35,8 @@ class Beatmap:
 def parse_osu(path: Path | str) -> Beatmap:
     section = ""
     cs = 5.0
+    od = 5.0
+    title = version = ""
     objects: list[HitObject] = []
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
@@ -42,6 +47,12 @@ def parse_osu(path: Path | str) -> Beatmap:
             continue
         if section == "Difficulty" and line.startswith("CircleSize"):
             cs = float(line.split(":", 1)[1])
+        elif section == "Difficulty" and line.startswith("OverallDifficulty"):
+            od = float(line.split(":", 1)[1])
+        elif section == "Metadata" and line.startswith("Title:"):
+            title = line.split(":", 1)[1].strip()
+        elif section == "Metadata" and line.startswith("Version:"):
+            version = line.split(":", 1)[1].strip()
         elif section == "HitObjects":
             parts = line.split(",")
             if len(parts) < 4:
@@ -53,18 +64,20 @@ def parse_osu(path: Path | str) -> Beatmap:
                 objects.append(HitObject(t, x, y, "slider"))
             # spinners (8) and mania holds are dropped
     objects.sort(key=lambda o: o.time_ms)
-    return Beatmap(objects, cs)
+    return Beatmap(objects, cs, title, version, od)
 
 
 def apply_mods(bm: Beatmap, mods: int) -> Beatmap:
-    cs = bm.cs
+    cs, od = bm.cs, bm.od
     objs = bm.objects
     if mods & MOD_HR:
         cs = min(cs * 1.3, 10.0)
+        od = min(od * 1.4, 10.0)
         objs = [replace(o, y=384 - o.y) for o in objs]
     if mods & MOD_EZ:
         cs = cs * 0.5
-    return Beatmap(objs, cs)
+        od = od * 0.5
+    return replace(bm, objects=objs, cs=cs, od=od)
 
 
 def speed_of(mods: int) -> float:

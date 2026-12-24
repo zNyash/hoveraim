@@ -35,13 +35,15 @@ def to_ticks(dt: datetime) -> int:
 
 
 def write_osr(path: Path, frames: str, *, end_utc: datetime, md5: str = "a" * 32,
-              mods: int = 0, mode: int = 0, version: int = 20261118) -> Path:
+              mods: int = 0, mode: int = 0, version: int = 20261118,
+              counts: tuple[int, int, int, int] = (100, 0, 0, 0), max_combo: int = 100) -> Path:
     data = lzma.compress(frames.encode(), format=lzma.FORMAT_ALONE)
     b = bytearray()
     b += struct.pack("<Bi", mode, version)
     b += _str(md5) + _str("NYASH") + _str("r" * 32)
-    b += struct.pack("<6H", 100, 0, 0, 0, 0, 0)
-    b += struct.pack("<iHBi", 1000, 100, 0, mods)
+    c300, c100, c50, miss = counts
+    b += struct.pack("<6H", c300, c100, c50, 0, 0, miss)
+    b += struct.pack("<iHBi", 1000, max_combo, 0, mods)
     b += _str("")
     b += struct.pack("<q", to_ticks(end_utc))
     b += struct.pack("<i", len(data)) + data

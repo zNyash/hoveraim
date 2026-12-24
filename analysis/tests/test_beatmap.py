@@ -1,6 +1,6 @@
 import pytest
 
-from hoveraim.beatmap import MOD_DT, MOD_HR, MOD_HT, MOD_NC, apply_mods, parse_osu, speed_of
+from hoveraim.beatmap import MOD_DT, MOD_EZ, MOD_HR, MOD_HT, MOD_NC, apply_mods, parse_osu, speed_of
 
 OSU = """osu file format v14
 
@@ -46,3 +46,44 @@ def test_speed_of():
     assert speed_of(MOD_DT | MOD_NC) == 1.5
     assert speed_of(MOD_HT) == 0.75
     assert speed_of(0) == 1.0
+
+
+META = """osu file format v14
+
+[Metadata]
+Title:Some Song
+TitleUnicode:Some Song
+Artist:Someone
+Version:Insane
+
+[Difficulty]
+CircleSize:4
+OverallDifficulty:8
+
+[HitObjects]
+256,100,1000,1,0,0:0:0:0:
+"""
+
+
+def test_parse_osu_title_version_od(tmp_path):
+    p = tmp_path / "m.osu"
+    p.write_text(META)
+    bm = parse_osu(p)
+    assert (bm.title, bm.version, bm.od) == ("Some Song", "Insane", 8.0)
+
+
+def test_apply_mods_od_and_keeps_metadata(tmp_path):
+    p = tmp_path / "m.osu"
+    p.write_text(META)
+    bm = parse_osu(p)
+    hr = apply_mods(bm, MOD_HR)
+    assert hr.od == pytest.approx(10.0)
+    assert (hr.title, hr.version) == ("Some Song", "Insane")
+    assert apply_mods(bm, MOD_EZ).od == pytest.approx(4.0)
+
+
+def test_od_defaults_to_5_and_no_metadata_is_empty(tmp_path):
+    p = tmp_path / "bare.osu"
+    p.write_text("osu file format v14\n\n[HitObjects]\n256,100,1000,1,0,0:0:0:0:\n")
+    bm = parse_osu(p)
+    assert (bm.title, bm.version, bm.od) == ("", "", 5.0)

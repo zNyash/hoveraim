@@ -23,6 +23,16 @@ class Replay:
     mods: int
     end_utc: datetime
     frames: np.ndarray  # N x 4: song_ms, x, y, keys
+    counts: tuple[int, int, int, int] = (0, 0, 0, 0)  # 300, 100, 50, miss
+    max_combo: int = 0
+
+    @property
+    def accuracy(self) -> float:
+        c300, c100, c50, miss = self.counts
+        total = c300 + c100 + c50 + miss
+        if total == 0:
+            return float("nan")
+        return (300 * c300 + 100 * c100 + 50 * c50) / (300 * total)
 
     @property
     def song_length_ms(self) -> float:
@@ -95,16 +105,17 @@ def read_osr(path: Path | str) -> Replay:
     md5 = b.string() or ""
     player = b.string() or ""
     b.string()  # replay md5
-    b.take("6H")
+    c300, c100, c50, _geki, _katu, miss = b.take("6H")
     b.take("i")  # score
-    b.take("H")  # max combo
+    max_combo = b.take("H")
     b.take("B")  # perfect
     mods = b.take("i")
     b.string()  # life bar
     ticks = b.take("q")
     n = b.take("i")
     text = lzma.decompress(b.raw(n)).decode() if n > 0 else ""
-    return Replay(mode, version, md5, player, mods, _ticks_to_dt(ticks, NET_EPOCH), _parse_frames(text))
+    return Replay(mode, version, md5, player, mods, _ticks_to_dt(ticks, NET_EPOCH), _parse_frames(text),
+                  (c300, c100, c50, miss), max_combo)
 
 
 def filetime_from_name(path: Path | str) -> datetime:

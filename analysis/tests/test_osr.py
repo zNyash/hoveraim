@@ -29,3 +29,18 @@ def test_filetime_matches_header_tick(osu_dir):
         pytest.skip("no osu! Data/r on this machine")
     newest = max(rdir.glob("*.osr"), key=lambda p: p.stat().st_mtime)
     assert abs((filetime_from_name(newest) - read_osr(newest).end_utc).total_seconds()) < 1e-6
+
+
+def test_read_osr_keeps_counts_combo_and_accuracy(tmp_path):
+    p = write_osr(tmp_path / "c.osr", "0|256|-500|0,16486|256|-500|0,-16507|100|100|0,-12345|0|0|99,",
+                  end_utc=END, counts=(100, 5, 1, 2), max_combo=77)
+    r = read_osr(p)
+    assert r.counts == (100, 5, 1, 2)
+    assert r.max_combo == 77
+    assert r.accuracy == pytest.approx((30000 + 500 + 50) / (300 * 108))
+
+
+def test_accuracy_is_nan_with_no_hits(tmp_path):
+    p = write_osr(tmp_path / "z.osr", "0|256|-500|0,16486|256|-500|0,-16507|100|100|0,-12345|0|0|99,",
+                  end_utc=END, counts=(0, 0, 0, 0))
+    assert np.isnan(read_osr(p).accuracy)
