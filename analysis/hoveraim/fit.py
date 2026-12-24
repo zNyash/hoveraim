@@ -28,8 +28,8 @@ BASE_DEFAULTS = {
 }
 
 SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has settings within its budget.
-    "ShakeSmoothingHz": (1.0, 8.0),
-    "SpeedRelease": (0.01, 1.0),
+    "ShakeSmoothingHz": (1.0, 20.0),
+    "SpeedRelease": (0.01, 3.0),
     "BrakingWeight": (0.0, 4.0),
     "StreamSteadiness": (0.0, 0.9),
 }
@@ -520,14 +520,22 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int
 # ---------- fitting ----------
 
 def objective(m: Metrics, budget: tuple[float, float] = PRESETS["balanced"]) -> float:
+    """Steadiness only, lower is better; inf over the lag budget. Each of STEADY_KEYS counts as a fraction of
+    its value with smoothing off (off_* keys), so a 0.2 mm wobble and a 10 osu!px stop distance weigh the
+    same. Lag only decides what is allowed; stream_shape_mm (lag along the path) is reported, not scored."""
     if not m:
         return np.inf
     fast, slow = budget
     if m.get("lag_fast_ms", 0) > fast or m.get("lag_slow_ms", 0) > slow:
         return np.inf
-    return sum(v for v in (m.get("jitter_hold_mm", 0.0), m.get("jitter_stream_mm", 0.0),
-                           m.get("stream_wobble_mm", 0.0), m.get("stream_shape_mm", 0.0),
-                           0.02 * m.get("stop_error_osupx", 0.0)) if np.isfinite(v))
+    total = 0.0
+    for k in STEADY_KEYS:
+        v = m.get(k, float("nan"))
+        if not np.isfinite(v):
+            continue
+        ref = m.get(OFF_PREFIX + k, float("nan"))
+        total += v / ref if np.isfinite(ref) and ref > 0 else v
+    return total
 
 
 def fit_habit_curve(movs: list[Movement]) -> list[dict]:
@@ -594,6 +602,13 @@ def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
     return cur, best_metrics
 
 
+def lightest(base: dict) -> dict:
+    """The least smoothing the search may use: a start that meets tight budgets when base does not (one slider
+    at a time from a heavy base may never get there)."""
+    return dict(base, ShakeSmoothingHz=SEARCH["ShakeSmoothingHz"][1], SpeedRelease=SEARCH["SpeedRelease"][1],
+                BrakingWeight=SEARCH["BrakingWeight"][0], StreamSteadiness=SEARCH["StreamSteadiness"][0])
+
+
 def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
                 sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5,
                 threads: int = 1) -> dict[str, tuple[dict | None, Metrics]]:
@@ -605,9 +620,10 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
         run = _memo(ev)
         out: dict[str, tuple[dict | None, Metrics]] = {}
         # Tightest budget first. A setting that met a tighter budget meets every looser one, so each search
-        # starts from the best of base and the earlier results: a looser preset is never shakier than a tighter one.
+        # starts from the best of base, the lightest setting and the earlier results: a looser preset is never
+        # shakier than a tighter one.
         for name, budget in sorted(PRESETS.items(), key=lambda kv: kv[1]):
-            seeds = [dict(base)] + [p for p, _ in out.values() if p is not None]
+            seeds = [dict(base), lightest(base)] + [p for p, _ in out.values() if p is not None]
             scored = run.many(seeds)
             start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], budget))]
             out[name] = _search(run, base, budget, passes, steps, start)

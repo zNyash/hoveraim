@@ -160,3 +160,40 @@ def test_evaluator_lag_is_what_smoothing_adds(tmp_path):
     ev = make_evaluator(res.good_plays)
     assert abs(ev(dict(BASE_DEFAULTS, **PASSTHROUGH))["lag_slow_ms"]) < 0.5
     assert ev(dict(BASE_DEFAULTS))["lag_slow_ms"] > 0.5
+
+
+def test_objective_weighs_each_steadiness_measure_against_smoothing_off():
+    from hoveraim.fit import objective
+    m = {"stream_wobble_mm": 0.1, "off_stream_wobble_mm": 0.2, "jitter_hold_mm": 0.0025, "off_jitter_hold_mm": 0.005,
+         "stop_error_osupx": 10.0, "off_stop_error_osupx": 10.0, "lag_fast_ms": 0.0, "lag_slow_ms": 0.0}
+    assert objective(m) == pytest.approx(0.5 + 0.5 + 1.0)
+    # lag along the path and sideways stream shake are reported, not scored
+    assert objective(dict(m, stream_shape_mm=5.0, jitter_stream_mm=3.0)) == objective(m)
+    assert objective(dict(m, lag_slow_ms=99.0)) == np.inf
+
+
+def _heavier_is_steadier(params):
+    """Lower Hz / release = heavier: steadier, more lag, and more rounding-off along the path."""
+    hz, sr = params["ShakeSmoothingHz"], params["SpeedRelease"]
+    heavy = 1.0 / hz + 0.2 / (sr + 0.5)
+    return {"stream_wobble_mm": 0.01 / (1 + 5 * heavy), "jitter_hold_mm": 0.004 / (1 + 5 * heavy),
+            "stop_error_osupx": 8.0 + 1.0 / (1 + heavy), "stream_shape_mm": 0.5 * heavy,
+            "off_stream_wobble_mm": 0.01, "off_jitter_hold_mm": 0.004, "off_stop_error_osupx": 9.0,
+            "lag_fast_ms": 6.0 * heavy, "lag_slow_ms": 24.0 * heavy}
+
+
+def test_presets_go_as_heavy_as_their_lag_budget_allows():
+    from hoveraim.fit import SEARCH
+    assert SEARCH["ShakeSmoothingHz"][1] >= 20 and SEARCH["SpeedRelease"][1] >= 3
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_heavier_is_steadier)
+    heavy = {}
+    for name, (fast, slow) in PRESETS.items():
+        params, m = res[name]
+        assert params is not None, name
+        assert m["lag_fast_ms"] <= fast and m["lag_slow_ms"] <= slow
+        heavy[name] = m["lag_slow_ms"]
+        # close to the budget: lighter settings would be shakier, and nothing stops it but the budget
+        assert m["lag_fast_ms"] > 0.8 * fast or m["lag_slow_ms"] > 0.8 * slow, name
+    assert heavy["stable"] > heavy["balanced"] > heavy["responsive"]
+    assert res["stable"][1]["stream_wobble_mm"] < res["balanced"][1]["stream_wobble_mm"] \
+        < res["responsive"][1]["stream_wobble_mm"]

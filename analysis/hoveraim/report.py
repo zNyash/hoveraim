@@ -196,7 +196,9 @@ def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_p
     curve = ", ".join(f"{p['TravelMm']:.0f} mm → ×{p['Multiplier']:.2f}" for p in habit_curve)
     return f"""<h2>Presets</h2>
 <p>Pick one and type these into OTD: HoverAim Filter. Each preset is the steadiest setting whose added lag
-stays within its budget. Habit correction and prediction are yours to set; fitting never changes them.</p>
+stays within its budget. Steadiest means the least stream wobble, shake on circles and stop distance, each
+counted against what it is with smoothing off, so all three weigh the same. Habit correction and prediction are
+yours to set; fitting never changes them.</p>
 <table><tr><th>Slider</th>{head}</tr>{sl}</table>
 <h3>Simulated on your logged plays</h3>
 <table><tr><th>Measure</th>{head}</tr>{mt}</table>
