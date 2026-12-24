@@ -106,3 +106,24 @@ def test_report_says_which_areas_the_suggestion_came_from():
     html = report_html(res)
     assert "85.0 × 58.0 mm (30 jumps)" in html
     assert "83.1 × 55.9 mm (20 jumps)" in html
+
+
+def _line_with_sideways_sine(amp_mm, hz=30.0, speed=60.0, seconds=2.0):
+    t = np.arange(0, seconds, 0.001)
+    xy = np.column_stack([speed * t, amp_mm * np.sin(2 * np.pi * hz * t)])
+    return t, xy
+
+
+def test_stream_wobble_sees_fast_sideways_shake():
+    from hoveraim.metrics import stream_wobble_rms
+    t, xy = _line_with_sideways_sine(0.02)
+    mask = np.ones(len(t), bool)
+    assert stream_wobble_rms(t, xy, mask) == pytest.approx(0.02 / np.sqrt(2), rel=0.25)
+    t, xy = _line_with_sideways_sine(0.0)
+    assert stream_wobble_rms(t, xy, mask) < 0.002
+
+
+def test_stream_wobble_nan_without_streams():
+    from hoveraim.metrics import stream_wobble_rms
+    t, xy = _line_with_sideways_sine(0.02)
+    assert np.isnan(stream_wobble_rms(t, xy, np.zeros(len(t), bool)))

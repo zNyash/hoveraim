@@ -11,12 +11,12 @@ import numpy as np
 
 from .analyze import Play
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .metrics import Movement, _smooth, across_jitter_rms, hold_stream_masks, jitter_rms, still_mask
+from .metrics import Movement, _smooth, across_jitter_rms, hold_stream_masks, jitter_rms, still_mask, stream_wobble_rms
 
 # Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
 BASE_DEFAULTS = {
-    "ShakeSmoothingHz": 4.0, "SpeedRelease": 0.55, "BrakingWeight": 1.5, "BrakingRefAccel": 20000.0,
-    "StreamSteadiness": 0.8, "HabitStrength": 0.0,
+    "ShakeSmoothingHz": 6.0, "SpeedRelease": 0.2, "BrakingWeight": 0.0, "BrakingRefAccel": 20000.0,
+    "StreamSteadiness": 0.0, "HabitStrength": 0.0,
     "HabitCurve": [{"TravelMm": 0.0, "Multiplier": 1.0}, {"TravelMm": 200.0, "Multiplier": 1.0}],
     "PredictionEnabled": False, "PredictionMs": 0.0, "GapResetMs": 25.0, "OutputHz": 1000.0,
 }
@@ -137,6 +137,7 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play) -> Metrics:
     return {
         "jitter_hold_mm": jitter_rms(t, mm, hold),
         "jitter_stream_mm": across_jitter_rms(t, mm, stream),
+        "stream_wobble_mm": stream_wobble_rms(t, mm, stream),
         "stream_shape_mm": _stream_shape(t, mm, raw_t, raw_mm, sync, bm),
         "lag_fast_ms": lag_fast_ms(t, mm, raw_t, raw_mm, fast_cut),
         "lag_slow_ms": lag_slow_ms(t, mm, raw_t, raw_mm),

@@ -70,9 +70,10 @@ def test_evaluator_scores_synthetic_play_with_real_sim(tmp_path):
     from hoveraim.cli import analyze
     res = analyze(*_osu_dir(tmp_path))
     m = make_evaluator(res.good_plays)(dict(BASE_DEFAULTS))
-    # the synthetic path peaks near 60 mm/s: no jump-speed samples, slow lag must meet its budget
+    # the synthetic path peaks near 60 mm/s: no jump-speed samples. The defaults are the "stable" preset's
+    # measured values, so slow lag must meet that preset's 15 ms budget.
     assert np.isnan(m["lag_fast_ms"])
-    assert 0 < m["lag_slow_ms"] <= 8.0
+    assert 0 < m["lag_slow_ms"] <= 15.0
     assert np.isfinite(m["jitter_hold_mm"])
     assert "stream_shape_mm" in m
 

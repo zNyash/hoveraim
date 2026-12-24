@@ -164,7 +164,7 @@ def write_report(res: AnalysisResult, out_path: Path, extra_sections: str = "") 
 SLIDERS = [("ShakeSmoothingHz", "Shake smoothing (Hz)"), ("SpeedRelease", "Speed release"),
            ("BrakingWeight", "Braking weight"), ("StreamSteadiness", "Stream steadiness")]
 METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Sideways shake left in streams (mm)"),
-           ("stream_shape_mm", "Stream notes rounded off (mm)"),
+           ("stream_wobble_mm", "Fast sideways wobble in streams (mm)"), ("stream_shape_mm", "Stream notes rounded off (mm)"),
            ("lag_fast_ms", "Added lag, fast moves (ms, max 2)"), ("lag_slow_ms", "Added lag, slow moves (ms, max 8)"),
            ("stop_error_osupx", "Stop distance from circle centre (osu!px)")]
 
