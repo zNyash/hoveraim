@@ -269,7 +269,8 @@ def _progress(args) -> int:
 def _fit(args) -> int:
     import json
 
-    from .fit import DEFAULT_SIM, fit_habit_curve, fit_presets, sim_defaults
+    from .fit import (DEFAULT_SIM, fit_habit_curve_sim, fit_presets, habit_fit_params, habit_groups, habit_points,
+                      make_evaluator, sim_defaults)
     from .report import presets_section, write_report
 
     import subprocess
@@ -298,18 +299,36 @@ def _fit(args) -> int:
         print(explain_no_plays(res))
         write_report(res, args.out)
         return 1
+    ev = make_evaluator(res.good_plays, sim, args.threads)  # one set of simulators for the presets and the curve
     try:
-        presets = fit_presets(res.good_plays, base, sim_path=sim, threads=args.threads)
+        presets = fit_presets(res.good_plays, base, evaluate=ev, sim_path=sim, threads=args.threads)
+        dists = ev.habit_distances()
+        edges = habit_groups(dists)
+        medians, counts = habit_points(dists, edges)
+        curve = fit_habit_curve_sim(ev, edges, medians, habit_fit_params(base, presets))
     except KeyboardInterrupt:
+        ev.terminate()
         print("\nStopped: nothing was saved.")
         return 130
-    curve = fit_habit_curve(res.movements)
+    except BaseException:
+        ev.terminate()
+        raise
+    finally:
+        ev.close()
     args.params_out.parent.mkdir(parents=True, exist_ok=True)
     args.params_out.write_text(json.dumps({"HabitCurve": curve}, indent=2))
-    out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out))
+    counts = [int(c) for c in counts] if len(edges) >= 2 else None
+    out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out, counts))
     print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
     print(format_presets(presets))
-    print(f"\nHabit curve saved to {args.params_out} (the filter loads it on its own, next time OTD applies settings). Report: {out}")
+    if counts is None:
+        print(f"\nOnly {len(dists)} jumps measured: the habit curve needs at least 300, so it stays flat (x1).")
+    else:
+        pts = ", ".join(f"{p['TravelMm']:.0f} mm x{p['Multiplier']:.2f}" for p in curve)
+        print(f"\nHabit curve from {len(dists)} jumps: {pts}.")
+    print(f"Habit curve saved to {args.params_out} (the filter loads it on its own, next time OTD applies settings). "
+          f"It does nothing unless Habit correction and Braking weight are above 0 (both are 0 by default). "
+          f"Report: {out}")
     from datetime import datetime
 
     from .history import DEFAULT_FITS, save_fit

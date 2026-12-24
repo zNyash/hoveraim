@@ -178,7 +178,22 @@ def _fmt(v) -> str:
     return "–" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.3f}"
 
 
-def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_path) -> str:
+def _habit_chart(habit_curve: list[dict], counts: list[int]) -> str:
+    """Multiplier vs hand travel, each point labelled with the number of jumps it was measured on."""
+    x = [p["TravelMm"] for p in habit_curve]
+    y = [p["Multiplier"] for p in habit_curve]
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    ax.axhline(1.0, color="#888", lw=0.8)
+    ax.plot(x, y, "-o", color="C3")
+    for xi, yi, n in zip(x, y, counts):
+        ax.annotate(f"{n} jumps", (xi, yi), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8)
+    ax.set(title="Habit curve: braking multiplier by hand travel", xlabel="hand travel (mm)",
+           ylabel="braking multiplier", ylim=(-0.1, 2.2))
+    return _png(fig)
+
+
+def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_path,
+                    habit_counts: list[int] | None = None) -> str:
     """Three presets side by side: slider values to type into OTD, and what each measured on these plays."""
     names = list(presets)
     head = "".join(f"<th>{html.escape(n)}<br><small>{PRESET_NOTE.get(n, '')}</small></th>" for n in names)
@@ -196,6 +211,16 @@ def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_p
     sl = "".join(row(label, k, "p") for k, label in SLIDERS)
     mt = "".join(row(label, k, "m") for k, label in METRICS)
     curve = ", ".join(f"{p['TravelMm']:.0f} mm → ×{p['Multiplier']:.2f}" for p in habit_curve)
+    if habit_counts:
+        curve = ", ".join(f"{p['TravelMm']:.0f} mm → ×{p['Multiplier']:.2f} ({n} jumps)"
+                          for p, n in zip(habit_curve, habit_counts))
+        chart = _habit_chart(habit_curve, habit_counts)
+        how = ("Each point is a group of your jumps by hand distance; its multiplier is the braking strength at which "
+               "those jumps, run through the filter, land on average neither short nor long (0 = no braking, "
+               "1 = unchanged, 2 = double).")
+    else:
+        chart = ""
+        how = "Fewer than 300 jumps were measured, so the curve stays flat (×1: braking unchanged)."
     return f"""<h2>Presets</h2>
 <p>Pick one and type these into OTD: HoverAim Filter. Each preset is the steadiest setting whose added lag
 stays within its budget (lag on fast moves, slow moves and as jump ends). Steadiest means the least stream
@@ -205,5 +230,8 @@ prediction are yours to set; fitting never changes them.</p>
 <table><tr><th>Slider</th>{head}</tr>{sl}</table>
 <h3>Simulated on your logged plays</h3>
 <table><tr><th>Measure</th>{head}</tr>{mt}</table>
-<p>Habit curve, saved to <code>{html.escape(str(params_path))}</code> and loaded by the filter on its own
-the next time OTD applies settings (used only when Habit correction and Braking weight are above 0): {html.escape(curve)}</p>"""
+<h3>Habit curve</h3>
+<p>Saved to <code>{html.escape(str(params_path))}</code> and loaded by the filter on its own the next time OTD
+applies settings. It does nothing unless Habit correction and Braking weight are above 0 (both are 0 by default),
+and it only changes how strongly braking smooths as you slow down. {how} {html.escape(curve)}</p>
+{chart}"""

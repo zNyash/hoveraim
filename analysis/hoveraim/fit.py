@@ -16,7 +16,7 @@ import numpy as np
 from .analyze import Play
 from .haimlog import HaimLog, read_haim
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, Movement, _across_of, _jitter_of, _residual, _smooth,
+from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, _across_of, _jitter_of, _residual, _smooth,
                       hold_stream_masks, wobble_grid, wobble_on)
 from .parallel import context, lower_priority
 from .paths import below_normal_kwargs, process_priority
@@ -61,7 +61,6 @@ LAG_KEYS = ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms")  # in the order of a P
 STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
-HABIT_BUCKETS = [(0, 25), (25, 50), (50, 100), (100, 400)]
 HABIT_PREFIXES = ("habit_sum_", "habit_n_")
 DOTNET_URL = "https://dotnet.microsoft.com/download/dotnet/8.0"
 DOTNET_HINT = f"HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too): {DOTNET_URL}"
@@ -920,17 +919,6 @@ def objective(m: Metrics, budget: tuple[float, ...] = PRESETS["balanced"]) -> fl
     return total
 
 
-def fit_habit_curve(movs: list[Movement]) -> list[dict]:
-    """Per hand-travel bucket: braking multiplier that would push the mean jump over/underaim toward 0."""
-    jumps = [m for m in movs if m.kind == "jump"]
-    curve = []
-    for lo, hi in HABIT_BUCKETS:
-        b = [m.along for m in jumps if lo <= np.hypot(m.distance_mm_x, m.distance_mm_y) < hi]
-        mult = float(np.clip(1.0 + np.mean(b) / 10.0, 0.5, 2.0)) if len(b) >= 10 else 1.0
-        curve.append({"TravelMm": (lo + hi) / 2.0, "Multiplier": mult})
-    return curve
-
-
 @dataclass
 class _Memo:
     """One shared cache: no setting is simulated twice. many() runs the new ones side by side."""
@@ -1032,6 +1020,99 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
     finally:
         if own:
             ev.close()
+
+
+# ---------- habit curve ----------
+
+FLAT_CURVE = [{"TravelMm": 0.0, "Multiplier": 1.0}, {"TravelMm": 200.0, "Multiplier": 1.0}]
+HABIT_RANGE = (0.0, 2.0)
+HABIT_SWEEP = np.linspace(0.0, 2.0, 9)  # 0, 0.25 ... 2
+HABIT_REFINE_STEP = 0.125
+HABIT_FIT_BRAKING = 1.0  # braking weight to fit with when the stable preset has none
+
+
+def habit_fit_params(base: dict, presets: dict) -> dict:
+    """The settings the habit curve is fitted with: the stable preset's, or base with braking weight 1 when that
+    preset met no budget or brakes not at all (the curve only scales braking). HabitStrength 1: the curve as is."""
+    stable = (presets.get("stable") or (None, {}))[0]
+    if stable is None or not stable.get("BrakingWeight"):
+        return dict(base, BrakingWeight=HABIT_FIT_BRAKING, HabitStrength=1.0)
+    return dict(stable, HabitStrength=1.0)
+
+
+def _curve(medians_mm, mults) -> list[dict]:
+    return [{"TravelMm": float(t), "Multiplier": float(m)} for t, m in zip(medians_mm, mults)]
+
+
+def _zero_crossing(xs: np.ndarray, errs: np.ndarray) -> float:
+    """Where errs (measured at xs) crosses 0, linearly interpolated; the first crossing from the x nearest 1
+    (no braking change) outward when there are several. No crossing: the x whose error is closest to 0.
+    All unmeasured: 1."""
+    ok = np.isfinite(errs)
+    xs, errs = xs[ok], errs[ok]
+    if not len(xs):
+        return 1.0
+    cross = []
+    for i in range(len(xs) - 1):
+        e0, e1 = errs[i], errs[i + 1]
+        if e0 == 0:
+            cross.append(float(xs[i]))
+        elif e0 * e1 < 0:
+            cross.append(float(xs[i] + (xs[i + 1] - xs[i]) * e0 / (e0 - e1)))
+    if errs[-1] == 0:
+        cross.append(float(xs[-1]))
+    if cross:
+        return min(cross, key=lambda x: abs(x - 1.0))
+    return float(xs[int(np.argmin(np.abs(errs)))])
+
+
+def fit_habit_curve_sim(evaluate, plays_edges: np.ndarray, medians_mm: np.ndarray, params: dict,
+                        info: dict | None = None) -> list[dict]:
+    """The habit curve, measured by running the pen through the filter: one point per jump group (at its median
+    hand distance), each with the braking multiplier (0..2) at which that group's jumps land on average neither
+    short nor long. plays_edges: habit_groups(...) edges; params: habit_fit_params(...). Fewer than two edges
+    (too few jumps): FLAT_CURVE, nothing simulated.
+    1. Sweep: the whole curve flat at 0, 0.25 ... 2, side by side.
+    2. Each point: where its group's mean landing error crosses 0 (else the sweep value closest to 0).
+    3. Refine once: that curve and the curve 0.125 lower and higher; per point, whichever its group lands closest.
+    4. Smooth interior points 0.25 / 0.5 / 0.25 with their neighbours; clip to 0..2.
+    info, if given, gets the sweep values and per-group errors of each step."""
+    edges = np.asarray(plays_edges, float)
+    if len(edges) < 2:
+        return [dict(p) for p in FLAT_CURVE]
+    meds = np.asarray(medians_mm, float)
+    groups = len(edges) - 1
+    run = _memo(evaluate)
+    base = dict(params, HabitStrength=1.0, _HabitEdges=[float(e) for e in edges])
+
+    def with_curve(mults):
+        return dict(base, HabitCurve=_curve(meds, mults))
+
+    def errors(ms):
+        out = np.full((len(ms), groups), np.nan)
+        for i, m in enumerate(ms):
+            e = habit_errors(m)[:groups]
+            out[i, :len(e)] = e
+        return out
+
+    sweep = errors(run.many([with_curve(np.full(groups, v)) for v in HABIT_SWEEP]))
+    mults = np.clip([_zero_crossing(HABIT_SWEEP, sweep[:, k]) for k in range(groups)], *HABIT_RANGE)
+    trials = [mults, np.clip(mults - HABIT_REFINE_STEP, *HABIT_RANGE), np.clip(mults + HABIT_REFINE_STEP, *HABIT_RANGE)]
+    refine = errors(run.many([with_curve(t) for t in trials]))
+    best = np.array(mults, float)
+    for k in range(groups):
+        e = np.abs(refine[:, k])
+        if np.isfinite(e).any():
+            best[k] = trials[int(np.nanargmin(e))][k]
+    smooth = best.copy()
+    if groups >= 3:
+        smooth[1:-1] = 0.25 * best[:-2] + 0.5 * best[1:-1] + 0.25 * best[2:]
+    smooth = np.clip(smooth, *HABIT_RANGE)
+    if info is not None:
+        info.update(sweep=HABIT_SWEEP.copy(), errors=sweep, crossing=np.array(mults), refine_errors=refine,
+                    refined=best, curve=smooth)
+    order = np.argsort(meds, kind="stable")
+    return _curve(meds[order], smooth[order])
 
 
 def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
