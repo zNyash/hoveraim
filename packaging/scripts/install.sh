@@ -1,0 +1,71 @@
+#!/bin/sh
+# HoverAim installer for Linux.
+#   sh install.sh                     install into OpenTabletDriver's usual Plugins folder
+#   sh install.sh "/path/to/Plugins"  portable OTD: give its Plugins folder
+# Puts the plugin in <Plugins>/HoverAim and the hoveraim program in ~/.local/bin. Safe to run again (upgrades).
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+
+cfg=${XDG_CONFIG_HOME:-}
+case $cfg in
+  /*) ;;
+  *) cfg="$HOME/.config" ;;
+esac
+plugins="$cfg/OpenTabletDriver/Plugins"
+if [ "$#" -ge 1 ] && [ -n "$1" ]; then plugins=$1; fi
+case $(basename -- "$plugins") in
+  HoverAim) dest=$plugins ;;
+  *) dest="$plugins/HoverAim" ;;
+esac
+
+prog="$here/hoveraim"
+[ -f "$prog" ] || prog="$here/hoveraim-linux-x64"
+for f in "$here/HoverAim.Plugin.dll" "$here/HoverAim.Core.dll" "$prog"; do
+  if [ ! -f "$f" ]; then
+    echo "$(basename -- "$f") is missing next to install.sh. Unzip the whole HoverAim zip, then run install.sh again." >&2
+    exit 1
+  fi
+done
+
+mkdir -p -- "$dest"
+cp -f -- "$here/HoverAim.Plugin.dll" "$here/HoverAim.Core.dll" "$dest/"
+echo "Plugin installed:  $dest"
+
+bin="$HOME/.local/bin"
+mkdir -p -- "$bin"
+# copy next to it, then rename: replacing a hoveraim that is running would fail with "Text file busy"
+cp -f -- "$prog" "$bin/.hoveraim.new"
+chmod 755 "$bin/.hoveraim.new"
+mv -f -- "$bin/.hoveraim.new" "$bin/hoveraim"
+echo "Program installed: $bin/hoveraim"
+
+case ":${PATH:-}:" in
+  *":$bin:"*|*":$bin/:"*) ;;
+  *)
+    echo
+    echo "Note: $bin is not on your PATH, so typing hoveraim won't find it yet."
+    echo "  Add this line to ~/.profile (or your shell's config), then log out and back in:"
+    echo "    export PATH=\"\$HOME/.local/bin:\$PATH\""
+    echo "  Until then, run it as: $bin/hoveraim"
+    ;;
+esac
+
+echo
+if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet opentabletdriver.service 2>/dev/null; then
+  if systemctl --user restart opentabletdriver.service; then
+    echo "Restarted OpenTabletDriver (systemd user service) so it loads the plugin."
+  else
+    echo "Restart OpenTabletDriver so it loads the plugin (restarting its service failed)."
+  fi
+else
+  echo "Restart OpenTabletDriver so it loads the plugin."
+fi
+
+cat <<'NEXT'
+
+Next:
+  1. In OpenTabletDriver, Filters: add HoverAim Logger, enable it, then Save and Apply.
+     (HoverAim Filter can stay off until your first hoveraim fit.)
+  2. Run:  hoveraim doctor
+NEXT

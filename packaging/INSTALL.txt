@@ -1,14 +1,32 @@
-HoverAim plugin for OpenTabletDriver 0.6.x
-==========================================
+HoverAim for OpenTabletDriver 0.6.x
+===================================
 
-1. Close OpenTabletDriver.
-2. Copy HoverAim.Plugin.dll and HoverAim.Core.dll into this folder (create it if it isn't there):
-     Windows:  %LOCALAPPDATA%\OpenTabletDriver\Plugins\HoverAim\
-     Linux:    ~/.config/OpenTabletDriver/Plugins/HoverAim/
-   (Portable OTD on Windows: the Plugins folder inside OTD's userdata folder.)
-3. Start OpenTabletDriver again.
-4. In OTD, Filters: add "HoverAim Logger", then "HoverAim Filter". Enable both, then Save and Apply.
-   The Logger must stay on for tuning: hoveraim fit reads its logs.
-5. Download the hoveraim file for your OS from the same release and run:  hoveraim doctor
+Install
+  Windows: double-click install.bat
+  Linux:   sh install.sh
+
+  Portable OpenTabletDriver: give its Plugins folder, e.g.  install.bat "D:\OTD\userdata\Plugins"
+  Running it again upgrades in place.
+
+  What it does:
+    - copies HoverAim.Plugin.dll and HoverAim.Core.dll into OTD's Plugins\HoverAim folder
+      (Windows: %LOCALAPPDATA%\OpenTabletDriver\Plugins\HoverAim, Linux: ~/.config/OpenTabletDriver/Plugins/HoverAim)
+    - copies the hoveraim program:
+        Windows: %LOCALAPPDATA%\HoverAim\hoveraim.exe, added to your PATH, with a "HoverAim" Start menu shortcut
+        Linux:   ~/.local/bin/hoveraim
+    - Linux: restarts the opentabletdriver systemd user service if it is running
+
+  Only have the plugin zip (no install script in it)? Close OTD, copy the two DLLs into the Plugins\HoverAim
+  folder above (create it), and download hoveraim for your OS from the same release.
+
+Then
+  1. Restart OpenTabletDriver (if the script didn't).
+  2. In OTD, Filters: add HoverAim Logger, enable it, then Save and Apply.
+     HoverAim Filter can stay off until your first hoveraim fit.
+  3. Run:  hoveraim doctor   (Windows: or open HoverAim from the Start menu)
+
+Uninstall
+  Windows: double-click uninstall.bat      Linux: sh uninstall.sh
+  It asks before deleting your logs and data.
 
 Full guide: README.md in the GitHub repository.
