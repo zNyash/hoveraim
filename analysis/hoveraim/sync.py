@@ -76,6 +76,13 @@ def pen_track(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
 
 def _sample(t: np.ndarray, xy: np.ndarray, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Linear interpolation; mask is False where the nearest report is more than GAP_S away."""
+    q = np.asarray(q, dtype=float)
+    if len(q) and len(t) > 2 and np.all(np.isfinite(q)):
+        # Only the stretch of the track the queries fall in (plus one report each side): a play is minutes of a
+        # session that can be hours long. Same neighbours, so the same numbers.
+        lo = min(max(int(np.searchsorted(t, q.min(), "left")) - 1, 0), len(t) - 2)
+        hi = max(min(int(np.searchsorted(t, q.max(), "right")) + 1, len(t)), 2)
+        t, xy = t[lo:hi], xy[lo:hi]
     x = np.interp(q, t, xy[:, 0])
     y = np.interp(q, t, xy[:, 1])
     i = np.clip(np.searchsorted(t, q), 1, len(t) - 1)

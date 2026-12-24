@@ -112,11 +112,14 @@ def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
     return movs
 
 
-def hover_at(log: HaimLog, wall_t: np.ndarray) -> np.ndarray:
-    """Hover distance of the nearest raw report (within 20 ms); NaN if unknown or in a gap."""
+def _hover_track(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
     t = log.raw["t"].astype(float)
     hv = log.raw["hover"].astype(float)
     hv[log.raw["hover"] == UNKNOWN_HOVER] = np.nan
+    return t, hv
+
+
+def _hover_lookup(t: np.ndarray, hv: np.ndarray, wall_t: np.ndarray) -> np.ndarray:
     q = np.asarray(wall_t, float)
     if len(t) == 0:
         return np.full(q.shape, np.nan)
@@ -127,6 +130,11 @@ def hover_at(log: HaimLog, wall_t: np.ndarray) -> np.ndarray:
     return out
 
 
+def hover_at(log: HaimLog, wall_t: np.ndarray) -> np.ndarray:
+    """Hover distance of the nearest raw report (within 20 ms); NaN if unknown or in a gap."""
+    return _hover_lookup(*_hover_track(log), wall_t)
+
+
 def hover_profile(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict[str, np.ndarray]:
     """Per movement kind: rows of hover distance from -150 to +150 ms around each note's hit time."""
     if not bm.objects or not (log.raw["hover"] != UNKNOWN_HOVER).any():
@@ -135,9 +143,12 @@ def hover_profile(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict[str, np.nda
     targets = np.array([[o.x, o.y] for o in bm.objects])
     movs = movements_from(targets, times, targets.copy(), bm.radius_osupx, np.ones(2),
                           kinds=[o.kind for o in bm.objects])
+    if not movs:
+        return {}
+    # every row in one lookup: the log is read once, not once per note
+    rows = _hover_lookup(*_hover_track(log), sync.wall_of_song(times[[m.i for m in movs]][:, None] + OFFSETS_MS))
     out: dict[str, list[np.ndarray]] = {}
-    for m in movs:
-        row = hover_at(log, sync.wall_of_song(times[m.i] + OFFSETS_MS))
+    for m, row in zip(movs, rows):
         if np.isfinite(row).sum() >= len(row) // 2:
             out.setdefault(m.kind, []).append(row)
     return {k: np.vstack(v) for k, v in out.items()}
@@ -173,7 +184,13 @@ def jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
     """RMS of the residual from a local quadratic fit, over masked samples (both axes)."""
     if len(t) < 7 or mask.sum() == 0:
         return float("nan")
-    r = _residual(t, xy_mm)
+    return _jitter_of(_residual(t, xy_mm), t, mask)
+
+
+def _jitter_of(r: np.ndarray, t: np.ndarray, mask: np.ndarray) -> float:
+    """jitter_rms from a residual already computed (one fit over the track, many masks)."""
+    if len(t) < 7 or mask.sum() == 0:
+        return float("nan")
     v = _valid(mask, t)
     if v.sum() == 0:
         return float("nan")
@@ -236,22 +253,39 @@ def still_mask(t: np.ndarray, xy_mm: np.ndarray, max_speed: float = STILL_MAX_MM
     return sp < max_speed
 
 
+def _windows_mask(t: np.ndarray, w0: np.ndarray, w1: np.ndarray) -> np.ndarray:
+    """Samples inside any [w0, w1] window (inclusive)."""
+    out = np.zeros(len(t), bool)
+    if not len(w0) or not len(t):
+        return out
+    if np.all(t[1:] >= t[:-1]):
+        a = np.searchsorted(t, w0, "left")
+        b = np.searchsorted(t, w1, "right")
+        keep = b > a
+        d = np.zeros(len(t) + 1, np.int64)
+        np.add.at(d, a[keep], 1)
+        np.add.at(d, b[keep], -1)
+        return np.cumsum(d[:-1]) > 0
+    for lo, hi in zip(w0, w1):
+        out |= (t >= lo) & (t <= hi)
+    return out
+
+
 def hold_stream_masks(t: np.ndarray, sync: PlaySync, bm: Beatmap) -> tuple[np.ndarray, np.ndarray]:
     """Samples (by wall time t) inside hold windows (around isolated circles) and inside stream runs."""
-    times = np.array([o.time_ms for o in bm.objects]) if bm.objects else np.zeros(0)
-    hold = np.zeros(len(t), bool)
-    stream = np.zeros(len(t), bool)
+    t = np.asarray(t, float)
+    objs = bm.objects
+    times = np.array([o.time_ms for o in objs]) if objs else np.zeros(0)
+    nxt = np.r_[np.diff(times), np.inf] if len(times) else np.zeros(0)
     diameter = 2 * bm.radius_osupx
-    for i, o in enumerate(bm.objects):
-        nxt = times[i + 1] - times[i] if i + 1 < len(times) else np.inf
-        if nxt >= HOLD_MIN_NEXT_MS:
-            w0, w1 = sync.wall_of_song([o.time_ms - HOLD_WINDOW_MS, o.time_ms + HOLD_WINDOW_MS])
-            hold |= (t >= w0) & (t <= w1)
-        if i + 1 < len(times):
-            n = bm.objects[i + 1]
-            if classify(nxt, float(np.hypot(n.x - o.x, n.y - o.y)), diameter) == "stream":
-                w0, w1 = sync.wall_of_song([o.time_ms, n.time_ms])
-                stream |= (t >= w0) & (t <= w1)
+    hold_at = np.flatnonzero(nxt >= HOLD_MIN_NEXT_MS)
+    stream_at = [i for i in range(len(objs) - 1)
+                 if classify(nxt[i], float(np.hypot(objs[i + 1].x - objs[i].x, objs[i + 1].y - objs[i].y)),
+                             diameter) == "stream"]
+    hold = _windows_mask(t, sync.wall_of_song(times[hold_at] - HOLD_WINDOW_MS),
+                         sync.wall_of_song(times[hold_at] + HOLD_WINDOW_MS))
+    sa = np.array(stream_at, int)
+    stream = _windows_mask(t, sync.wall_of_song(times[sa]), sync.wall_of_song(times[sa + 1]))
     return hold, stream
 
 
@@ -262,13 +296,15 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict:
     mm = np.column_stack([raw["x"] / am.units_per_mm_x, raw["y"] / am.units_per_mm_y])
     hold, stream = hold_stream_masks(t, sync, bm)
     hold &= still_mask(t, mm)
+    r = _residual(t, mm) if len(t) >= 7 else None  # one fit for every hover bucket
     by_hover = {}
     known = raw["hover"] != 255
     for b in np.unique(raw["hover"][known] // HOVER_BUCKET):
         m = known & (raw["hover"] // HOVER_BUCKET == b) & (hold | stream)
         if m.sum() >= 20:
-            by_hover[int(b) * HOVER_BUCKET] = jitter_rms(t, mm, m)
-    return {"hold": jitter_rms(t, mm, hold), "stream": across_jitter_rms(t, mm, stream), "by_hover": by_hover}
+            by_hover[int(b) * HOVER_BUCKET] = _jitter_of(r, t, m)
+    hold_j = _jitter_of(r, t, hold) if r is not None else float("nan")
+    return {"hold": hold_j, "stream": across_jitter_rms(t, mm, stream), "by_hover": by_hover}
 
 
 def ideal_area(movs: list[Movement], area_w_mm: float, area_h_mm: float) -> dict:

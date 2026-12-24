@@ -130,10 +130,15 @@ def tosu_sync(start_wall: float, speed: float, drift: float = 0.0, pf: Playfield
     return PlaySync(None, None, start_wall, speed, 0.0, drift, pf or Playfield(), np.inf, False)
 
 
-def _pen_osu(log: HaimLog, sync: PlaySync, song_ms: np.ndarray) -> np.ndarray:
+def _pen_screen(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
     am = area_from_header(log.header)
-    t = log.raw["t"].astype(float)
-    xy = tablet_to_screen(am, np.column_stack([log.raw["x"], log.raw["y"]]))
+    return log.raw["t"].astype(float), tablet_to_screen(am, np.column_stack([log.raw["x"], log.raw["y"]]))
+
+
+def _pen_osu(log: HaimLog, sync: PlaySync, song_ms: np.ndarray,
+             track: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
+    """track: _pen_screen(log), when the caller samples the same log many times (an offset only shifts time)."""
+    t, xy = track if track is not None else _pen_screen(log)
     p, ok = _sample(t, xy, sync.wall_of_song(song_ms))
     out = screen_to_osu(sync.pf, p)
     out[~ok] = np.nan
@@ -147,10 +152,11 @@ def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tu
         return rough
     times = np.array([o.time_ms for o in objs])
     targets = np.array([[o.x, o.y] for o in objs])
+    track = _pen_screen(log)
 
     def med(off):
         s = replace(rough, offset_s=off)
-        d = np.linalg.norm(_pen_osu(log, s, times) - targets, axis=1)
+        d = np.linalg.norm(_pen_osu(log, s, times, track) - targets, axis=1)
         d = d[np.isfinite(d)]
         return float(np.median(d)) if len(d) >= 10 else np.inf
 
