@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     pg.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     pg.add_argument("--out", type=Path, default=DEFAULT_PROGRESS)
     pg.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="per-play measures, so each play is measured once")
+    pg.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
     rec = sub.add_parser("record", help="start tosu if it isn't running, then record play state so failed plays count too")
     rec.add_argument("--url", default=None, help="tosu websocket (default ws://127.0.0.1:24050/websocket/v2)")
     rec.add_argument("--out", type=Path, default=None, help="folder for tosu-YYYY-MM-DD.jsonl")
@@ -143,7 +144,7 @@ def _progress(args) -> int:
     from .progress import collect, write_progress
 
     st: dict = {}
-    records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st)
+    records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st, threads=args.threads)
     out = write_progress(records, args.out)
     print(f"{len(records)} plays: {st['new']} new, {st['cached']} from the cache "
           f"({st['flagged']} could not be synced, {st['skipped']} skipped). Progress report: {out}")

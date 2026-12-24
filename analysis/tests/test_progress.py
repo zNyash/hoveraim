@@ -254,3 +254,47 @@ def test_measuring_failure_is_cached(tmp_path, monkeypatch):
     st = {}
     collect(osu, logs, None, cache, stats=st)
     assert calls == [1] and st["flagged"] == 1
+
+
+def _two_replays(tmp_path):
+    from datetime import timedelta
+
+    from conftest import filetime_name, frames_text, write_osr
+    from synth import make_play
+    from test_cli import MD5
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False)
+    _, rep = make_play()
+    end2 = rep.end_utc - timedelta(milliseconds=500)
+    write_osr(osu / "Data" / "r" / filetime_name(MD5, end2), frames_text([tuple(f) for f in rep.frames]),
+              end_utc=end2, md5=MD5)
+    return osu, logs
+
+
+def test_collect_measures_new_plays_on_workers(tmp_path, monkeypatch):
+    import hoveraim.progress as pr
+    osu, logs = _two_replays(tmp_path)
+    one = collect(osu, logs, None, PlayCache(tmp_path / "c1"), threads=1)
+    seen = []
+    real = pr.pmap
+
+    def spy(fn, items, threads):
+        seen.append((fn.__name__, len(items), threads))
+        return real(fn, items, threads)
+    monkeypatch.setattr(pr, "pmap", spy)
+    st = {}
+    many = collect(osu, logs, None, PlayCache(tmp_path / "c2"), stats=st, threads=2)
+    assert len(one) == 2 and st["new"] == 2
+    assert [r.to_json() for r in many] == [r.to_json() for r in one]
+    assert seen == [("_measure_or_error", 2, 2)]
+
+
+def test_cli_progress_threads(tmp_path, monkeypatch, capsys):
+    import hoveraim.progress as pr
+    from hoveraim.parallel import threads_from
+    seen = {}
+    monkeypatch.setattr(pr, "write_progress", lambda recs, out: out)
+    k = dict(new=0, cached=0, flagged=0, skipped=0)
+    monkeypatch.setattr(pr, "collect", lambda *a, stats, threads, **kw: (stats.update(k), seen.setdefault("t", threads), [])[2])
+    assert cli.main(["progress", "--threads", "quarter", "--out", str(tmp_path / "p.html"),
+                     "--cache", str(tmp_path / "c")]) == 0
+    assert seen["t"] == threads_from("quarter")

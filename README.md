@@ -21,7 +21,7 @@ The OTD sliders are the filter's settings: what you see in the UI is what runs.
 Each preset is the steadiest setting (least stream wobble, shake on circles and stop distance, each counted
 against smoothing off) whose added lag stays within the preset's budget.
 
-`fit` and `analyze` work on several CPU threads at once. `--threads half` is the default; `--threads quarter`
+`fit`, `analyze` and `progress` work on several CPU threads at once. `--threads half` is the default; `--threads quarter`
 leaves more room if you play while it runs, `--threads full` is fastest, and `--threads 3` picks an exact number.
 The workers and the simulator run at low priority (nice 10), so osu! and the rest of the PC come first either way.
 `fit` needs the simulator built (`dotnet build src/HoverAim.Sim -c Release`); rebuild it after updating.

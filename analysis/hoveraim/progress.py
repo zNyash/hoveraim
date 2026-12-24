@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from .analyze import analyze  # noqa: E402
+from .parallel import pmap  # noqa: E402
 from .results import MOD_AUTOPILOT, MOD_RELAX  # noqa: E402
 from .playrecord import (PlayCache, PlayRecord, measure_play, play_sources, sync_failed_record,  # noqa: E402
                          unsynced_record)  # noqa: E402
@@ -46,9 +47,17 @@ HEADLINE = [("stream_across_sd_osupx", "Stream spread", "osu!px", 1, False),
 
 # --- collecting --------------------------------------------------------------------------------------------
 
+def _measure_or_error(p) -> PlayRecord | str:
+    try:
+        return measure_play(p)
+    except Exception as e:  # noqa: BLE001
+        return str(e)
+
+
 def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCache,
-            stats: dict | None = None) -> list[PlayRecord]:
-    """Every play found on disk, measured once: cached plays are not read or synced again."""
+            stats: dict | None = None, threads: int = 1) -> list[PlayRecord]:
+    """Every play found on disk, measured once: cached plays are not read or synced again.
+    threads: low-priority worker processes for syncing and measuring the new plays."""
     stats = stats if stats is not None else {}
     found: dict[str, PlayRecord] = {}
 
@@ -63,15 +72,16 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
                if r.source == "replay" and np.isfinite(r.end_utc)]
     old = Path(logs_dir) / "old"
     res = analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=[old] if old.is_dir() else [], skip=skip,
-                  covered=covered, measure=False)
+                  covered=covered, measure=False, threads=threads)
     cached = sum(1 for r in found.values() if r.ok)
     new = 0
     errors = []
+    synced = [p for p in res.plays if p.sync.ok]
+    measured = dict(zip(map(id, synced), pmap(_measure_or_error, synced, threads)))
     for p in res.plays:
-        try:
-            rec = measure_play(p) if p.sync.ok else unsynced_record(p)
-        except Exception as e:  # noqa: BLE001  cached as flagged, so it isn't retried every run
-            errors.append(f"{p.name}: measuring failed ({e})")
+        rec = measured.get(id(p)) if p.sync.ok else unsynced_record(p)
+        if isinstance(rec, str):  # cached as flagged, so it isn't retried every run
+            errors.append(f"{p.name}: measuring failed ({rec})")
             rec = unsynced_record(p)
         cache.put(rec, play_sources(p))
         found[rec.key] = rec
