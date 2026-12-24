@@ -13,7 +13,7 @@ from .metrics import Movement, hover_profile, ideal_area, movements, shake
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync
-from .tosu import fine_sync_objects, read_tosu_plays, tosu_sync
+from .tosu import TosuPlay, fine_sync_objects, read_tosu_plays, tosu_sync
 
 
 @dataclass
@@ -27,6 +27,7 @@ class Play:
     source: str = "replay"   # "replay" (Data/r) or "tosu" (recorder; includes failed/quit plays)
     failed: bool = False
     label: str = ""
+    tosu: TosuPlay | None = None  # the tosu recording this play came from (source "tosu")
 
     def __post_init__(self):
         if self.replay is not None and self.song_range == (0.0, 0.0) and len(self.replay.frames):
@@ -87,10 +88,17 @@ def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLo
 DEFAULT_PLAYS = Path.home() / ".local" / "share" / "hoveraim" / "plays"
 
 
-def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None) -> AnalysisResult:
+def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
+            skip=None, covered=()) -> AnalysisResult:
+    """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
+    (key = "tosu:" + name); skipped plays are left out of res.plays and res.skipped. covered: extra
+    (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice."""
     res = AnalysisResult()
     logs = []
-    for lp in sorted(Path(logs_dir).glob("*.haim")):
+    log_paths = sorted(Path(logs_dir).glob("*.haim"))
+    for d in extra_logs_dirs:
+        log_paths += sorted(Path(d).glob("*.haim"))
+    for lp in log_paths:
         try:
             log = read_haim(lp)
         except (ValueError, OSError) as e:
@@ -115,6 +123,8 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None) -> Ana
         return res
 
     for rp in cands:
+        if skip is not None and skip(rp.name):
+            continue
         try:
             rep = read_osr(rp)
         except Exception as e:  # noqa: BLE001  corrupt replay
@@ -148,7 +158,7 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None) -> Ana
         sync.replay_path = rp
         res.plays.append(Play(rp, rep, log, bm, sync))
 
-    _add_tosu_plays(res, tosu_plays, tracks, db)
+    _add_tosu_plays(res, tosu_plays, tracks, db, skip, covered)
 
     shakes = []
     for p in res.good_plays:
@@ -167,14 +177,14 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None) -> Ana
     return res
 
 
-def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict) -> None:
+def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict, skip=None, covered=()) -> None:
     """Plays seen by the tosu recorder that have no Data/r replay (failed, quit, retried)."""
     pf = Playfield()
     good = res.good_plays
     if good:
         pf = replace(pf, x0=float(np.median([p.sync.pf.x0 for p in good])),
                      y0=float(np.median([p.sync.pf.y0 for p in good])))
-    covered = [p.wall_range for p in res.plays]
+    covered = [p.wall_range for p in res.plays] + [tuple(c) for c in covered]
     for tp in plays:
         if tp.mode != 0:
             continue
@@ -182,6 +192,8 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict)
         end = tp.start_wall + tp.song_end_ms / tp.speed / 1000.0
         if any(min(end, b) - max(start, a) > 0.5 * (end - start) for a, b in covered):
             continue  # the replay already covers this play
+        if skip is not None and skip("tosu:" + tp.name):
+            continue
         label = f"tosu {tp.name}{' (failed)' if tp.failed else ''}"
         log, frac = _best_track(start, end, tracks)
         if log is None or frac < MIN_LOGGED_FRACTION:
@@ -201,7 +213,8 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict)
         sync.replay_path = tp.source
         # only the notes actually played: after a fail/quit the pen is in menus or another map
         bm = replace(bm, objects=[o for o in bm.objects if tp.song_start_ms <= o.time_ms <= tp.song_end_ms])
-        res.plays.append(Play(None, None, log, bm, sync, (tp.song_start_ms, tp.song_end_ms), "tosu", tp.failed, label))
+        res.plays.append(Play(None, None, log, bm, sync, (tp.song_start_ms, tp.song_end_ms), "tosu", tp.failed, label,
+                              tp))
 
 
 def _merge_shake(shakes: list[dict]) -> dict:

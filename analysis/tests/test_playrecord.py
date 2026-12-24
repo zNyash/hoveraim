@@ -1,0 +1,112 @@
+import os
+
+import numpy as np
+import pytest
+
+import hoveraim.analyze as analyze_mod
+import hoveraim.playrecord as pr
+from hoveraim.analyze import analyze
+from hoveraim.playrecord import PlayCache, PlayRecord, measure_play, play_key, play_sources
+from synth import osu_path
+from test_cli import _osu_dir
+
+SETTING = {"ShakeSmoothingHz": 6.0, "SpeedRelease": 0.2, "BrakingWeight": 0.0, "StreamSteadiness": 0.0}
+
+
+def _map_text():
+    times = np.r_[np.arange(2000, 30000, 400.0), np.arange(30000, 40000, 100.0), np.arange(40000, 58000, 400.0)]
+    pts = osu_path(times)
+    lines = [f"{x:.1f},{y:.1f},{t:.0f},1,0,0:0:0:0:" for (x, y), t in zip(pts, times)]
+    return ("osu file format v14\n\n[Metadata]\nTitle:Synth Song\nVersion:Hard\n\n"
+            "[Difficulty]\nCircleSize:4\nOverallDifficulty:8\n\n[HitObjects]\n" + "\n".join(lines) + "\n")
+
+
+def _play(tmp_path, **kw):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False, **kw)
+    res = analyze(osu, logs)
+    (p,) = res.good_plays
+    return p, osu, logs
+
+
+def test_measure_play_fields(tmp_path):
+    p, _, _ = _play(tmp_path)
+    r = measure_play(p)
+    assert r.key == p.replay_path.name == play_key(p)
+    assert (r.title, r.version, r.source, r.failed) == ("Synth Song", "Hard", "replay", False)
+    for f in ("jump_along_mm_x", "jump_along_mm_y", "jump_sd_mm_x", "jump_sd_mm_y", "stream_across_sd_osupx",
+              "stream_gap_ms", "jump_dist_osupx", "stop_error_osupx", "shake_hold_mm"):
+        assert np.isfinite(getattr(r, f)), f
+    assert r.stream_gap_ms == pytest.approx(100, abs=1)
+    assert r.setting is None  # synthetic header has no FilterParamsJson
+    assert r.area_mm == [85.0, 58.0]
+    assert r.results["ur_source"] == "replay estimate"
+    assert r.start_utc == pytest.approx(p.wall_range[0])
+
+
+def test_setting_read_from_log_header(tmp_path):
+    import json
+    p, _, _ = _play(tmp_path)
+    p.log.header["FilterParamsJson"] = json.dumps(dict(SETTING, BrakingRefAccel=20000.0, HabitCurve=[]))
+    assert measure_play(p).setting == SETTING
+
+
+def test_cache_round_trip_and_invalidation(tmp_path, monkeypatch):
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    srcs = play_sources(p)
+    assert p.replay_path in srcs and p.log.paths[0] in srcs
+    cache = PlayCache(tmp_path / "cache")
+    cache.put(rec, srcs)
+    got = cache.get(rec.key, srcs)
+    assert got.to_json() == rec.to_json()
+    assert cache.valid(rec.key)
+    monkeypatch.setattr(pr, "MEASURE_VERSION", pr.MEASURE_VERSION + 1)
+    assert cache.get(rec.key, srcs) is None
+    assert not cache.valid(rec.key)
+    monkeypatch.undo()
+    with open(p.replay_path, "ab") as f:  # a re-exported replay: size changes
+        f.write(b"\0")
+    assert cache.get(rec.key, srcs) is None
+    assert not cache.valid(rec.key)
+
+
+def test_record_json_keeps_nan(tmp_path):
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    rec.results["ur"] = float("nan")
+    back = PlayRecord.from_json(rec.to_json())
+    assert np.isnan(back.results["ur"])
+
+
+def test_analyze_skip_never_reads_replays(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text())
+    seen = []
+
+    def boom(path):
+        raise AssertionError("read_osr called")
+
+    monkeypatch.setattr(analyze_mod, "read_osr", boom)
+    res = analyze(osu, logs, skip=lambda k: seen.append(k) or True)
+    assert res.plays == [] and res.skipped == []
+    assert len(seen) == 3 and all(k.endswith(".osr") for k in seen)
+
+
+def test_analyze_skip_tosu_key(tmp_path):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), replay=False, tosu=True, extra_replays=False)
+    seen = []
+    res = analyze(osu, logs, tmp_path / "plays", skip=lambda k: seen.append(k) or True)
+    assert res.plays == []
+    assert len(seen) == 1 and seen[0].startswith("tosu:tosu-2026-12-23.jsonl@")
+    res = analyze(osu, logs, tmp_path / "plays")
+    assert play_key(res.good_plays[0]) == seen[0]
+    assert (tmp_path / "plays" / "tosu-2026-12-23.jsonl") in play_sources(res.good_plays[0])
+
+
+def test_extra_logs_dirs_finds_old_logs(tmp_path):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False)
+    old = logs / "old"
+    old.mkdir()
+    for f in logs.glob("*.haim"):
+        os.rename(f, old / f.name)
+    assert analyze(osu, logs).good_plays == []
+    assert len(analyze(osu, logs, extra_logs_dirs=[old]).good_plays) == 1
