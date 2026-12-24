@@ -71,9 +71,12 @@ Each log is about 2 MB, so 100 logs take roughly 200 MB. The plugin keeps it the
 To free space yourself, `hoveraim clean` deletes the unused logs and `hoveraim clean --all` deletes every log. Both
 show how many files and MB first, and ask. `hoveraim doctor` shows how much space your logs use.
 
-The `logs/old/` folder is never cleaned and doesn't count toward the limit. `progress` reads it too, so move logs
-there to keep their plays in your history. **Upgrading with more than 100 logs?** The plugin trims to 100 the first
-time OTD loads it, so move the ones you want to keep into `logs/old/` first.
+Cleaning doesn't take plays out of your progress history: once `progress` has measured a play, it stays there
+after its log is deleted. A deleted log does leave `fit`, which needs the pen data.
+
+The `logs/old/` folder is never cleaned and doesn't count toward the limit. **Upgrading with more than 100 logs?**
+The plugin trims to 100 the first time OTD loads it, so run `hoveraim progress` once before that: every play in
+your logs is measured and kept. To keep the log files themselves, move them into `logs/old/`.
 
 ## What each field does
 

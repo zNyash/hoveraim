@@ -3,6 +3,8 @@
 Every play is measured once. A cache entry is used again only while MEASURE_VERSION and the size and mtime of
 each file it was measured from (replay or tosu recording, and the pen logs) are unchanged. Pen logs and tosu
 recordings are appended to while you play, so for those it is enough that the measured part is byte-identical.
+A file that is gone (a log the plugin or `hoveraim clean` deleted, a replay removed) doesn't invalidate the entry for
+`load` and `all`: the play was measured and stays in progress; only a file still there and changed does.
 """
 from __future__ import annotations
 
@@ -301,11 +303,18 @@ class PlayCache:
         return d
 
     @staticmethod
-    def _fresh(d: dict, sources=None) -> bool:
+    def _fresh(d: dict, sources=None, missing_ok: bool = False) -> bool:
+        """missing_ok: a source that no longer exists is fine; one that exists must be unchanged."""
         stored = d.get("sources") or {}
         if sources is not None and {Path(p).name for p in stored} != {Path(s).name for s in sources}:
             return False
-        return bool(stored) and all(_unchanged(locate(Path(p)), st) for p, st in stored.items())
+
+        def ok(p, st) -> bool:
+            where = locate(Path(p))
+            if missing_ok and not where.exists():
+                return True
+            return _unchanged(where, st)
+        return bool(stored) and all(ok(p, st) for p, st in stored.items())
 
     def get(self, key: str, sources: list[Path]) -> PlayRecord | None:
         d = self._load(key)
@@ -319,18 +328,20 @@ class PlayCache:
         return d is not None and self._fresh(d)
 
     def load(self, key: str) -> PlayRecord | None:
+        """The cached record, kept when some of its files are gone (see the module doc)."""
         d = self._load(key)
-        return PlayRecord.from_json(d["record"]) if d is not None and self._fresh(d) else None
+        return PlayRecord.from_json(d["record"]) if d is not None and self._fresh(d, missing_ok=True) else None
 
     def all(self) -> list[PlayRecord]:
-        """Every entry that is still valid."""
+        """Every entry that is still valid, including plays whose files are gone (see the module doc)."""
         out = []
         for p in sorted(self.dir.glob("*.json")) if self.dir.is_dir() else []:
             try:
                 d = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if d.get("measure_version") == MEASURE_VERSION and not _stale_failure(d) and self._fresh(d):
+            if (d.get("measure_version") == MEASURE_VERSION and not _stale_failure(d)
+                    and self._fresh(d, missing_ok=True)):
                 out.append(PlayRecord.from_json(d["record"]))
         return out
 

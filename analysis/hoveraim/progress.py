@@ -1,6 +1,7 @@
 """hoveraim progress: how the hand (raw pen) and game results changed over time.
 
-Reads logs/ and logs/old/. Every play is measured once and cached (playrecord.PlayCache).
+Reads logs/ and logs/old/. Every play is measured once and cached (playrecord.PlayCache); a cached play stays in the
+report after its log (or replay, or tosu recording) is deleted.
 """
 from __future__ import annotations
 
@@ -56,7 +57,8 @@ def _measure_or_error(p) -> PlayRecord | str:
 
 def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCache,
             stats: dict | None = None, threads: int = 1) -> list[PlayRecord]:
-    """Every play found on disk, measured once: cached plays are not read or synced again.
+    """Every play found on disk, measured once: cached plays are not read or synced again. Plays in the cache
+    whose files are gone (logs trimmed by the plugin or `hoveraim clean`) are kept as they were measured.
     threads: low-priority worker processes for syncing and measuring the new plays."""
     stats = stats if stats is not None else {}
     found: dict[str, PlayRecord] = {}
@@ -90,6 +92,12 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
         rec = sync_failed_record(d)
         cache.put(rec, d["sources"])
         found[rec.key] = rec
+    kept = 0
+    for rec in cache.all():  # measured before; its log is gone now (or analyze no longer finds it)
+        if rec.key not in found:
+            found[rec.key] = rec
+            kept += rec.ok
+    cached += kept
     good = sorted((r for r in found.values() if r.ok), key=lambda r: r.start_utc)
     fresh = {play_key(p) for p in res.plays} | {d["key"] for d in res.sync_failed}
     cached_failed = sum(1 for k, r in found.items() if not r.ok and k not in fresh)
@@ -381,7 +389,7 @@ def progress_html(records: list[PlayRecord]) -> str:
              "older tosu recordings have none (–). Relax plays are kept apart: they count for the hand measures, "
              "but their accuracy is shown on its own (Accuracy (Relax)) and they are left out of the other results. "
              "Autopilot plays are left out of everything except the per-play table, since the game aims for "
-             "you.</p>")
+             "you. Once measured, a play stays in this history: it is kept after its logs are cleaned.</p>")
     if days:
         streams, jumps, results = _streams(days, changes), _jumps(days, changes), _results(days, changes)
     else:

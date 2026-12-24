@@ -299,3 +299,95 @@ def test_cli_progress_threads(tmp_path, monkeypatch, capsys):
     assert cli.main(["progress", "--osu", str(osu), "--threads", "quarter", "--out", str(tmp_path / "p.html"),
                      "--cache", str(tmp_path / "c")]) == 0
     assert seen["t"] == threads_from("quarter")
+
+
+# --- plays stay in progress after their logs are cleaned ------------------------------------------------------
+
+def _measured(tmp_path, **kw):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False, **kw)
+    cache = PlayCache(tmp_path / "cache")
+    first = collect(osu, logs, tmp_path / "plays", cache)
+    assert len(first) == 1
+    return osu, logs, cache, first
+
+
+def test_deleted_log_keeps_the_play_with_the_same_numbers(tmp_path):
+    osu, logs, cache, first = _measured(tmp_path)
+    for f in logs.glob("*.haim"):
+        f.unlink()
+    st = {}
+    again = collect(osu, logs, tmp_path / "plays", cache, stats=st)
+    assert [r.to_json() for r in again] == [r.to_json() for r in first]
+    assert st["new"] == 0 and st["cached"] == 1
+
+
+def test_deleted_log_and_replay_keep_the_play(tmp_path):
+    osu, logs, cache, first = _measured(tmp_path)
+    for f in list(logs.glob("*.haim")) + list((osu / "Data" / "r").glob("*.osr")):
+        f.unlink()
+    assert [r.to_json() for r in collect(osu, logs, None, cache)] == [r.to_json() for r in first]
+
+
+def test_deleted_replay_with_log_still_there_keeps_the_play(tmp_path):
+    osu, logs, cache, first = _measured(tmp_path)
+    for f in (osu / "Data" / "r").glob("*.osr"):
+        f.unlink()
+    assert [r.to_json() for r in collect(osu, logs, None, cache)] == [r.to_json() for r in first]
+
+
+def test_deleted_log_of_a_tosu_play_keeps_it(tmp_path):
+    osu, logs, cache, first = _measured(tmp_path, replay=False, tosu=True)
+    assert first[0].source == "tosu"
+    for f in logs.glob("*.haim"):
+        f.unlink()
+    assert [r.to_json() for r in collect(osu, logs, tmp_path / "plays", cache)] == [r.to_json() for r in first]
+
+
+def test_log_moved_to_old_appears_once(tmp_path):
+    import os
+    osu, logs, cache, first = _measured(tmp_path)
+    (logs / "old").mkdir()
+    for f in logs.glob("*.haim"):
+        os.rename(f, logs / "old" / f.name)
+    st = {}
+    again = collect(osu, logs, None, cache, stats=st)
+    assert [r.to_json() for r in again] == [r.to_json() for r in first]
+    assert (st["new"], st["cached"]) == (0, 1)
+
+
+def test_renamed_log_appears_once(tmp_path):
+    import os
+    osu, logs, cache, first = _measured(tmp_path)
+    for f in logs.glob("*.haim"):
+        os.rename(f, logs / ("renamed-" + f.name))
+    st = {}
+    assert len(collect(osu, logs, None, cache, stats=st)) == 1 and st["new"] == 0
+
+
+def test_flagged_play_with_deleted_log_stays_out(tmp_path, monkeypatch):
+    import hoveraim.analyze as an
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), extra_replays=False)
+    cache = PlayCache(tmp_path / "cache")
+    monkeypatch.setattr(an, "fine_sync", _count_and_raise([]))
+    assert collect(osu, logs, None, cache) == []
+    monkeypatch.undo()
+    for f in logs.glob("*.haim"):
+        f.unlink()
+    st = {}
+    assert collect(osu, logs, None, cache, stats=st) == []
+    assert st["flagged"] == 1
+
+
+def test_changed_log_is_measured_again(tmp_path):
+    osu, logs, cache, first = _measured(tmp_path)
+    for f in logs.glob("*.haim"):
+        data = bytearray(f.read_bytes())
+        data[-5] ^= 0x01  # a rewritten log, not one that only grew
+        f.write_bytes(bytes(data))
+    st = {}
+    again = collect(osu, logs, None, cache, stats=st)
+    assert len(again) == 1 and (st["new"], st["cached"]) == (1, 0)
+
+
+def test_progress_html_says_history_is_kept():
+    assert "kept after its logs are cleaned" in progress_html([_rec("1", D1), _rec("2", D2)])

@@ -118,7 +118,8 @@ def run_clean(logs_dir, all_logs: bool, yes: bool, input_fn: Callable[[str], str
     n = len(plan)
     print(f"{n} {what if n != 1 else what[:-1]}, {mb(_size(plan))}, in {logs_dir}.")
     if all_logs:
-        print("Every play in them leaves fit and progress (logs/old/ is not touched).")
+        print("Every play in them leaves fit. progress keeps the plays it has already measured "
+              "(logs/old/ is not touched).")
     if not yes:
         try:
             answer = input_fn("Delete them? [y/N] ")
