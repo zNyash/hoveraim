@@ -276,3 +276,9 @@ def test_fit_stopped_with_ctrl_c_says_so(tmp_path, monkeypatch, capsys):
         pytest.skip("HoverAim.Sim not built")
     assert rc == 130 and "Stopped" in out
     assert not (tmp_path / "p.json").exists() and not (tmp_path / "f").exists()
+
+
+def test_report_says_stop_distance_barely_moves():
+    from hoveraim.report import presets_section
+    html = presets_section({}, _presets(), [{"TravelMm": 10.0, "Multiplier": 1.0}], "p.json")
+    assert "barely moves" in html and "jump ends" in html
