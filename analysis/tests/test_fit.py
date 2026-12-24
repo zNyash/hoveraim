@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from hoveraim.fit import BASE_DEFAULTS, fit, fit_habit_curve, stop_errors
+from hoveraim.fit import BASE_DEFAULTS, PRESETS, fit, fit_habit_curve, fit_presets, stop_errors
 from hoveraim.metrics import Movement
 
 
@@ -27,6 +27,48 @@ def test_fit_never_touches_habit_strength_or_prediction():
     assert fitted["HabitStrength"] == 0
     assert fitted["PredictionEnabled"] is False
     assert fitted["PredictionMs"] == 0
+
+
+def _lag_vs_hz_eval(calls):
+    # heavier smoothing (lower Hz) = less jitter, more slow lag
+    def evaluate(params):
+        calls.append(dict(params))
+        hz = params["ShakeSmoothingHz"]
+        return {"jitter_hold_mm": hz, "jitter_stream_mm": 0.0, "stop_error_osupx": 0.0,
+                "lag_fast_ms": 0.0, "lag_slow_ms": 20.0 / hz}
+    return evaluate
+
+
+def test_presets_respect_their_budgets():
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_lag_vs_hz_eval([]))
+    assert set(res) == set(PRESETS)
+    hz = {name: res[name][0]["ShakeSmoothingHz"] for name in PRESETS}
+    assert hz["stable"] < hz["balanced"] < hz["responsive"]
+    for name, (fast, slow) in PRESETS.items():
+        m = res[name][1]
+        assert m["lag_fast_ms"] <= fast and m["lag_slow_ms"] <= slow
+
+
+def test_presets_share_evaluations():
+    calls = []
+    fit_presets([], dict(BASE_DEFAULTS), evaluate=_lag_vs_hz_eval(calls))
+    keys = [tuple(sorted((k, str(v)) for k, v in c.items())) for c in calls]
+    assert len(keys) == len(set(keys))
+
+
+def test_preset_with_no_feasible_setting_is_none():
+    def evaluate(params):
+        return {"jitter_hold_mm": 1.0, "lag_fast_ms": 99.0, "lag_slow_ms": 99.0}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=evaluate)
+    assert all(res[name] == (None, {}) for name in PRESETS)
+
+
+def test_presets_never_touch_habit_strength_or_prediction():
+    res = fit_presets([], dict(BASE_DEFAULTS, HabitStrength=0.3, PredictionMs=2.0), evaluate=_lag_vs_hz_eval([]))
+    for params, _ in res.values():
+        assert params["HabitStrength"] == 0.3
+        assert params["PredictionMs"] == 2.0
+        assert params["PredictionEnabled"] is False
 
 
 def test_score_stop_error():

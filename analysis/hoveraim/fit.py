@@ -27,8 +27,12 @@ SEARCH = {  # name: (low, high)
     "BrakingWeight": (0.0, 4.0),
     "StreamSteadiness": (0.0, 0.9),
 }
-LAG_FAST_MAX_MS = 2.0
-LAG_SLOW_MAX_MS = 8.0
+# Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves).
+PRESETS: dict[str, tuple[float, float]] = {
+    "responsive": (1.0, 4.0),
+    "balanced": (2.5, 8.0),
+    "stable": (5.0, 15.0),
+}
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
 # Smoothing switched off: the filter then only glides between reports. Lag is measured against this,
@@ -226,13 +230,15 @@ def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM) -> Callable[
 
 # ---------- fitting ----------
 
-def objective(m: Metrics) -> float:
+def objective(m: Metrics, budget: tuple[float, float] = PRESETS["balanced"]) -> float:
     if not m:
         return np.inf
-    if m.get("lag_fast_ms", 0) > LAG_FAST_MAX_MS or m.get("lag_slow_ms", 0) > LAG_SLOW_MAX_MS:
+    fast, slow = budget
+    if m.get("lag_fast_ms", 0) > fast or m.get("lag_slow_ms", 0) > slow:
         return np.inf
     return sum(v for v in (m.get("jitter_hold_mm", 0.0), m.get("jitter_stream_mm", 0.0),
-                           m.get("stream_shape_mm", 0.0), 0.02 * m.get("stop_error_osupx", 0.0)) if np.isfinite(v))
+                           m.get("stream_wobble_mm", 0.0), m.get("stream_shape_mm", 0.0),
+                           0.02 * m.get("stop_error_osupx", 0.0)) if np.isfinite(v))
 
 
 def fit_habit_curve(movs: list[Movement]) -> list[dict]:
@@ -246,26 +252,55 @@ def fit_habit_curve(movs: list[Movement]) -> list[dict]:
     return curve
 
 
-def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
-        sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5) -> tuple[dict, Metrics, Metrics]:
-    """Coordinate search over SEARCH. Never changes HabitStrength or prediction. Returns (params, before, after)."""
-    evaluate = evaluate or make_evaluator(plays, sim_path)
+def _memo(evaluate: Callable[[dict], Metrics]) -> Callable[[dict], Metrics]:
+    cache: dict[str, Metrics] = {}
+
+    def run(params: dict) -> Metrics:
+        key = json.dumps(params, sort_keys=True)
+        if key not in cache:
+            cache[key] = evaluate(params)
+        return cache[key]
+    return run
+
+
+def _search(evaluate: Callable[[dict], Metrics], base: dict, budget: tuple[float, float],
+            passes: int, steps: int) -> tuple[dict | None, Metrics]:
+    """Coordinate search over SEARCH within one lag budget. (None, {}) if no candidate met it."""
     cur = dict(base)
-    before = evaluate(cur)
-    best_score = objective(before)
-    best_metrics = before
+    best_metrics = evaluate(cur)
+    best_score = objective(best_metrics, budget)
+    found = np.isfinite(best_score)
     ranges = dict(SEARCH)
     for _ in range(passes):
         for name, (lo, hi) in ranges.items():
             for v in np.linspace(lo, hi, steps):
                 cand = dict(cur, **{name: float(v)})
                 m = evaluate(cand)
-                s = objective(m)
-                if s < best_score:
-                    best_score, best_metrics, cur = s, m, cand
+                sc = objective(m, budget)
+                if sc < best_score:
+                    best_score, best_metrics, cur, found = sc, m, cand, True
         ranges = {k: (max(SEARCH[k][0], cur[k] - (hi - lo) / 4), min(SEARCH[k][1], cur[k] + (hi - lo) / 4))
                   for k, (lo, hi) in ranges.items()}
+    if not found:
+        return None, {}
     cur["HabitStrength"] = base.get("HabitStrength", 0.0)
     cur["PredictionEnabled"] = base.get("PredictionEnabled", False)
     cur["PredictionMs"] = base.get("PredictionMs", 0.0)
-    return cur, before, best_metrics
+    return cur, best_metrics
+
+
+def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
+                sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5) -> dict[str, tuple[dict | None, Metrics]]:
+    """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
+    Never changes HabitStrength or prediction."""
+    run = _memo(evaluate or make_evaluator(plays, sim_path))
+    return {name: _search(run, base, budget, passes, steps) for name, budget in PRESETS.items()}
+
+
+def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
+        sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5) -> tuple[dict, Metrics, Metrics]:
+    """The balanced preset alone. Returns (params, before, after); params = base if nothing met the budget."""
+    run = _memo(evaluate or make_evaluator(plays, sim_path))
+    before = run(dict(base))
+    params, after = _search(run, base, PRESETS["balanced"], passes, steps)
+    return (params, before, after) if params is not None else (dict(base), before, before)
