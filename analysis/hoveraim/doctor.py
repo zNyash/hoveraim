@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import paths
+from .fit import DOTNET_HINT
 
 FILTER_PATH = "HoverAim.Plugin.HoverAimFilter"
 LOGGER_PATH = "HoverAim.Plugin.HoverAimLogger"
 DLLS = ("HoverAim.Plugin.dll", "HoverAim.Core.dll")
 SIM_TIMEOUT_S = 10.0
-DOTNET_HINT = "HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too): https://dotnet.microsoft.com/download/dotnet/8.0"
+
 
 
 @dataclass(frozen=True)
@@ -104,9 +105,8 @@ def _check_sim(sim: Path | None) -> Check:
 
 
 def _looks_like_missing_runtime(text: str) -> bool:
-    t = text.lower()
-    return "framework" in t and ("not found" in t or "no frameworks" in t) or "install .net" in t or \
-        "you must install" in t
+    from .fit import sim_start_error
+    return sim_start_error(text) is not None
 
 
 def _check_logs(logs_dir: Path) -> Check:
@@ -135,8 +135,7 @@ def _safe(name: str, fn, *args) -> Check:
 
 def _default_sim() -> Path | None:
     from . import fit
-    find = getattr(fit, "find_sim", None)
-    return find() if find else fit.DEFAULT_SIM
+    return fit.find_sim()
 
 
 def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = None, sim: Path | None = None,

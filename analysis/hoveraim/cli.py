@@ -184,9 +184,22 @@ def _fit(args) -> int:
     from .fit import DEFAULT_SIM, fit_habit_curve, fit_presets, sim_defaults
     from .report import presets_section, write_report
 
+    import subprocess
+
+    from .fit import DOTNET_HINT, sim_start_error
+
     sim = args.sim or DEFAULT_SIM
     if not sim.exists():
-        print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release")
+        print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release (or set HOVERAIM_SIM)")
+        return 1
+    try:
+        base = sim_defaults(sim)
+    except subprocess.CalledProcessError as e:
+        print(sim_start_error(e.stderr or "") or f"HoverAim.Sim failed to start (exit code {e.returncode}): "
+              f"{(e.stderr or '').strip()[-300:]}")
+        return 1
+    except OSError as e:
+        print(f"HoverAim.Sim could not start ({e}). {DOTNET_HINT}")
         return 1
     note = f", {args.threads.note}" if getattr(args.threads, "note", "") else ""
     print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
@@ -195,7 +208,6 @@ def _fit(args) -> int:
         print("No synced plays yet: play some maps with the HoverAim Logger on, then run again.")
         write_report(res, args.out)
         return 1
-    base = sim_defaults(sim)
     try:
         presets = fit_presets(res.good_plays, base, sim_path=sim, threads=args.threads)
     except KeyboardInterrupt:

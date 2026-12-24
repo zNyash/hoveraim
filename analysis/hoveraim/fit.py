@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -61,7 +62,48 @@ STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
 HABIT_BUCKETS = [(0, 25), (25, 50), (50, 100), (100, 400)]
-DEFAULT_SIM = Path(__file__).resolve().parents[2] / "src" / "HoverAim.Sim" / "bin" / "Release" / "net8.0" / "HoverAim.Sim"
+DOTNET_URL = "https://dotnet.microsoft.com/download/dotnet/8.0"
+DOTNET_HINT = f"HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too): {DOTNET_URL}"
+SIM_ENV = "HOVERAIM_SIM"
+
+
+def sim_name(platform: str | None = None) -> str:
+    return "HoverAim.Sim.exe" if (platform or sys.platform).startswith("win") else "HoverAim.Sim"
+
+
+SIM_NAME = sim_name()
+REPO_SIM = Path(__file__).resolve().parents[2] / "src" / "HoverAim.Sim" / "bin" / "Release" / "net8.0" / SIM_NAME
+
+
+def find_sim(repo_sim: Path = REPO_SIM, env=None) -> Path | None:
+    """The simulator: inside the ready-to-run hoveraim file (sys._MEIPASS/sim), then the repo's build output,
+    then $HOVERAIM_SIM. None when there is none."""
+    env = os.environ if env is None else env
+    cands = []
+    if getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None):
+        cands.append(Path(sys._MEIPASS) / "sim" / SIM_NAME)
+    cands.append(Path(repo_sim))
+    if env.get(SIM_ENV):
+        cands.append(Path(env[SIM_ENV]))
+    for c in cands:
+        if c.is_file():
+            if os.name == "posix" and not os.access(c, os.X_OK):
+                try:  # an unpacked bundle can lose the executable bit
+                    c.chmod(c.stat().st_mode | 0o111)
+                except OSError:
+                    pass
+            return c
+    return None
+
+
+def sim_start_error(stderr: str) -> str | None:
+    """The .NET runtime message when the simulator's error output says the runtime is missing, else None."""
+    t = (stderr or "").lower()
+    missing = ("you must install" in t and ".net" in t) or ("framework" in t and ("not found" in t or "was not found" in t))
+    return DOTNET_HINT if missing else None
+
+
+DEFAULT_SIM = find_sim() or REPO_SIM
 SIM_DTYPE = np.dtype([("t", "<f8"), ("x", "<f4"), ("y", "<f4")])
 
 Metrics = dict[str, float]
