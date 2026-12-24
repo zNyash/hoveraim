@@ -248,6 +248,18 @@ class PlayCache:
         d = self._load(key)
         return PlayRecord.from_json(d["record"]) if d is not None and self._fresh(d) else None
 
+    def all(self) -> list[PlayRecord]:
+        """Every entry that is still valid."""
+        out = []
+        for p in sorted(self.dir.glob("*.json")) if self.dir.is_dir() else []:
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if d.get("measure_version") == MEASURE_VERSION and self._fresh(d):
+                out.append(PlayRecord.from_json(d["record"]))
+        return out
+
     def put(self, record: PlayRecord, sources: list[Path]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         d = {"measure_version": MEASURE_VERSION, "sources": {str(Path(s)): _stamp(Path(s)) for s in sources},

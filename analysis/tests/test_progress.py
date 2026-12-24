@@ -1,0 +1,131 @@
+from datetime import datetime
+
+import numpy as np
+
+import hoveraim.cli as cli
+from hoveraim.playrecord import PlayCache, PlayRecord
+from hoveraim.progress import (NOT_ENOUGH, by_day, collect, headline, progress_html, same_map, setting_changes)
+from test_cli import _osu_dir
+from test_playrecord import _map_text
+
+A = {"ShakeSmoothingHz": 6.0, "SpeedRelease": 0.2, "BrakingWeight": 0.0, "StreamSteadiness": 0.0}
+B = dict(A, ShakeSmoothingHz=4.0)
+NAN = float("nan")
+
+
+def _rec(key, when, *, stream=8.0, md5="m" * 32, mods=0, setting=A, area=(85.0, 58.0), results=None, **kw):
+    r = PlayRecord(key=key, start_utc=when.timestamp(), md5=md5, title="Song", version="Hard", mods=mods,
+                   source="replay", failed=False, setting=setting, area_mm=list(area),
+                   jump_along_mm_x=0.5, jump_along_mm_y=-0.2, jump_sd_mm_x=1.0, jump_sd_mm_y=1.2,
+                   stream_across_sd_osupx=stream, shake_hold_mm=0.02, stop_error_osupx=10.0,
+                   stream_gap_ms=100.0, jump_dist_osupx=200.0,
+                   results=results if results is not None else
+                   {"counts": [100, 2, 0, 1], "accuracy": 0.98, "max_combo": 90, "ur": 90.0,
+                    "tap_mean_ms": -5.0, "taps": 100, "ur_source": "replay estimate"})
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return r
+
+
+D1, D2 = datetime(2026, 12, 23, 15, 0), datetime(2026, 12, 24, 15, 0)
+
+
+def test_by_day_two_dates_and_nan_left_out():
+    relax = {"counts": [50, 0, 0, 0], "accuracy": 1.0, "max_combo": 50, "ur": NAN, "tap_mean_ms": NAN,
+             "taps": 0, "ur_source": "replay estimate"}
+    recs = [_rec("a", D1, stream=8.0), _rec("b", D1.replace(hour=16), stream=10.0, results=relax),
+            _rec("c", D2, stream=NAN, results={})]
+    days = by_day(recs)
+    assert [d["date"] for d in days] == ["2026-12-23", "2026-12-24"]
+    assert days[0]["plays"] == 2
+    assert days[0]["stream_across_sd_osupx"] == 9.0
+    assert days[0]["ur_replay"] == 90.0  # the relax play's NaN does not drag it to 45 or 0
+    assert days[0]["misses"] == 0.5
+    assert np.isnan(days[1]["stream_across_sd_osupx"]) and np.isnan(days[1]["accuracy"])
+    assert days[0]["stream_gap_ms"] == 100.0 and days[0]["jump_dist_osupx"] == 200.0
+
+
+def test_setting_changes_ignore_unknown():
+    recs = [_rec("0", D1, setting=None), _rec("1", D1.replace(hour=16)), _rec("2", D1.replace(hour=17)),
+            _rec("3", D2, setting=None), _rec("4", D2.replace(hour=16), setting=B)]
+    ch = setting_changes(recs)
+    assert len(ch) == 1
+    assert ch[0][0] == recs[4].start_utc and "4.0" in ch[0][1]
+
+
+def test_area_change_is_a_change():
+    recs = [_rec("1", D1), _rec("2", D2, area=(90.0, 60.0))]
+    (ch,) = setting_changes(recs)
+    assert "90" in ch[1]
+
+
+def test_same_map_needs_two_dates():
+    recs = [_rec("1", D1, stream=9.0), _rec("2", D2, stream=7.0),
+            _rec("3", D1, md5="o" * 32), _rec("4", D1.replace(hour=18), md5="o" * 32),
+            _rec("5", D2, mods=64)]
+    (m,) = same_map(recs)
+    assert m["first"].key == "1" and m["latest"].key == "2" and m["days"] == 2
+
+
+def test_headline():
+    assert headline(by_day([_rec("1", D1)])) == [NOT_ENOUGH]
+    assert NOT_ENOUGH == "Not enough history yet: play on at least two days."
+    lines = headline(by_day([_rec("1", D1, stream=10.0), _rec("2", D2, stream=8.0)]))
+    s = next(x for x in lines if x.startswith("Stream spread"))
+    assert s == "Stream spread went from 10.0 to 8.0 osu!px (−20%)."
+
+
+def test_headline_skips_measures_missing_on_one_side():
+    lines = headline(by_day([_rec("1", D1, stream=NAN), _rec("2", D2, stream=8.0)]))
+    assert not any(x.startswith("Stream spread") for x in lines)
+
+
+def test_progress_html_sections():
+    html = progress_html([_rec("1", D1), _rec("2", D2, setting=B), _rec("3", D2, setting=None)])
+    pos = [html.index(h) for h in ("Headline", "Streams per day", "Jumps per day", "Results per day",
+                                   "Same map, more than once", "Every play")]
+    assert pos == sorted(pos)
+    assert "replay estimate" in html and "unknown" in html
+    assert '<img src="data:image/png;base64,' in html
+
+
+def test_progress_html_with_one_day_still_lists_plays():
+    html = progress_html([_rec("only-play", D1)])
+    assert "Not enough history yet" in html
+    assert html.count("Song [Hard]") >= 1 and html.index("Song [Hard]") > html.index("Every play")
+
+
+def test_collect_uses_the_cache(tmp_path):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text())
+    cache = PlayCache(tmp_path / "cache")
+    st = {}
+    recs = collect(osu, logs, None, cache, stats=st)
+    assert len(recs) == 1 and st["new"] == 1 and st["cached"] == 0
+    st = {}
+    again = collect(osu, logs, None, cache, stats=st)
+    assert st["new"] == 0 and st["cached"] == 1
+    assert [r.to_json() for r in again] == [r.to_json() for r in recs]
+
+
+def test_collect_reads_old_logs_and_tosu_not_double_counted(tmp_path):
+    import os
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text(), tosu=True, extra_replays=False)
+    (logs / "old").mkdir()
+    for f in logs.glob("*.haim"):
+        os.rename(f, logs / "old" / f.name)
+    cache = PlayCache(tmp_path / "cache")
+    assert [r.source for r in collect(osu, logs, tmp_path / "plays", cache)] == ["replay"]
+    st = {}
+    assert [r.source for r in collect(osu, logs, tmp_path / "plays", cache, stats=st)] == ["replay"]
+    assert st["new"] == 0
+
+
+def test_cli_progress(tmp_path, capsys):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text())
+    out = tmp_path / "p" / "progress.html"
+    rc = cli.main(["progress", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
+                   "--out", str(out), "--cache", str(tmp_path / "cache")])
+    assert rc == 0 and out.is_file()
+    printed = capsys.readouterr().out
+    assert str(out) in printed and "1 new" in printed and "0 from the cache" in printed
+    assert "Not enough history yet" in out.read_text()

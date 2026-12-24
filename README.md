@@ -22,6 +22,20 @@ The OTD sliders are the filter's settings: what you see in the UI is what runs.
 time OTD applies settings; it only matters if you raise Habit correction and Braking weight above 0. The report (`report.html`) shows the
 same table, plus what each preset measured on your plays.
 
+### Presets and progress
+
+Every `fit` is saved to `~/.local/share/hoveraim/fits/<date>.json`, with a copy of its report next to it.
+
+- `uv run hoveraim presets` prints the latest fit's table again straight away, without fitting.
+- `uv run hoveraim presets --all` lists every fit: its date, how many plays it used and each preset's four values.
+
+`uv run hoveraim progress` writes `~/.local/share/hoveraim/progress.html`: how your hand (the raw pen, before the
+filter) and your results changed day by day, with filter-setting changes marked, plus maps you played on more than
+one day. It reads `logs/` and also `logs/old/`: logs you move there no longer count for `fit`, but they're still
+your "before" here. Each play is measured once and cached in `~/.local/share/hoveraim/cache/plays/`, so the first
+run is slow and later ones only measure new plays. The unstable rate is labelled by source: "replay estimate" (from
+the replay's key presses, an approximation) or "tosu" (the game's own, from `hoveraim record`).
+
 ## Recording failed plays (tosu)
 
 osu! stable only saves replays for finished maps. To analyse failed/quit plays too, run the recorder while playing:

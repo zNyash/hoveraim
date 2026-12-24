@@ -11,6 +11,8 @@ DEFAULT_OSU = HOME / "Games" / "osu!"
 DEFAULT_LOGS = HOME / ".local" / "share" / "hoveraim" / "logs"
 DEFAULT_REPORT = HOME / ".local" / "share" / "hoveraim" / "report.html"
 DEFAULT_PARAMS = HOME / ".local" / "share" / "hoveraim" / "params.json"
+DEFAULT_PROGRESS = HOME / ".local" / "share" / "hoveraim" / "progress.html"
+DEFAULT_CACHE = HOME / ".local" / "share" / "hoveraim" / "cache" / "plays"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,6 +34,12 @@ def main(argv: list[str] | None = None) -> int:
     ps = sub.add_parser("presets", help="show the latest fit's presets again, without fitting")
     ps.add_argument("--all", action="store_true", help="one line per saved fit, oldest first")
     ps.add_argument("--fits-dir", type=Path, default=None, help="where fits are saved (default ~/.local/share/hoveraim/fits)")
+    pg = sub.add_parser("progress", help="write a report of how your aim and results changed over time")
+    pg.add_argument("--osu", type=Path, default=DEFAULT_OSU)
+    pg.add_argument("--logs", type=Path, default=DEFAULT_LOGS, help="pen logs; its old/ folder is read too")
+    pg.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
+    pg.add_argument("--out", type=Path, default=DEFAULT_PROGRESS)
+    pg.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="per-play measures, so each play is measured once")
     rec = sub.add_parser("record", help="start tosu if it isn't running, then record play state so failed plays count too")
     rec.add_argument("--url", default=None, help="tosu websocket (default ws://127.0.0.1:24050/websocket/v2)")
     rec.add_argument("--out", type=Path, default=None, help="folder for tosu-YYYY-MM-DD.jsonl")
@@ -54,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fit(args)
     elif args.cmd == "presets":
         return _presets(args)
+    elif args.cmd == "progress":
+        return _progress(args)
     return 0
 
 
@@ -110,6 +120,18 @@ def _presets(args) -> int:
     f = fits[-1]
     print(f"Fit from {when_label(f)} on {len(f.get('plays') or [])} plays:\n")
     print(format_presets(as_presets(f)))
+    return 0
+
+
+def _progress(args) -> int:
+    from .playrecord import PlayCache
+    from .progress import collect, write_progress
+
+    st: dict = {}
+    records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st)
+    out = write_progress(records, args.out)
+    print(f"{len(records)} plays: {st['new']} new, {st['cached']} from the cache "
+          f"({st['flagged']} could not be synced, {st['skipped']} skipped). Progress report: {out}")
     return 0
 
 
