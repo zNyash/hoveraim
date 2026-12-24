@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from hoveraim import doctor
+from hoveraim import doctor, paths
 from hoveraim.doctor import Check, run_checks
 
 FILTER = "HoverAim.Plugin.HoverAimFilter"
@@ -28,8 +28,10 @@ def _sim(tmp_path, body=None, name="fake-sim"):
 
 def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True, sim_body=None):
     home = tmp_path / "home"
-    env = {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "cfg")}
-    otd = home / "cfg" / "OpenTabletDriver"
+    env = {"HOME": str(home), "XDG_DATA_HOME": str(home / "data"), "XDG_CONFIG_HOME": str(home / "cfg"),
+           "USERPROFILE": str(home), "LOCALAPPDATA": str(home / "local")}  # works on the OS running the tests
+    otd = paths.otd_config_dir(env)
+    data = paths.data_dir(env)
     otd.mkdir(parents=True)
     if settings is not None:
         (otd / "settings.json").write_text(settings if isinstance(settings, str) else json.dumps(settings))
@@ -43,10 +45,10 @@ def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True
     if osu:
         (osu_dir / "osu!.db").write_bytes(b"x")
     if logs:
-        (home / "data" / "hoveraim" / "logs").mkdir(parents=True)
-        (home / "data" / "hoveraim" / "logs" / "2026-12-24_120000.haim").write_bytes(b"x")
+        (data / "logs").mkdir(parents=True)
+        (data / "logs" / "2026-12-24_120000.haim").write_bytes(b"x")
     tosu_exe = _sim(tmp_path, "true", name="fake-tosu") if tosu else tmp_path / "no-tosu"
-    kw = dict(env=env, platform="linux", sim=_sim(tmp_path, sim_body) if sim_body is not False else tmp_path / "nosim",
+    kw = dict(env=env, sim=_sim(tmp_path, sim_body) if sim_body is not False else tmp_path / "nosim",
               osu_candidates=[osu_dir], tosu_candidates=[tosu_exe])
     return kw
 

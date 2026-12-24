@@ -1,11 +1,14 @@
 """Per-OS paths: Linux defaults stay exactly what they were, XDG is honoured, Windows uses %LOCALAPPDATA%."""
 from pathlib import Path
 
+import os
+
 import pytest
 
 from hoveraim import paths
 from hoveraim.cli import main
 
+posix_only = pytest.mark.skipif(os.name != "posix", reason="looks at real Linux folders")
 LINUX = {"HOME": "/home/ann"}
 WIN_LOCAL = r"C:\Users\Jöhn Doe\AppData\Local"
 WIN = {"LOCALAPPDATA": WIN_LOCAL, "USERPROFILE": r"C:\Users\Jöhn Doe"}
@@ -17,6 +20,7 @@ def test_linux_without_xdg_gives_todays_paths():
     assert str(paths.otd_settings(env=LINUX, platform="linux")) == "/home/ann/.config/OpenTabletDriver/settings.json"
 
 
+@posix_only
 def test_linux_real_home_matches_the_old_hard_coded_folder(monkeypatch):
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     assert paths.data_dir(platform="linux") == Path.home() / ".local" / "share" / "hoveraim"
@@ -65,6 +69,7 @@ def test_osu_candidates_linux_order_starts_with_the_known_places():
     assert len(cands) == len(set(cands))
 
 
+@posix_only
 def test_osu_candidates_linux_finds_bottles_and_lutris_prefixes(tmp_path):
     home = tmp_path / "home"
     bottle = home / ".local/share/bottles/bottles/osu stable/drive_c/osu!"

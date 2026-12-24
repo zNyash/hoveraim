@@ -4,6 +4,8 @@ import pytest
 
 from hoveraim.parallel import LOW_PRIORITY, pmap, threads_from
 
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Linux process behaviour (fork, nice, shell-script fakes)")
+
 
 @pytest.mark.parametrize("spec, cpus, want", [
     ("full", 8, 8), ("half", 8, 4), ("quarter", 8, 2), ("HALF", 8, 4), (None, 8, 4),
@@ -36,6 +38,7 @@ def test_pmap_keeps_order():
     assert pmap(_square, [], 3) == []
 
 
+@posix_only
 def test_pmap_workers_run_at_low_priority():
     before = os.getpriority(os.PRIO_PROCESS, 0)
     assert all(n >= LOW_PRIORITY for n in pmap(_nice, range(4), 2))

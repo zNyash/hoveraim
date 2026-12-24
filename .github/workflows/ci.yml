@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: astral-sh/setup-uv@v5
+      - name: Build (plugin, simulator, tests)
+        run: dotnet build -c Release --nologo
+      - name: dotnet test
+        run: dotnet test tests/HoverAim.Core.Tests -c Release --no-build --nologo
+      - name: pytest
+        working-directory: analysis
+        run: uv run --python 3.13 pytest -q

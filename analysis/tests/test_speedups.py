@@ -117,6 +117,8 @@ def test_jitter_and_wobble_match_reference():
 
 from hoveraim import fit as fit_mod  # noqa: E402
 
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Linux process behaviour (fork, nice, shell-script fakes)")
+
 
 def _fake_sim_output(log, seed=2):
     """1 kHz, lightly smoothed and noisy, with a gap: what the simulator might give."""
@@ -243,6 +245,7 @@ def test_evaluator_matches_the_old_one(tmp_path, split):
     _metrics_equal({k: again[k] for k in old[1]}, old[1])
 
 
+@posix_only
 def test_evaluator_workers_and_simulators_run_at_low_priority(tmp_path):
     _need_sim()
     from hoveraim.parallel import LOW_PRIORITY
@@ -320,6 +323,7 @@ def _alive(pid):
         return False
 
 
+@posix_only
 def test_interrupted_fit_stops_its_workers_and_simulators(tmp_path, monkeypatch):
     import time
     _need_sim()
@@ -351,6 +355,7 @@ def _fake_sim(tmp_path, body):
     return p
 
 
+@posix_only
 @pytest.mark.parametrize("body, says, not_says", [
     ("sys.stdin.readline(); time.sleep(30)", "no answer in 1 s", "rebuild"),
     ("sys.stdin.readline(); sys.exit(3)", "exited with code 3", "rebuild"),

@@ -1,3 +1,6 @@
+import os
+
+import pytest
 from datetime import timedelta
 
 import numpy as np
@@ -7,6 +10,8 @@ from hoveraim.cli import analyze
 from hoveraim.haimlog import UNIX_EPOCH_TICKS
 from hoveraim.report import write_report
 from synth import START, make_play, osu_path
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="Linux process behaviour (fork, nice, shell-script fakes)")
 
 MD5 = "m" * 32
 
@@ -244,6 +249,7 @@ def _sync_boom(*a, **k):
     raise ValueError("no match")
 
 
+@posix_only
 def test_replay_sync_failure_is_recorded_on_several_workers(tmp_path, monkeypatch):
     import hoveraim.analyze as an
     osu, logs = _osu_dir(tmp_path)

@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from hoveraim import recorder
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Linux process behaviour (shell-script fakes, signals)")
 from hoveraim.recorder import find_tosu, port_open, run_record
 
 
