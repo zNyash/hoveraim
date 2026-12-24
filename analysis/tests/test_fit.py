@@ -504,3 +504,105 @@ def test_workers_report_each_result_to_the_parent():
     finally:
         w.close()
     assert out == [0, 1, 2, 3, 4] and sorted(seen) == [0, 1, 2, 3, 4]
+
+
+# ---------- sample search ----------
+
+def _fake_plays(n_maps=40, per_map=3, seed=0):
+    """Plays with made-up maps: varied stream share, jump count and length; several plays per map."""
+    from types import SimpleNamespace
+
+    from hoveraim.beatmap import Beatmap, HitObject
+    rng = np.random.default_rng(seed)
+    plays = []
+    for m in range(n_maps):
+        stream = rng.uniform(0, 0.9)
+        objs, t, x = [], 1000.0, 100.0
+        for _ in range(int(rng.integers(100, 600))):
+            if rng.random() < stream:
+                t += 100.0
+                x = x + 20.0 if x < 400 else 100.0
+            else:
+                t += 400.0
+                x = 100.0 if x > 250 else 400.0
+            objs.append(HitObject(t, x, 192.0, "circle"))
+        bm = Beatmap(objs, 4.0, title=f"map{m}")
+        for k in range(per_map):
+            end = objs[-1].time_ms * (1.0 - 0.3 * k / per_map)
+            plays.append(SimpleNamespace(beatmap=bm, song_range=(0.0, end), replay=SimpleNamespace(beatmap_md5=f"{m:032d}"),
+                                         tosu=None, name=f"p{m}-{k}"))
+    return plays
+
+
+def test_pick_sample_is_deterministic_capped_and_covers_extremes():
+    from hoveraim.fit import _play_features, pick_sample
+    plays = _fake_plays()
+    a = pick_sample(plays)
+    assert len(a) == 28 and len(set(a)) == 28
+    assert a == pick_sample(list(plays))
+    maps = [plays[i].replay.beatmap_md5 for i in a]
+    assert max(maps.count(m) for m in maps) <= 2
+    assert len(set(maps)) == 28  # distinct maps first: there are 40
+    f = np.array([_play_features(p) for p in plays])  # stream share, jumps, length
+    assert int(np.argmax(f[:, 2])) in a and int(np.argmax(f[:, 0])) in a
+    few = _fake_plays(n_maps=10)  # 30 plays on 10 maps: at most 2 each
+    b = pick_sample(few)
+    assert len(b) == 20
+    assert max([few[i].replay.beatmap_md5 for i in b].count(m) for m in {few[i].replay.beatmap_md5 for i in b}) <= 2
+
+
+class _SampleEval:
+    """lag grows with heavier smoothing; on all plays it is 15% higher than on the sample, so the sample's best
+    setting can be over budget on all plays."""
+
+    def __init__(self, n):
+        self.n = n
+        self.subsets = []
+        self.full_calls = []
+
+    def _m(self, p, factor):
+        hz = p["ShakeSmoothingHz"]
+        return {"jitter_hold_mm": hz, "lag_fast_ms": 0.0, "lag_slow_ms": factor * 20.0 / hz, "lag_decel_ms": 0.0}
+
+    def many(self, plist, plays=None):
+        if plays is None:
+            self.full_calls.append(list(plist))
+        return [self._m(p, 1.0 if plays is not None else 1.15) for p in plist]
+
+    def __call__(self, p):
+        return self.many([p])[0]
+
+    def subset(self, idx):
+        self.subsets.append(list(idx))
+        ev = self
+
+        class Sub:
+            def many(self, plist):
+                return ev.many(plist, plays=idx)
+
+            def __call__(self, p):
+                return ev.many([p], plays=idx)[0]
+        return Sub()
+
+
+def test_sample_search_confirms_on_all_plays():
+    from hoveraim.fit import objective
+    plays = _fake_plays()
+    ev = _SampleEval(len(plays))
+    res = fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
+    assert len(ev.subsets) == 1 and len(ev.subsets[0]) == 28
+    assert len(ev.full_calls) == 1  # one confirm batch on all plays
+    for name, budget in PRESETS.items():
+        params, m = res[name]
+        assert params is not None, name
+        assert m["lag_slow_ms"] == pytest.approx(1.15 * 20.0 / params["ShakeSmoothingHz"])  # all-plays metrics
+        assert np.isfinite(objective(m, budget)), name
+    # the sample's best responsive setting (lag 4.0 at 5 Hz on the sample) is 4.6 ms on all plays: over budget
+    assert res["responsive"][0]["ShakeSmoothingHz"] > 5.0 * 1.15 * 0.999
+
+
+def test_no_sampling_with_40_plays_or_fewer():
+    plays = _fake_plays(n_maps=20, per_map=2)
+    ev = _SampleEval(len(plays))
+    fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
+    assert ev.subsets == []

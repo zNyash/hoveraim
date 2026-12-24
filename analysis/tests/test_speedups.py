@@ -372,3 +372,18 @@ def test_sim_server_errors_say_what_happened(tmp_path, body, says, not_says):
     assert says in str(e.value) and (not_says is None or not_says not in str(e.value))
     srv.close()
     assert srv.proc.poll() is not None  # never left running
+
+
+def test_subset_scores_only_its_plays_with_the_same_numbers(tmp_path):
+    _need_sim()
+    plays = _split_track_plays(tmp_path)
+    p = dict(fit_mod.BASE_DEFAULTS, ShakeSmoothingHz=3.0)
+    with fit_mod.make_evaluator(plays, threads=2) as ev:
+        sub = ev.subset([2])(p)
+        both = ev.many([p], plays=[0, 2])[0]
+    with fit_mod.make_evaluator([plays[2]]) as one:
+        alone = one(p)
+    assert sub.keys() == alone.keys()
+    for k in alone:  # alone, the track is simulated from a later start: the filter's state differs a little
+        assert sub[k] == pytest.approx(alone[k], rel=0.02, abs=1e-6, nan_ok=True), k
+    assert both["lag_slow_ms"] != pytest.approx(sub["lag_slow_ms"])

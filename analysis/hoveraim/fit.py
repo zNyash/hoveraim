@@ -676,7 +676,8 @@ def _worker_sim() -> SimServer:
     return _W["sim"]
 
 
-def _worker_run(gi: int, params: dict) -> list[Metrics]:
+def _worker_run(gi: int, params: dict, only: list[int] | None = None) -> list[Metrics]:
+    """Simulates group gi with params and scores its plays (only those in `only`, when given)."""
     g: _Group = _W["groups"][gi]
     _W["ran"].add(gi)
     sim = _worker_sim()
@@ -688,7 +689,7 @@ def _worker_run(gi: int, params: dict) -> list[Metrics]:
     order = np.argsort(t, kind="stable")
     t, units = t[order], units[order]
     pres = _W["pres"]
-    return [score(t, units, pres[i].play, pres[i], edges) for i in g.plays]
+    return [score(t, units, pres[i].play, pres[i], edges) for i in (g.plays if only is None else only)]
 
 
 def _worker_info() -> dict:
@@ -816,21 +817,37 @@ class Evaluator:
         self._order = sorted(range(len(self.plays)), key=lambda i: (rank[self.plays[i].log.path], i))
         self._out_dir = Path(tempfile.mkdtemp(prefix="hoveraim-sim-"))
         n = max(1, threads)
-        self._owners = _assign(self.groups, n) if self.groups else []
+        self._n = n
+        self._owners_by: dict[tuple | None, list[list[int]]] = {None: _assign(self.groups, n) if self.groups else []}
         self._workers: _Workers | None = _Workers(n, (pres, self.groups, Path(sim_path), self._out_dir))
-        self._baseline: list[Metrics] | None = None
+        self._baseline: dict[int, Metrics] | None = None
 
-    def _run(self, plist: list[dict]) -> list[list[Metrics]]:
-        """Per parameter set: metrics per play, in self._order."""
-        tasks = [(gi, k) for k in range(len(plist)) for gi in range(len(self.groups))]
+    def _owners(self, gis: list[int], key: tuple | None) -> dict[int, list[int]]:
+        """Workers for each group run. A subset of the plays gets its own balanced assignment (kept), so a
+        sample's groups are spread evenly over the workers; their simulators keep every log they have read."""
+        if key not in self._owners_by:
+            self._owners_by[key] = _assign([self.groups[g] for g in gis], self._n)
+        own = self._owners_by[key]
+        return {g: own[j] for j, g in enumerate(gis)} if key is not None else {g: own[g] for g in gis}
+
+    def _run(self, plist: list[dict], plays: frozenset[int] | None = None) -> list[dict[int, Metrics]]:
+        """Per parameter set: metrics per play index (only `plays`, when given: only their groups run)."""
+        if plays is None:
+            gis, key = list(range(len(self.groups))), None
+        else:
+            gis = [g for g, grp in enumerate(self.groups) if plays.intersection(grp.plays)]
+            key = tuple(sorted(plays))
+        owners = self._owners(gis, key)
+        only = {g: (None if plays is None else [i for i in self.groups[g].plays if i in plays]) for g in gis}
+        tasks = [(gi, k) for k in range(len(plist)) for gi in gis]
         tasks.sort(key=lambda gk: -self.groups[gk[0]].cost)  # longest first, so no worker is left with a big one
-        jobs = [(self._owners[gi][k % len(self._owners[gi])], _worker_run, (gi, plist[k])) for gi, k in tasks]
-        self.progress.batch(len(plist), len(self.groups), plays=len(self.plays))
+        jobs = [(owners[gi][k % len(owners[gi])], _worker_run, (gi, plist[k], only[gi])) for gi, k in tasks]
+        self.progress.batch(len(plist), len(gis), plays=len(self.plays) if plays is None else len(plays))
         res = self._workers.run(jobs, on_result=lambda i: self.progress.tick(tasks[i][1]))
         per: list[dict[int, Metrics]] = [{} for _ in plist]
         for (gi, k), ms in zip(tasks, res):
-            per[k].update(zip(self.groups[gi].plays, ms))
-        return [[d[i] for i in self._order] for d in per]
+            per[k].update(zip(self.groups[gi].plays if only[gi] is None else only[gi], ms))
+        return per
 
     def habit_distances(self) -> np.ndarray:
         """Hand distance (tablet mm) of every jump score() measures landing error on, over all plays."""
@@ -840,20 +857,28 @@ class Evaluator:
         """Per worker: pid, nice, its simulator's pid and nice, and the play groups it has run."""
         return self._workers.run([(w, _worker_info, ()) for w in range(len(self._workers.procs))])
 
-    def many(self, plist: list[dict]) -> list[Metrics]:
+    def many(self, plist: list[dict], plays=None) -> list[Metrics]:
+        """Metrics per parameter set, over all plays or only the play indices in `plays`."""
         plist = list(plist)
         if not plist:
             return []
-        if self._baseline is None:  # smoothing off: what lag and steadiness are measured against
+        if self._baseline is None:  # smoothing off: what lag and steadiness are measured against (all plays)
             prev = self.progress.current
             self.progress.phase("baseline", plays=len(self.plays))
             self._baseline = self._run([dict(plist[0], **PASSTHROUGH)])[0]
             if prev is not None:
                 self.progress.phase(prev)
-        return [self._combine(ms) for ms in self._run(plist)]
+        sub = None if plays is None else frozenset(int(i) for i in plays)
+        order = [i for i in self._order if sub is None or i in sub]
+        base = [self._baseline[i] for i in order]
+        return [self._combine([d[i] for i in order], base) for d in self._run(plist, sub)]
 
-    def _combine(self, ms: list[Metrics]) -> Metrics:
-        base = self._baseline or []
+    def subset(self, plays) -> "_SubsetEvaluator":
+        """The same workers and simulators, scoring only these plays (indices into self.plays)."""
+        return _SubsetEvaluator(self, sorted(int(i) for i in plays))
+
+    def _combine(self, ms: list[Metrics], base: list[Metrics] | None = None) -> Metrics:
+        base = (self._baseline or []) if base is None else base
         for m, b in zip(ms, base):
             for k in LAG_KEYS:
                 if k in m and k in b:
@@ -899,6 +924,18 @@ class Evaluator:
             self.terminate()
         except Exception:  # noqa: BLE001
             pass
+
+
+@dataclass
+class _SubsetEvaluator:
+    ev: Evaluator
+    plays: list[int]
+
+    def many(self, plist: list[dict]) -> list[Metrics]:
+        return self.ev.many(plist, plays=self.plays)
+
+    def __call__(self, params: dict) -> Metrics:
+        return self.many([params])[0]
 
 
 def make_evaluator(plays: list[Play], sim_path: Path = DEFAULT_SIM, threads: int = 1,
@@ -971,16 +1008,25 @@ def _narrow(name: str, cur: float, lo: float, hi: float) -> tuple[float, float]:
     return max(blo, cur - (hi - lo) / 4), min(bhi, cur + (hi - lo) / 4)
 
 
+def _own_settings(p: dict, base: dict) -> dict:
+    """The sliders the search found, with the settings it never changes taken from base."""
+    return dict(p, HabitStrength=base.get("HabitStrength", 0.0), PredictionEnabled=base.get("PredictionEnabled", False),
+                PredictionMs=base.get("PredictionMs", 0.0))
+
+
 def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
             passes: int, steps: int, start: dict | None = None,
-            progress: Progress | None = None) -> tuple[dict | None, Metrics]:
+            progress: Progress | None = None, top: list | None = None) -> tuple[dict | None, Metrics]:
     """Coordinate search over SEARCH within one lag budget, from `start` (default base).
     (None, {}) if no candidate met it. A coordinate's candidates only differ in that slider, so they are
-    evaluated together and then compared in order, exactly as one at a time."""
+    evaluated together and then compared in order, exactly as one at a time.
+    top: if given, gets (objective, settings) of every evaluated setting within the budget."""
     cur = dict(start if start is not None else base)
     best_metrics = evaluate(cur)
     best_score = objective(best_metrics, budget)
     found = np.isfinite(best_score)
+    if top is not None and found:
+        top.append((best_score, _own_settings(cur, base)))
     ranges = dict(SEARCH)
     for i in range(passes):
         for name, (lo, hi) in ranges.items():
@@ -989,15 +1035,14 @@ def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
             cands = [dict(cur, **{name: float(v)}) for v in _candidates(name, lo, hi, steps)]
             for cand, m in zip(cands, evaluate.many(cands)):
                 sc = objective(m, budget)
+                if top is not None and np.isfinite(sc):
+                    top.append((sc, _own_settings(cand, base)))
                 if sc < best_score:
                     best_score, best_metrics, cur, found = sc, m, cand, True
         ranges = {k: _narrow(k, cur[k], lo, hi) for k, (lo, hi) in ranges.items()}
     if not found:
         return None, {}
-    cur["HabitStrength"] = base.get("HabitStrength", 0.0)
-    cur["PredictionEnabled"] = base.get("PredictionEnabled", False)
-    cur["PredictionMs"] = base.get("PredictionMs", 0.0)
-    return cur, best_metrics
+    return _own_settings(cur, base), best_metrics
 
 
 def lightest(base: dict) -> dict:
@@ -1007,26 +1052,142 @@ def lightest(base: dict) -> dict:
                 BrakingWeight=SEARCH["BrakingWeight"][0], StreamSteadiness=SEARCH["StreamSteadiness"][0])
 
 
+SAMPLE_SIZE = 28
+SAMPLE_ABOVE = 40  # more good plays than this: search on a sample, confirm on all
+SAMPLE_MAX_PER_MAP = 2
+CONFIRM_TOP = 3  # best settings per preset (on the sample) checked on all plays
+
+
+def _map_key(p) -> str:
+    rep = getattr(p, "replay", None)
+    if rep is not None and getattr(rep, "beatmap_md5", None):
+        return rep.beatmap_md5
+    tp = getattr(p, "tosu", None)
+    if tp is not None and getattr(tp, "md5", None):
+        return tp.md5
+    bm = p.beatmap
+    return f"{bm.title}|{bm.version}|{len(bm.objects)}"
+
+
+def _play_features(p) -> tuple[float, float, float]:
+    """(stream share, jump count, length in s) of the part of the map the play covers. Stream share: share of
+    consecutive notes at most 120 ms apart; jumps as PlayPre counts them."""
+    lo, hi = p.song_range
+    objs = [o for o in p.beatmap.objects if lo <= o.time_ms <= hi]
+    if len(objs) < 2:
+        return 0.0, 0.0, max(0.0, (hi - lo) / 1000.0)
+    t = np.array([o.time_ms for o in objs])
+    xy = np.array([[o.x, o.y] for o in objs])
+    gap = np.diff(t)
+    dist = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+    not_slider = np.array([o.kind != "slider" for o in objs[:-1]])
+    jumps = int(np.sum(not_slider & (dist > 4 * p.beatmap.radius_osupx) & (gap > 120)))
+    return float(np.mean(gap <= 120)), float(jumps), (hi - lo) / 1000.0
+
+
+def pick_sample(plays: list, n: int = SAMPLE_SIZE, max_per_map: int = SAMPLE_MAX_PER_MAP) -> list[int]:
+    """Indices of up to n plays that cover the data: the longest play and the ones with the most and least
+    streams and the most jumps first, then each next play the one farthest (in ranked stream share, jump count
+    and length) from those already picked. Plays of a map not yet picked come first; at most max_per_map plays
+    per map. Deterministic: the same plays give the same sample. Sorted."""
+    k = len(plays)
+    if k == 0:
+        return []
+    f = np.array([_play_features(p) for p in plays], float)
+    ranks = np.empty_like(f)
+    for j in range(f.shape[1]):
+        r = np.empty(k)
+        r[np.argsort(f[:, j], kind="stable")] = np.arange(k)
+        ranks[:, j] = r / max(k - 1, 1)
+    maps = [_map_key(p) for p in plays]
+    count: dict[str, int] = {}
+    chosen: list[int] = []
+
+    def take(i):
+        chosen.append(i)
+        count[maps[i]] = count.get(maps[i], 0) + 1
+
+    for i in (int(np.argmax(f[:, 2])), int(np.argmax(f[:, 0])), int(np.argmin(f[:, 0])), int(np.argmax(f[:, 1]))):
+        if len(chosen) < n and i not in chosen and count.get(maps[i], 0) == 0:
+            take(i)
+    while len(chosen) < n:
+        left = [i for i in range(k) if i not in chosen and count.get(maps[i], 0) < max_per_map]
+        if not left:
+            break
+        fresh = [i for i in left if count.get(maps[i], 0) == 0]
+        pool = fresh or left
+        if chosen:
+            d = np.min(np.linalg.norm(ranks[pool][:, None, :] - ranks[chosen][None, :, :], axis=2), axis=1)
+            take(pool[int(np.argmax(d))])  # argmax: the first on ties
+        else:
+            take(pool[0])
+    return sorted(chosen)
+
+
+def _best_distinct(top: list, k: int) -> list[dict]:
+    out, seen = [], set()
+    for _, p in sorted(top, key=lambda sp: sp[0]):
+        key = json.dumps(p, sort_keys=True)
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+        if len(out) == k:
+            break
+    return out
+
+
 def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
                 sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5,
-                threads: int = 1, progress: Progress | None = None) -> dict[str, tuple[dict | None, Metrics]]:
+                threads: int = 1, progress: Progress | None = None, sample_size: int = SAMPLE_SIZE,
+                sample_above: float = SAMPLE_ABOVE) -> dict[str, tuple[dict | None, Metrics]]:
     """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
-    Never changes HabitStrength or prediction. progress: phases are named after the presets."""
+    Never changes HabitStrength or prediction. progress: phases are named after the presets.
+    With more than sample_above plays (and an evaluator that can score a subset), the search runs on
+    pick_sample(plays) and each preset's best few settings are then checked on all plays in one batch; the best
+    that meets its budget there wins. Metrics returned are always all-plays metrics."""
     own = evaluate is None
     progress = progress if progress is not None else Progress(out=None)
     ev = make_evaluator(plays, sim_path, threads, progress) if own else evaluate
     try:
-        run = _memo(ev)
+        full = _memo(ev)
+        sample = None
+        if len(plays) > sample_above and hasattr(ev, "subset"):
+            sample = pick_sample(plays, sample_size)
+        run = _memo(ev.subset(sample)) if sample is not None else full
+        n_search = len(sample) if sample is not None else len(plays)
         out: dict[str, tuple[dict | None, Metrics]] = {}
+        tops: dict[str, list[dict]] = {}
+        order = sorted(PRESETS.items(), key=lambda kv: kv[1])
         # Tightest budget first. A setting that met a tighter budget meets every looser one, so each search
         # starts from the best of base, the lightest setting and the earlier results: a looser preset is never
         # shakier than a tighter one.
-        for name, budget in sorted(PRESETS.items(), key=lambda kv: kv[1]):
-            progress.phase(name, plays=len(plays))
+        for name, budget in order:
+            progress.phase(name, plays=n_search)
             seeds = [dict(base), lightest(base)] + [p for p, _ in out.values() if p is not None]
             scored = run.many(seeds)
             start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], budget))]
-            out[name] = _search(run, base, budget, passes, steps, start, progress)
+            top: list = []
+            out[name] = _search(run, base, budget, passes, steps, start, progress, top)
+            tops[name] = _best_distinct(top, CONFIRM_TOP)
+        if sample is not None:
+            progress.phase("confirm on all plays", plays=len(plays))
+            # each preset may also fall back on what tighter presets found (they meet its looser budget) and on
+            # the lightest setting
+            pools, earlier = {}, []
+            for name, _ in order:
+                pools[name] = _best_distinct([(0, p) for p in tops[name] + earlier + [_own_settings(lightest(base), base)]],
+                                             10 ** 6)
+                earlier = earlier + tops[name]
+            uniq = _best_distinct([(0, p) for name in pools for p in pools[name]], 10 ** 6)
+            ms = dict(zip([json.dumps(p, sort_keys=True) for p in uniq], full.many(uniq)))
+            for name, budget in order:
+                scored = [(objective(ms[json.dumps(p, sort_keys=True)], budget), i, p) for i, p in enumerate(pools[name])]
+                ok = [x for x in scored if np.isfinite(x[0])]
+                if ok:
+                    _, _, p = min(ok, key=lambda x: (x[0], x[1]))
+                    out[name] = (p, ms[json.dumps(p, sort_keys=True)])
+                else:
+                    out[name] = (None, {})
         return {name: out[name] for name in PRESETS}
     except BaseException:
         if own:
