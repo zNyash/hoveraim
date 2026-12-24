@@ -21,12 +21,12 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     a.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     a.add_argument("--out", type=Path, default=DEFAULT_REPORT)
-    f = sub.add_parser("fit", help="analyze, then fit filter values and write params.json + report")
+    f = sub.add_parser("fit", help="analyze, then find three presets to type into OTD; saves the habit curve")
     f.add_argument("--osu", type=Path, default=DEFAULT_OSU)
     f.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     f.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
-    f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS)
+    f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS, help="where the habit curve is saved")
     f.add_argument("--sim", type=Path, default=None)
     rec = sub.add_parser("record", help="record play state from tosu (needs tosu running) so failed plays count too")
     rec.add_argument("--url", default=None)
@@ -52,11 +52,40 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+PRESET_ROWS = [("ShakeSmoothingHz", "Shake smoothing (Hz)", "{:.1f}"), ("SpeedRelease", "Speed release", "{:.2f}"),
+               ("BrakingWeight", "Braking weight", "{:.2f}"), ("StreamSteadiness", "Stream steadiness", "{:.2f}")]
+METRIC_ROWS = [("lag_fast_ms", "Added lag, fast (ms)", "{:.1f}"), ("lag_slow_ms", "Added lag, slow (ms)", "{:.1f}"),
+               ("jitter_hold_mm", "Shake on circles (mm)", "{:.4f}"),
+               ("stream_wobble_mm", "Stream wobble (mm)", "{:.4f}")]
+
+
+def format_presets(presets: dict) -> str:
+    """Plain-text table: one column per preset, slider values first, then what they measured."""
+    names = list(presets)
+    w = 24
+    lines = ["".ljust(w) + "".join(n.ljust(w) for n in names)]
+    for rows, src in ((PRESET_ROWS, 0), (METRIC_ROWS, 1)):
+        for key, label, fmt in rows:
+            cells = []
+            for n in names:
+                params, metrics = presets[n]
+                if params is None:
+                    cells.append("no setting met this budget".ljust(w))
+                    continue
+                v = (params, metrics)[src].get(key)
+                ok = isinstance(v, (int, float)) and v == v
+                cells.append((fmt.format(v) if ok else "–").ljust(w))
+            lines.append(label.ljust(w) + "".join(cells))
+        if src == 0:
+            lines.append("")
+    return "\n".join(lines)
+
+
 def _fit(args) -> int:
     import json
 
-    from .fit import DEFAULT_SIM, fit, fit_habit_curve, sim_defaults
-    from .report import fitted_section, write_report
+    from .fit import DEFAULT_SIM, fit_habit_curve, fit_presets, sim_defaults
+    from .report import presets_section, write_report
 
     sim = args.sim or DEFAULT_SIM
     if not sim.exists():
@@ -68,12 +97,14 @@ def _fit(args) -> int:
         write_report(res, args.out)
         return 1
     base = sim_defaults(sim)
-    fitted, before, after = fit(res.good_plays, base, sim_path=sim)
-    fitted["HabitCurve"] = fit_habit_curve(res.movements)
+    presets = fit_presets(res.good_plays, base, sim_path=sim)
+    curve = fit_habit_curve(res.movements)
     args.params_out.parent.mkdir(parents=True, exist_ok=True)
-    args.params_out.write_text(json.dumps(fitted, indent=2))
-    out = write_report(res, args.out, fitted_section(base, fitted, before, after, args.params_out))
-    print(f"Fitted on {len(res.good_plays)} plays. Params: {args.params_out}  Report: {out}")
+    args.params_out.write_text(json.dumps({"HabitCurve": curve}, indent=2))
+    out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out))
+    print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
+    print(format_presets(presets))
+    print(f"\nHabit curve saved to {args.params_out} (the filter loads it on its own). Report: {out}")
     return 0
 
 

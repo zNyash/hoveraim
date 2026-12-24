@@ -118,3 +118,35 @@ def test_tosu_failed_play_is_measured_only_up_to_the_fail(tmp_path):
     (p,) = res.good_plays
     times = [p.beatmap.objects[m.i].time_ms for m in res.movements]
     assert len(times) > 40 and max(times) <= 25000
+
+
+def _presets():
+    m = {"lag_fast_ms": 0.5, "lag_slow_ms": 3.0, "jitter_hold_mm": 0.01, "jitter_stream_mm": 0.002,
+         "stream_wobble_mm": 0.008, "stream_shape_mm": 0.2, "stop_error_osupx": 10.0}
+    p = {"ShakeSmoothingHz": 8.25, "SpeedRelease": 0.9, "BrakingWeight": 0.0, "StreamSteadiness": 0.0}
+    return {"responsive": (p, m), "balanced": (dict(p, ShakeSmoothingHz=7.0), m),
+            "stable": (dict(p, ShakeSmoothingHz=6.0, SpeedRelease=0.2), m)}
+
+
+def test_format_presets_lists_sliders_per_preset():
+    from hoveraim.cli import format_presets
+    out = format_presets(_presets())
+    for word in ("responsive", "balanced", "stable", "Shake smoothing"):
+        assert word in out
+    for hz in ("8.2", "7.0", "6.0"):
+        assert hz in out
+
+
+def test_format_presets_marks_infeasible():
+    from hoveraim.cli import format_presets
+    pr = _presets()
+    pr["responsive"] = (None, {})
+    assert "no setting met this budget" in format_presets(pr)
+
+
+def test_presets_section_has_no_params_file_instructions():
+    from hoveraim.report import presets_section
+    html = presets_section({"ShakeSmoothingHz": 6.0}, _presets(),
+                           [{"TravelMm": 12.5, "Multiplier": 0.5}], "/x/params.json")
+    assert "Params file" not in html
+    assert "type these into OTD" in html

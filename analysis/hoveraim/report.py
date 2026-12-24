@@ -165,22 +165,40 @@ SLIDERS = [("ShakeSmoothingHz", "Shake smoothing (Hz)"), ("SpeedRelease", "Speed
            ("BrakingWeight", "Braking weight"), ("StreamSteadiness", "Stream steadiness")]
 METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Sideways shake left in streams (mm)"),
            ("stream_wobble_mm", "Fast sideways wobble in streams (mm)"), ("stream_shape_mm", "Stream notes rounded off (mm)"),
-           ("lag_fast_ms", "Added lag, fast moves (ms, max 2)"), ("lag_slow_ms", "Added lag, slow moves (ms, max 8)"),
+           ("lag_fast_ms", "Added lag, fast moves (ms)"), ("lag_slow_ms", "Added lag, slow moves (ms)"),
            ("stop_error_osupx", "Stop distance from circle centre (osu!px)")]
 
 
-def fitted_section(base: dict, fitted: dict, before: dict, after: dict, params_path) -> str:
-    def f(v):
-        return "–" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.3f}"
-    sl = "".join(f"<tr><td>{label}</td><td>{f(base.get(k))}</td><td><b>{f(fitted.get(k))}</b></td></tr>"
-                 for k, label in SLIDERS)
-    mt = "".join(f"<tr><td>{label}</td><td>{f(before.get(k))}</td><td><b>{f(after.get(k))}</b></td></tr>"
-                 for k, label in METRICS)
-    curve = ", ".join(f"{p['TravelMm']:.0f} mm → ×{p['Multiplier']:.2f}" for p in fitted.get("HabitCurve", []))
-    return f"""<h2>Fitted values</h2>
-<p>Load them in OTD: HoverAim Filter → <b>Params file</b> = <code>{html.escape(str(params_path))}</code>.
-Habit correction and prediction are never changed by fitting.</p>
-<table><tr><th>Slider</th><th>Default</th><th>Fitted</th></tr>{sl}</table>
+PRESET_NOTE = {"responsive": "least lag", "balanced": "middle", "stable": "steadiest, most lag"}
+
+
+def _fmt(v) -> str:
+    return "–" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.3f}"
+
+
+def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_path) -> str:
+    """Three presets side by side: slider values to type into OTD, and what each measured on these plays."""
+    names = list(presets)
+    head = "".join(f"<th>{html.escape(n)}<br><small>{PRESET_NOTE.get(n, '')}</small></th>" for n in names)
+
+    def row(label, key, src):
+        cells = []
+        for n in names:
+            params, metrics = presets[n]
+            if params is None:
+                cells.append("<td>no setting met this budget</td>")
+            else:
+                cells.append(f"<td><b>{_fmt((params if src == 'p' else metrics).get(key))}</b></td>")
+        return f"<tr><td>{label}</td>{''.join(cells)}</tr>"
+
+    sl = "".join(row(label, k, "p") for k, label in SLIDERS)
+    mt = "".join(row(label, k, "m") for k, label in METRICS)
+    curve = ", ".join(f"{p['TravelMm']:.0f} mm → ×{p['Multiplier']:.2f}" for p in habit_curve)
+    return f"""<h2>Presets</h2>
+<p>Pick one and type these into OTD: HoverAim Filter. Each preset is the steadiest setting whose added lag
+stays within its budget. Habit correction and prediction are yours to set; fitting never changes them.</p>
+<table><tr><th>Slider</th>{head}</tr>{sl}</table>
 <h3>Simulated on your logged plays</h3>
-<table><tr><th>Measure</th><th>Default</th><th>Fitted</th></tr>{mt}</table>
-<p>Habit curve (used only if you raise Habit correction in OTD): {html.escape(curve)}</p>"""
+<table><tr><th>Measure</th>{head}</tr>{mt}</table>
+<p>Habit curve, saved to <code>{html.escape(str(params_path))}</code> and loaded by the filter on its own
+(used only when Habit correction and Braking weight are above 0): {html.escape(curve)}</p>"""
