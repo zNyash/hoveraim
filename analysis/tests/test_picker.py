@@ -368,3 +368,37 @@ def test_windows_script_parses_in_powershell():
     p = subprocess.run(["powershell", "-NoProfile", "-Command", check], input=script, capture_output=True,
                        text=True, encoding="utf-8")
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+# ---------- a --osu folder without osu!.db ----------
+
+def test_bad_osu_flag_shows_the_path_as_received_and_fails_without_a_terminal(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(picker, "ask_osu_dir", lambda **kw: pytest.fail("asked without a terminal"))
+    monkeypatch.setattr(cli, "analyze", lambda *a, **k: pytest.fail("ran with a folder that has no osu!.db"))
+    bad = str(tmp_path / "osu\\!")  # the shell kept the backslash of ~/osu\!
+    assert main(_cmd_args("fit", tmp_path) + ["--osu", bad]) == 1
+    out = capsys.readouterr().out
+    assert repr(bad) in out and "\\\\!" in out
+    assert "No osu!.db" in out and "--osu" in out
+
+
+def test_bad_osu_flag_opens_the_picker_on_a_terminal(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    osu = _osu(tmp_path / "osu!")
+    monkeypatch.setattr(picker, "ask_osu_dir", lambda **kw: osu)
+    seen = []
+    monkeypatch.setattr(cli, "analyze", lambda o, *a, **k: seen.append(o) or (_ for _ in ()).throw(SystemExit(0)))
+    with pytest.raises(SystemExit):
+        main(_cmd_args("analyze", tmp_path) + ["--osu", str(tmp_path / "wrong")])
+    assert seen == [osu]
+    assert repr(str(tmp_path / "wrong")) in capsys.readouterr().out
+
+
+def test_osu_flag_pointing_at_songs_uses_the_osu_folder(tmp_path, monkeypatch):
+    osu = _osu(tmp_path / "osu!")
+    (osu / "Songs").mkdir(exist_ok=True)
+    seen = []
+    monkeypatch.setattr(cli, "analyze", lambda o, *a, **k: seen.append(o) or (_ for _ in ()).throw(SystemExit(0)))
+    with pytest.raises(SystemExit):
+        main(_cmd_args("analyze", tmp_path) + ["--osu", str(osu / "Songs")])
+    assert seen == [osu]

@@ -161,3 +161,25 @@ def test_measuring_failure_on_a_tosu_play_is_reported_not_raised(tmp_path, monke
     monkeypatch.setattr(analyze_mod, "shake", boom)
     res = analyze(osu, logs, tmp_path / "plays")
     assert any(s.startswith("tosu tosu-2026-12-23.jsonl@") and "measuring failed (bad)" in s for s in res.skipped)
+
+
+def test_plays_that_failed_to_sync_with_an_older_sync_are_tried_again(tmp_path, monkeypatch):
+    import json
+    from dataclasses import replace
+    p, _, _ = _play(tmp_path)
+    srcs = play_sources(p)
+    cache = PlayCache(tmp_path / "cache")
+    bad = replace(measure_play(p), ok=False)
+    cache.put(bad, srcs)
+    assert cache.get(bad.key, srcs) is not None
+    f = cache._path(bad.key)
+    d = json.loads(f.read_text())
+    del d["sync_version"]  # written by 0.1.2
+    f.write_text(json.dumps(d))
+    assert cache.get(bad.key, srcs) is None and cache.all() == []
+    good = measure_play(p)  # a play that synced keeps its entry: nothing to gain from syncing it again
+    cache.put(good, srcs)
+    d = json.loads(f.read_text())
+    del d["sync_version"]
+    f.write_text(json.dumps(d))
+    assert cache.get(good.key, srcs) is not None

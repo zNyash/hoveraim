@@ -15,6 +15,10 @@ MATCH_SLACK_S = 10.0
 GAP_S = 0.020
 SEARCH_S = 2.0
 OK_RESIDUAL_OSUPX = 3.0
+SCALE_SLACK = 0.30       # the fitted scale may differ this much from a guess read from osu!'s config
+FREE_SCALE = (1.0, 4.5)  # without that config: any game height from 480 to 2160 px
+SNAP_SCALE = 0.01        # a fitted scale this close to the config's is the config's (it is exact; the fit is noise)
+SYNC_VERSION = 2         # bumped when sync can match plays it could not before: cached failures are tried again
 
 
 @dataclass
@@ -28,6 +32,7 @@ class PlaySync:
     pf: Playfield
     residual_osupx: float
     ok: bool
+    reason: str = ""  # why ok is False, in words for the player
 
     def wall_of_song(self, song_ms) -> np.ndarray:
         el = np.asarray(song_ms, dtype=float) / self.speed / 1000.0
@@ -111,17 +116,74 @@ def _fit_translation(t, xy, q, target, pf) -> Playfield:
     return replace(pf, x0=float(np.median(d[:, 0])), y0=float(np.median(d[:, 1])))
 
 
-def fine_sync(log: HaimLog, replay: Replay, coarse: float, pf: Playfield | None = None) -> PlaySync:
-    pf = pf or Playfield()
+def scale_range(guess: Playfield, from_config: bool) -> tuple[float, float]:
+    return (guess.scale * (1 - SCALE_SLACK), guess.scale * (1 + SCALE_SLACK)) if from_config else FREE_SCALE
+
+
+def fit_similarity(p: np.ndarray, q: np.ndarray, srange: tuple[float, float]) -> Playfield:
+    """Least squares p ~ s*q + (x0, y0) (screen px from osu!px; one scale, no rotation), s clipped to srange."""
+    pm, qm = p.mean(axis=0), q.mean(axis=0)
+    qc = q - qm
+    var = float(np.sum(qc * qc))
+    s = float(np.sum((p - pm) * qc)) / var if var > 0 else srange[0]
+    s = float(np.clip(s, *srange))
+    x0, y0 = pm - s * qm
+    return Playfield(s, float(x0), float(y0))
+
+
+def _free_residual(t, xy, q, target, srange) -> tuple[float, Playfield | None]:
+    """Median miss (osu!px) after fitting the playfield to this stretch: finds the time offset without knowing
+    where osu! drew its playfield."""
+    p, ok = _sample(t, xy, q)
+    if ok.sum() < 50:
+        return np.inf, None
+    pf = fit_similarity(p[ok], target[ok], srange)
+    d = np.linalg.norm(screen_to_osu(pf, p[ok]) - target[ok], axis=1)
+    return float(np.median(d)), pf
+
+
+def _robust_playfield(t, xy, q, target, srange) -> Playfield:
+    """fit_similarity, refitted twice without the samples that miss most (pen past the area's edge, where OTD
+    clamps it and the log does not)."""
+    p, ok = _sample(t, xy, q)
+    p, tg = p[ok], target[ok]
+    keep = np.ones(len(p), bool)
+    pf = fit_similarity(p, tg, srange)
+    for _ in range(2):
+        d = np.linalg.norm(screen_to_osu(pf, p) - tg, axis=1)
+        keep = d <= max(3.0 * float(np.median(d)), 2.0)
+        if keep.sum() < 50:
+            break
+        pf = fit_similarity(p[keep], tg[keep], srange)
+    return pf
+
+
+def find_playfield(t, xy, base_q, target, guess: Playfield, srange) -> tuple[float, Playfield]:
+    """(rough time offset, playfield): the offset within SEARCH_S where a fitted playfield lines the pen up with
+    the replay cursor best. A scale within SNAP_SCALE of the guess is taken as the guess's."""
+    cands = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
+    res = [_free_residual(t, xy, base_q + o, target, srange)[0] for o in cands]
+    off = float(cands[int(np.argmin(res))])
+    pf = _robust_playfield(t, xy, base_q + off, target, srange)
+    if abs(pf.scale / guess.scale - 1.0) <= SNAP_SCALE:
+        pf = _fit_translation(t, xy, base_q + off, target, replace(pf, scale=guess.scale))
+    return off, pf
+
+
+def fine_sync(log: HaimLog, replay: Replay, coarse: float, pf: Playfield | None = None,
+              srange: tuple[float, float] | None = None) -> PlaySync:
+    """pf: the starting guess (playfield_guess); srange: the scales the fit may use (scale_range)."""
+    guess = pf or Playfield()
+    srange = srange or scale_range(guess, False)
     speed = speed_of(replay.mods)
     t, xy = pen_track(log)
     song = replay.frames[:, 0]
     target = replay.frames[:, 1:3]
     base_q = coarse + song / speed / 1000.0
 
-    off = 0.0
+    off, pf = find_playfield(t, xy, base_q, target, guess, srange)
     for _ in range(2):
-        off = _best_offset(t, xy, base_q, target, pf, 0.0 if off == 0.0 else off, SEARCH_S if off == 0.0 else 0.05, 0.005)
+        off = _best_offset(t, xy, base_q, target, pf, off, 0.05, 0.005)
         off = _best_offset(t, xy, base_q, target, pf, off, 0.006, 0.00025)
         pf = _fit_translation(t, xy, base_q + off, target, pf)
 
@@ -140,4 +202,15 @@ def fine_sync(log: HaimLog, replay: Replay, coarse: float, pf: Playfield | None 
     q = sync.wall_of_song(song)
     sync.residual_osupx = _residual(t, xy, q, target, pf)
     sync.ok = bool(sync.residual_osupx <= OK_RESIDUAL_OSUPX)
+    if not sync.ok:
+        sync.reason = mismatch_reason(sync.residual_osupx, pf, srange)
     return sync
+
+
+def mismatch_reason(residual: float, pf: Playfield, srange: tuple[float, float]) -> str:
+    if not np.isfinite(residual):
+        return "the pen log has too little data during the play"
+    at_edge = min(abs(pf.scale - srange[0]), abs(pf.scale - srange[1])) < 1e-6
+    size = ", and the playfield size it needed is far from what osu!'s resolution gives" if at_edge else ""
+    return (f"the cursor paths didn't line up (median miss {residual:.0f} osu!px{size}): "
+            "check osu!'s resolution and your tablet area")

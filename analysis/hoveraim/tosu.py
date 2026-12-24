@@ -10,7 +10,7 @@ import numpy as np
 from .beatmap import Beatmap
 from .haimlog import HaimLog
 from .mapping import Playfield, area_from_header, screen_to_osu, tablet_to_screen
-from .sync import PlaySync, _sample
+from .sync import SNAP_SCALE, PlaySync, _sample, fit_similarity, mismatch_reason
 
 PLAY = 2
 RETRY_JUMP_MS = 1000.0
@@ -145,8 +145,26 @@ def _pen_osu(log: HaimLog, sync: PlaySync, song_ms: np.ndarray,
     return out
 
 
-def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tuple[float, float]) -> PlaySync:
-    """Without a replay: find the time offset where the pen sits closest to the circles at their hit times."""
+def _fit_objects(p: np.ndarray, targets: np.ndarray, srange) -> tuple[float, Playfield | None]:
+    """(median miss in osu!px, playfield) with the playfield fitted to pen-at-hit-time vs circle centres; the
+    circles the pen missed by most are left out of a second fit."""
+    ok = np.all(np.isfinite(p), axis=1)
+    if ok.sum() < 10:
+        return np.inf, None
+    p, targets = p[ok], targets[ok]
+    pf = fit_similarity(p, targets, srange)
+    d = np.linalg.norm(screen_to_osu(pf, p) - targets, axis=1)
+    keep = d <= np.percentile(d, 75)
+    if keep.sum() >= 10:
+        pf = fit_similarity(p[keep], targets[keep], srange)
+        d = np.linalg.norm(screen_to_osu(pf, p) - targets, axis=1)
+    return float(np.median(d)), pf
+
+
+def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tuple[float, float],
+                      srange: tuple[float, float] | None = None) -> PlaySync:
+    """Without a replay: find the time offset where the pen sits closest to the circles at their hit times.
+    srange given: rough.pf is only a guess, so the playfield is fitted too, its scale kept within srange."""
     objs = [o for o in bm.objects if song_range[0] <= o.time_ms <= song_range[1]]
     if len(objs) < 20:
         return rough
@@ -161,10 +179,33 @@ def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tu
         return float(np.median(d)) if len(d) >= 10 else np.inf
 
     best = 0.0
-    for half, step in ((SEARCH_S, 0.005), (0.006, 0.0005)):
+    if srange is not None:
+        def screen_at(off):
+            p, ok = _sample(*track, replace(rough, offset_s=off).wall_of_song(times))
+            p[~ok] = np.nan
+            return p
+
+        cands = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
+        best = float(cands[int(np.argmin([_fit_objects(screen_at(o), targets, srange)[0] for o in cands]))])
+        _, pf = _fit_objects(screen_at(best), targets, srange)
+        if pf is None:
+            return rough
+        if abs(pf.scale / rough.pf.scale - 1.0) <= SNAP_SCALE:
+            pf = replace(pf, scale=rough.pf.scale)
+            p = screen_at(best)
+            ok = np.all(np.isfinite(p), axis=1)
+            d = p[ok] - targets[ok] * pf.scale
+            pf = replace(pf, x0=float(np.median(d[:, 0])), y0=float(np.median(d[:, 1])))
+        rough = replace(rough, pf=pf)
+        steps = ((0.006, 0.0005),)
+    else:
+        steps = ((SEARCH_S, 0.005), (0.006, 0.0005))
+    for half, step in steps:
         cands = np.arange(best - half, best + half + step / 2, step)
         best = float(cands[int(np.argmin([med(o) for o in cands]))])
     s = replace(rough, offset_s=best)
     s.residual_osupx = med(best)
     s.ok = bool(s.residual_osupx <= OK_MEDIAN_RADII * bm.radius_osupx)
+    if not s.ok:
+        s.reason = mismatch_reason(s.residual_osupx, s.pf, srange or (s.pf.scale, s.pf.scale))
     return s

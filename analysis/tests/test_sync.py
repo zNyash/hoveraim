@@ -86,3 +86,64 @@ def test_pen_track_reads_a_track_that_mixes_both_logging_styles():
     log.filtered["x"][:half], log.filtered["y"][:half] = px[:, 0], px[:, 1]
     _, got = pen_track(log)
     assert np.allclose(got, want, atol=0.01)
+
+
+# --- other resolutions: the playfield is fitted, starting from osu!'s config ----------------------------------
+
+import pytest  # noqa: E402
+
+from hoveraim.mapping import Playfield, area_from_header, playfield_for, playfield_guess, OsuResolution  # noqa: E402
+from hoveraim.sync import scale_range  # noqa: E402
+
+CASES = {
+    # name: (true playfield, OTD display area (w, h, cx, cy), resolution in osu!'s cfg)
+    "1366x768": (playfield_for(1366, 768), (1366, 768, 683, 384), (1366, 768, True)),
+    "2560x1440": (playfield_for(2560, 1440), (2560, 1440, 1280, 720), (2560, 1440, True)),
+    # windowed 1280x720 at (100, 50) on a second monitor that starts at x=1920; the area covers that monitor
+    "windowed 1280x720 on monitor 2": (playfield_for(1280, 720, (2020, 50)), (1920, 1080, 2880, 540),
+                                       (1280, 720, False)),
+    "fullscreen 1920x1080 on monitor 2": (playfield_for(1920, 1080, (1920, 0)), (1920, 1080, 2880, 540),
+                                          (1920, 1080, True)),
+}
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_sync_fits_playfield_at_other_resolutions(name):
+    true, display, (w, h, full) = CASES[name]
+    log, rep = make_play(offset_s=0.137, pf=true, display=display)
+    guess = playfield_guess(OsuResolution(w, h, full, None), area_from_header(log.header))
+    s = fine_sync(log, rep, coarse_start(rep), guess, scale_range(guess, True))
+    assert s.ok, s.reason
+    assert abs(s.offset_s - 0.137) <= 0.002
+    assert s.pf.scale == pytest.approx(true.scale, rel=0.005)
+    assert s.pf.x0 == pytest.approx(true.x0, abs=1.5) and s.pf.y0 == pytest.approx(true.y0, abs=1.5)
+
+
+def test_sync_without_config_fits_from_the_1080p_default():
+    true = playfield_for(1366, 768)
+    log, rep = make_play(offset_s=0.137, pf=true, display=(1366, 768, 683, 384))
+    s = fine_sync(log, rep, coarse_start(rep), Playfield(), scale_range(Playfield(), False))
+    assert s.ok and abs(s.offset_s - 0.137) <= 0.002
+    assert s.pf.scale == pytest.approx(1.6, rel=0.005)
+
+
+def test_old_behaviour_failed_at_1366x768():
+    # Root cause of "No synced plays yet": a fixed 1920x1080 playfield cannot line up a 1366x768 player's pen.
+    true = playfield_for(1366, 768)
+    log, rep = make_play(offset_s=0.137, pf=true, display=(1366, 768, 683, 384))
+    s = fine_sync(log, rep, coarse_start(rep), Playfield(), (2.25, 2.25))
+    assert not s.ok and "line up" in s.reason
+
+
+def test_fit_scale_is_bounded_so_a_bad_match_cannot_fake_a_good_residual():
+    # The config says 1920x1080 but the pen moved on a 1280x720 playfield: outside +-30%, so it is refused.
+    true = playfield_for(1280, 720)
+    log, rep = make_play(offset_s=0.137, pf=true, display=(1280, 720, 640, 360))
+    guess = Playfield()
+    s = fine_sync(log, rep, coarse_start(rep), guess, scale_range(guess, True))
+    assert s.pf.scale == pytest.approx(2.25 * 0.7)
+    assert not s.ok
+
+
+def test_1080p_playfield_matches_the_old_constant():
+    assert playfield_for(1920, 1080) == Playfield()

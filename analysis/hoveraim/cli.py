@@ -92,14 +92,25 @@ def main(argv: list[str] | None = None) -> int:
         return doctor.print_checks(doctor.run_checks())
     if args.cmd == "set-osu":
         return _set_osu(args.path)
-    if args.cmd in ("analyze", "fit", "progress") and args.osu is None:
-        cands = paths.osu_candidates()
-        args.osu, _ = paths.locate_osu(None, candidates=cands)
+    if args.cmd in ("analyze", "fit", "progress"):
+        cands = None
+        if args.osu is not None:
+            given = args.osu
+            args.osu = paths.osu_dir_from_choice(given)
+            if args.osu is None:
+                # repr: a stray backslash or quote from the shell (--osu ~/osu\!) shows up as typed
+                print(f"No osu!.db in the --osu folder {str(given)!r}: that isn't your osu! folder (the one with "
+                      "osu!.exe, Songs and Replays in it).")
+                cands = []
+        else:
+            cands = paths.osu_candidates()
+            args.osu, _ = paths.locate_osu(None, candidates=cands)
         if args.osu is None and _interactive():
             from . import picker
             args.osu = picker.ask_osu_dir()
         if args.osu is None:
-            print(paths.osu_not_found_message(cands))
+            print(paths.osu_not_found_message(cands) if cands else
+                  'Pass your osu! folder with --osu, for example: --osu "/path/to/osu!" (or run hoveraim set-osu)')
             return 1
 
     if args.cmd == "analyze":
@@ -108,6 +119,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"--threads {args.threads.note}.")
         res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
         out = write_report(res, args.out)
+        if not res.good_plays:
+            from .analyze import explain_no_plays
+            print(explain_no_plays(res))
         print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
               f"{len(res.skipped)} skipped. Report: {out}")
     elif args.cmd == "record":
@@ -226,6 +240,9 @@ def _progress(args) -> int:
     st: dict = {}
     records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st, threads=args.threads)
     out = write_progress(records, args.out)
+    if not records and "res" in st:
+        from .analyze import explain_no_plays
+        print(explain_no_plays(st["res"], st.get("cached_failed", 0)))
     print(f"{len(records)} plays: {st['new']} new, {st['cached']} from the cache "
           f"({st['flagged']} could not be synced, {st['skipped']} skipped). Progress report: {out}")
     return 0
@@ -258,7 +275,8 @@ def _fit(args) -> int:
     print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
     res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
     if not res.good_plays:
-        print("No synced plays yet: play some maps with the HoverAim Logger on, then run again.")
+        from .analyze import explain_no_plays
+        print(explain_no_plays(res))
         write_report(res, args.out)
         return 1
     try:

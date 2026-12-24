@@ -63,6 +63,7 @@ def test_fit_command_names_the_runtime_when_the_sim_cannot_start(tmp_path, monke
     sim.chmod(0o755)
     osu = tmp_path / "osu"
     osu.mkdir()
+    (osu / "osu!.db").write_bytes(b"")
     from hoveraim.cli import main
     rc = main(["fit", "--sim", str(sim), "--osu", str(osu), "--logs", str(tmp_path / "logs"),
                "--out", str(tmp_path / "r.html"), "--params-out", str(tmp_path / "p.json"),

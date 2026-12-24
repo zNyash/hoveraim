@@ -1,6 +1,7 @@
 """Glue: find logged plays, sync them, measure."""
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -8,13 +9,13 @@ import numpy as np
 
 from .beatmap import Beatmap, apply_mods, parse_osu
 from .haimlog import HaimLog, join_tracks, read_haim
-from .mapping import Playfield, area_from_header
+from .mapping import Playfield, area_from_header, osu_resolution, playfield_guess
 from .metrics import Movement, hover_profile, ideal_area, movements, shake, shake_parts
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .parallel import pmap
 from .paths import data_dir
-from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync
+from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync, scale_range
 from .tosu import TosuPlay, fine_sync_objects, read_tosu_plays, tosu_sync
 
 
@@ -55,6 +56,12 @@ class AnalysisResult:
     hours_logged: float = 0.0
     hover_profiles: dict = field(default_factory=dict)  # kind -> rows of hover distance around hits
     sync_failed: list = field(default_factory=list)  # plays whose sync raised (also in skipped): dicts for caching
+    found: dict = field(default_factory=dict)  # what was on disk, for explain_no_plays
+    why: Counter = field(default_factory=Counter)  # skipped plays by reason (not_logged, no_beatmap, sync, ...)
+
+    def skip(self, kind: str, text: str) -> None:
+        self.skipped.append(text)
+        self.why[kind] += 1
 
     @property
     def good_plays(self) -> list[Play]:
@@ -107,59 +114,69 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         try:
             log = read_haim(lp)
         except (ValueError, OSError) as e:
-            res.skipped.append(f"{lp.name}: unreadable log ({e})")
+            res.skip("unreadable", f"{lp.name}: unreadable log ({e})")
             continue
         if len(log.raw) >= 2:
             res.hours_logged += (log.span[1] - log.span[0]) / 3600.0
             logs.append(log)
     tracks = join_tracks(logs)
 
-    cands = _candidates(Path(osu_dir) / "Data" / "r", tracks)
+    rdir = Path(osu_dir) / "Data" / "r"
+    cands = _candidates(rdir, tracks)
+    res.found.update(logs=len(log_paths), logs_dirs=[Path(logs_dir), *map(Path, extra_logs_dirs)],
+                     replay_dir=rdir, replays=_count(rdir, "*.osr"), replays_near=len(cands),
+                     plays_dir=Path(plays_dir) if plays_dir is not None else None,
+                     recordings=_count(plays_dir, "tosu-*.jsonl") if plays_dir is not None else 0,
+                     tosu_plays=0, overlapped=0)
     tosu_plays = []
     if plays_dir is not None and Path(plays_dir).is_dir() and tracks:
         try:
             tosu_plays = read_tosu_plays(sorted(Path(plays_dir).glob("tosu-*.jsonl")))
         except OSError as e:
-            res.skipped.append(f"tosu recordings unreadable ({e})")
+            res.skip("unreadable", f"tosu recordings unreadable ({e})")
     try:
         db = load_osudb(Path(osu_dir) / "osu!.db") if cands or tosu_plays else {}
     except Exception as e:  # noqa: BLE001
-        res.skipped.append(f"osu!.db could not be read ({e})")
+        res.skip("no_db", f"osu!.db could not be read ({e})")
         return res
 
     pending = []  # synced side by side once every replay has been read
+    resolutions = {}  # player name -> osu! resolution from their cfg
     for rp in cands:
         if skip is not None and skip(rp.name):
             continue
         try:
             rep = read_osr(rp)
         except Exception as e:  # noqa: BLE001  corrupt replay
-            res.skipped.append(f"{rp.name}: unreadable replay ({e})")
+            res.skip("unreadable", f"{rp.name}: unreadable replay ({e})")
             continue
         if rep.mode != 0:
-            res.skipped.append(f"{rp.name}: mode {rep.mode} is not osu!standard")
+            res.skip("not_standard", f"{rp.name}: mode {rep.mode} is not osu!standard")
             continue
         start, end = coarse_start(rep), rep.end_utc.timestamp()
         log, frac = _best_track(start, end, tracks)
         if log is None or frac < MIN_LOGGED_FRACTION:
-            res.skipped.append(f"{rp.name}: only {frac:.0%} of the play was logged")
+            res.skip("not_logged", f"{rp.name}: only {frac:.0%} of the play was logged")
             continue
+        res.found["overlapped"] += 1
         path = db.get(rep.beatmap_md5)
         if path is None:
-            res.skipped.append(f"{rp.name}: beatmap {rep.beatmap_md5} not in osu!.db")
+            res.skip("no_beatmap", f"{rp.name}: beatmap {rep.beatmap_md5} not in osu!.db")
             continue
         if not path.is_file():
-            res.skipped.append(f"{rp.name}: beatmap file missing ({path})")
+            res.skip("no_beatmap", f"{rp.name}: beatmap file missing ({path})")
             continue
         try:
             bm = apply_mods(parse_osu(path), rep.mods)
         except Exception as e:  # noqa: BLE001
-            res.skipped.append(f"{rp.name}: beatmap could not be read ({e})")
+            res.skip("no_beatmap", f"{rp.name}: beatmap could not be read ({e})")
             continue
-        pending.append((rp, rep, log, bm, start, end))
-    for (rp, rep, log, bm, start, end), sync in zip(pending, pmap(_sync_replay, pending, threads)):
+        res_ = resolutions.setdefault(rep.player.lower(), osu_resolution(osu_dir, rep.player))
+        guess = playfield_guess(res_, area_from_header(log.header))
+        pending.append((rp, rep, log, bm, start, end, guess, scale_range(guess, res_ is not None)))
+    for (rp, rep, log, bm, start, end, *_), sync in zip(pending, pmap(_sync_replay, pending, threads)):
         if isinstance(sync, str):
-            res.skipped.append(f"{rp.name}: sync failed ({sync})")
+            res.skip("sync", f"{rp.name}: sync failed ({sync})")
             res.sync_failed.append(dict(key=rp.name, sources=[rp, *log.paths], start=start, end=end,
                                         md5=rep.beatmap_md5, mods=rep.mods, source="replay", failed=False,
                                         log=log, beatmap=bm))
@@ -167,7 +184,8 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         sync.replay_path = rp
         res.plays.append(Play(rp, rep, log, bm, sync))
 
-    _add_tosu_plays(res, tosu_plays, tracks, db, skip, covered)
+    res.found.update(tosu_plays=len(tosu_plays))
+    _add_tosu_plays(res, tosu_plays, tracks, db, skip, covered, osu_resolution(osu_dir))
     if not measure:
         return res
 
@@ -180,7 +198,7 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
     _SHAKE_PARTS.clear()
     for p, got in zip(res.good_plays, measured):
         if isinstance(got, str):
-            res.skipped.append(f"{p.name}: measuring failed ({got})")
+            res.skip("measure", f"{p.name}: measuring failed ({got})")
             continue
         movs, sh, prof = got
         res.movements += movs
@@ -195,10 +213,65 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
     return res
 
 
-def _sync_replay(job):
-    _, rep, log, _, start, _ = job
+def _count(folder, pattern: str) -> int:
     try:
-        return fine_sync(log, rep, start)
+        return sum(1 for _ in Path(folder).glob(pattern)) if Path(folder).is_dir() else 0
+    except OSError:
+        return 0
+
+
+def explain_no_plays(res: AnalysisResult, cached_failed: int = 0) -> str:
+    """Why no play could be used: what was found where, and the most likely reason, in words for the player."""
+    f = res.found
+    if not f:  # analyze stopped before looking (osu!.db unreadable)
+        return "No synced plays yet: " + (res.skipped[-1] if res.skipped else "nothing was found.")
+    logs_dirs = ", ".join(str(d) for d in f["logs_dirs"])
+    lines = ["No synced plays yet. What was found:",
+             f"  Pen logs: {f['logs']} in {logs_dirs}",
+             f"  osu! replays: {f['replays']} in {f['replay_dir']}, {f['replays_near']} saved while a pen log was "
+             "being written"]
+    if f["plays_dir"] is not None:
+        lines.append(f"  tosu recordings (hoveraim record): {f['recordings']} file{'s' if f['recordings'] != 1 else ''}"
+                     f" with {f['tosu_plays']} play{'s' if f['tosu_plays'] != 1 else ''} in {f['plays_dir']}")
+    flagged = [p for p in res.plays if not p.sync.ok]
+    failed = len(flagged) + res.why["sync"] + cached_failed
+    lines.append(f"  Plays recorded while a pen log was running: {f['overlapped'] + cached_failed}, "
+                 f"of which {failed} could not be synced")
+    lines.append("Why: " + _dominant_reason(res, flagged, failed))
+    return "\n".join(lines)
+
+
+def _dominant_reason(res: AnalysisResult, flagged: list, failed: int) -> str:
+    f = res.found
+    if res.why["no_db"]:
+        return next(x for x in res.skipped if x.startswith("osu!.db")) + "."
+    if f["logs"] == 0:
+        return ("there are no pen logs. In OTD, enable HoverAim Logger (Filters), Save and Apply, keep OTD running "
+                "and play a few maps.")
+    if f["replays"] == 0 and f["tosu_plays"] == 0:
+        return ("no plays to match: osu! saves a replay in Data/r for every play you finish, and hoveraim record "
+                "saves failed and quit plays too. Check that this is the osu! folder you play from.")
+    if failed:
+        reasons = Counter(p.sync.reason for p in flagged if p.sync.reason)
+        res_ = [p.sync.residual_osupx for p in flagged if np.isfinite(p.sync.residual_osupx)]
+        if reasons:
+            top = reasons.most_common(1)[0][0]
+            if res_ and "line up" in top:
+                top = (f"the cursor paths didn't line up (typical miss {float(np.median(res_)):.0f} osu!px): check "
+                       "osu!'s resolution and your tablet area")
+            return top + "."
+        return "the plays could not be synced (see the skipped list in the report)."
+    if res.why["no_beatmap"] and res.why["no_beatmap"] >= res.why["not_logged"]:
+        return ("the maps of these plays aren't in osu!.db: start osu! once so it saves its map list, and check "
+                "that this is the osu! folder you play from.")
+    return ("none of the plays happened while a pen log was being written: keep OTD running with HoverAim Logger "
+            "on while you play (and check that the PC clock is right).")
+
+
+def _sync_replay(job):
+    _, rep, log, _, start, _, guess, srange = job
+    try:
+        return fine_sync(log, rep, start, guess, srange)
     except Exception as e:  # noqa: BLE001
         return str(e)
 
@@ -215,13 +288,16 @@ def _measure(p: Play):
         return str(e)
 
 
-def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict, skip=None, covered=()) -> None:
-    """Plays seen by the tosu recorder that have no Data/r replay (failed, quit, retried)."""
-    pf = Playfield()
+def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict, skip=None, covered=(),
+                    resolution=None) -> None:
+    """Plays seen by the tosu recorder that have no Data/r replay (failed, quit, retried). The playfield is the
+    one fitted on the replays that synced; without any, it is fitted here from where the pen was at hit times."""
     good = res.good_plays
+    known = None
     if good:
-        pf = replace(pf, x0=float(np.median([p.sync.pf.x0 for p in good])),
-                     y0=float(np.median([p.sync.pf.y0 for p in good])))
+        known = Playfield(float(np.median([p.sync.pf.scale for p in good])),
+                          float(np.median([p.sync.pf.x0 for p in good])),
+                          float(np.median([p.sync.pf.y0 for p in good])))
     covered = [p.wall_range for p in res.plays] + [tuple(c) for c in covered]
     for tp in plays:
         if tp.mode != 0:
@@ -235,18 +311,24 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
         label = f"tosu {tp.name}{' (failed)' if tp.failed else ''}"
         log, frac = _best_track(start, end, tracks)
         if log is None or frac < MIN_LOGGED_FRACTION:
-            res.skipped.append(f"{label}: only {frac:.0%} of the play was logged")
+            res.skip("not_logged", f"{label}: only {frac:.0%} of the play was logged")
             continue
+        res.found["overlapped"] += 1
         path = db.get(tp.md5)
         if path is None or not path.is_file():
-            res.skipped.append(f"{label}: beatmap {tp.md5} not found")
+            res.skip("no_beatmap", f"{label}: beatmap {tp.md5} not found")
             continue
         try:
             bm = apply_mods(parse_osu(path), tp.mods)
+            if known is not None:
+                pf, srange = known, None
+            else:
+                pf = playfield_guess(resolution, area_from_header(log.header))
+                srange = scale_range(pf, resolution is not None)
             sync = fine_sync_objects(log, bm, tosu_sync(tp.start_wall, tp.speed, tp.drift, pf),
-                                     (tp.song_start_ms, tp.song_end_ms))
+                                     (tp.song_start_ms, tp.song_end_ms), srange)
         except Exception as e:  # noqa: BLE001
-            res.skipped.append(f"{label}: could not be synced ({e})")
+            res.skip("sync", f"{label}: could not be synced ({e})")
             res.sync_failed.append(dict(key=tp.key, sources=[tp.source, *log.paths], start=start, end=end,
                                         md5=tp.md5, mods=tp.mods, source="tosu", failed=tp.failed, log=log,
                                         beatmap=None))

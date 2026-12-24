@@ -20,6 +20,7 @@ from .haimlog import HaimLog
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
+from .sync import SYNC_VERSION
 
 MEASURE_VERSION = 2
 SLIDERS = ("ShakeSmoothingHz", "SpeedRelease", "BrakingWeight", "StreamSteadiness")
@@ -274,6 +275,11 @@ def locate(p: Path) -> Path:
     return p
 
 
+def _stale_failure(d: dict) -> bool:
+    """A play that could not be synced by an older sync: tried again, since sync may manage it now."""
+    return d.get("record", {}).get("ok") is False and d.get("sync_version") != SYNC_VERSION
+
+
 class PlayCache:
     """One JSON file per play in `dir`, holding the record, MEASURE_VERSION and the stamps of its source files."""
 
@@ -289,6 +295,8 @@ class PlayCache:
         except (OSError, ValueError):
             return None
         if d.get("measure_version") != MEASURE_VERSION or d.get("record", {}).get("key") != key:
+            return None
+        if _stale_failure(d):
             return None
         return d
 
@@ -322,13 +330,14 @@ class PlayCache:
                 d = json.loads(p.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if d.get("measure_version") == MEASURE_VERSION and self._fresh(d):
+            if d.get("measure_version") == MEASURE_VERSION and not _stale_failure(d) and self._fresh(d):
                 out.append(PlayRecord.from_json(d["record"]))
         return out
 
     def put(self, record: PlayRecord, sources: list[Path]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        d = {"measure_version": MEASURE_VERSION, "sources": {str(Path(s)): _stamp(Path(s)) for s in sources},
+        d = {"measure_version": MEASURE_VERSION, "sync_version": SYNC_VERSION,
+             "sources": {str(Path(s)): _stamp(Path(s)) for s in sources},
              "record": record.to_json()}
         tmp = self._path(record.key).with_suffix(".tmp")
         tmp.write_text(json.dumps(d), encoding="utf-8")

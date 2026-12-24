@@ -19,7 +19,7 @@ import numpy as np  # noqa: E402
 from .analyze import analyze  # noqa: E402
 from .parallel import pmap  # noqa: E402
 from .results import MOD_AUTOPILOT, MOD_RELAX  # noqa: E402
-from .playrecord import (PlayCache, PlayRecord, measure_play, play_sources, sync_failed_record,  # noqa: E402
+from .playrecord import (PlayCache, PlayRecord, measure_play, play_key, play_sources, sync_failed_record,  # noqa: E402
                          unsynced_record)  # noqa: E402
 from .report import CSS, _png  # noqa: E402
 
@@ -91,6 +91,9 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
         cache.put(rec, d["sources"])
         found[rec.key] = rec
     good = sorted((r for r in found.values() if r.ok), key=lambda r: r.start_utc)
+    fresh = {play_key(p) for p in res.plays} | {d["key"] for d in res.sync_failed}
+    cached_failed = sum(1 for k, r in found.items() if not r.ok and k not in fresh)
+    stats.update(res=res, cached_failed=cached_failed)
     stats.update(new=int(new), cached=cached, skipped=len(res.skipped) - len(res.sync_failed),
                  flagged=sum(1 for r in found.values() if not r.ok), notes=res.skipped + errors)
     return good
