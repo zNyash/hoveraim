@@ -106,7 +106,7 @@ def test_command_needing_osu_with_none_found_says_where_it_looked(cmd, monkeypat
     if cmd == ["progress"]:
         out_args += ["--cache", str(tmp_path / "cache")]
     if cmd == ["fit"]:
-        out_args += ["--params-out", str(tmp_path / "p.json"), "--fits-dir", str(tmp_path / "fits")]
+        out_args += ["--fits-dir", str(tmp_path / "fits")]
     assert main(cmd + out_args) == 1
     out = capsys.readouterr().out
     for d in looked:

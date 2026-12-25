@@ -46,7 +46,7 @@ def test_measure_play_fields(tmp_path):
 def test_setting_read_from_log_header(tmp_path):
     import json
     p, _, _ = _play(tmp_path)
-    p.log.header["FilterParamsJson"] = json.dumps(dict(SETTING, BrakingRefAccel=20000.0, HabitCurve=[]))
+    p.log.header["FilterParamsJson"] = json.dumps(dict(SETTING, BrakingRefAccel=20000.0, PredictionEnabled=False))
     assert measure_play(p).setting == SETTING
 
 

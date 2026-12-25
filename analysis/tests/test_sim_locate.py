@@ -66,7 +66,6 @@ def test_fit_command_names_the_runtime_when_the_sim_cannot_start(tmp_path, monke
     (osu / "osu!.db").write_bytes(b"")
     from hoveraim.cli import main
     rc = main(["fit", "--sim", str(sim), "--osu", str(osu), "--logs", str(tmp_path / "logs"),
-               "--out", str(tmp_path / "r.html"), "--params-out", str(tmp_path / "p.json"),
-               "--fits-dir", str(tmp_path / "fits"), "--threads", "1"])
+               "--out", str(tmp_path / "r.html"), "--fits-dir", str(tmp_path / "fits"), "--threads", "1"])
     assert rc == 1
     assert ".NET 8 runtime" in capsys.readouterr().out

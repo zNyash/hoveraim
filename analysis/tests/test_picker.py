@@ -266,7 +266,7 @@ def _cmd_args(cmd, tmp_path):
     if cmd == "progress":
         a += ["--cache", str(tmp_path / "cache")]
     if cmd == "fit":
-        a += ["--params-out", str(tmp_path / "p.json"), "--fits-dir", str(tmp_path / "fits")]
+        a += ["--fits-dir", str(tmp_path / "fits")]
     return a
 
 

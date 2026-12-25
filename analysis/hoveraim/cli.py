@@ -11,7 +11,6 @@ from .analyze import DEFAULT_PLAYS, AnalysisResult, analyze  # noqa: F401  (re-e
 DATA = paths.data_dir()
 DEFAULT_LOGS = DATA / "logs"
 DEFAULT_REPORT = DATA / "report.html"
-DEFAULT_PARAMS = DATA / "params.json"
 DEFAULT_PROGRESS = DATA / "progress.html"
 DEFAULT_CACHE = DATA / "cache" / "plays"
 OSU_HELP = "your osu! folder, the one with osu!.db in it (default: found on its own)"
@@ -58,12 +57,11 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     a.add_argument("--out", type=Path, default=DEFAULT_REPORT)
     a.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
-    f = sub.add_parser("fit", help="analyze, then find three presets to type into OTD; saves the habit curve")
+    f = sub.add_parser("fit", help="analyze, then find three presets to type into OTD")
     f.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
     f.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
     f.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
     f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
-    f.add_argument("--params-out", type=Path, default=DEFAULT_PARAMS, help="where the habit curve is saved")
     f.add_argument("--sim", type=Path, default=None)
     f.add_argument("--fits-dir", type=Path, default=None, help=f"where every fit is saved (default {DATA / 'fits'})")
     f.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
@@ -268,10 +266,7 @@ def _progress(args) -> int:
 
 
 def _fit(args) -> int:
-    import json
-
-    from .fit import (DEFAULT_SIM, fit_habit_curve_sim, fit_presets, habit_fit_params, habit_groups, habit_points,
-                      make_evaluator, sim_defaults)
+    from .fit import DEFAULT_SIM, fit_presets, make_evaluator, sim_defaults
     from .progress_line import Progress, format_timings
     from .report import presets_section, write_report
 
@@ -305,15 +300,11 @@ def _fit(args) -> int:
         write_report(res, args.out)
         return 1
     progress.phase("loading plays", plays=len(res.good_plays))
-    # one set of simulators for the presets and the curve
+    # one set of simulators for all three presets
     ev = make_evaluator(res.good_plays, sim, args.threads, progress=progress)
     try:
         presets = fit_presets(res.good_plays, base, evaluate=ev, sim_path=sim, threads=args.threads,
                               progress=progress)
-        dists = ev.habit_distances()
-        edges = habit_groups(dists)
-        medians, counts = habit_points(dists, edges)
-        curve = fit_habit_curve_sim(ev, edges, medians, habit_fit_params(base, presets), progress=progress)
     except KeyboardInterrupt:
         ev.terminate()
         progress.finish()
@@ -327,26 +318,16 @@ def _fit(args) -> int:
         ev.close()
     progress.finish()
     timings = progress.timings()
-    args.params_out.parent.mkdir(parents=True, exist_ok=True)
-    args.params_out.write_text(json.dumps({"HabitCurve": curve}, indent=2))
-    counts = [int(c) for c in counts] if len(edges) >= 2 else None
-    out = write_report(res, args.out, presets_section(base, presets, curve, args.params_out, counts, timings))
+    out = write_report(res, args.out, presets_section(base, presets, timings))
     print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
     print(format_presets(presets))
-    if counts is None:
-        print(f"\nOnly {len(dists)} jumps measured: the habit curve needs at least 300, so it stays flat (x1).")
-    else:
-        pts = ", ".join(f"{p['TravelMm']:.0f} mm x{p['Multiplier']:.2f}" for p in curve)
-        print(f"\nHabit curve from {len(dists)} jumps: {pts}.")
-    print(f"Habit curve saved to {args.params_out} (the filter loads it on its own, next time OTD applies settings). "
-          f"It does nothing unless Habit correction and Braking weight are above 0 (both are 0 by default). "
-          f"Report: {out}")
+    print(f"\nReport: {out}")
     print("\nTime per phase:\n" + format_timings(timings))
     from datetime import datetime
 
     from .history import DEFAULT_FITS, save_fit
     from .playrecord import play_key
-    saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, curve, [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in res.good_plays], out,
+    saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in res.good_plays], out,
                      datetime.now(), timings=timings)
     print(f"Fit saved to {saved} (see it again any time with: hoveraim presets)")
     return 0

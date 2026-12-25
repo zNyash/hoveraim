@@ -61,7 +61,7 @@ def _xdg(env: Mapping[str, str], name: str, platform: str | None, *default: str)
 
 
 def data_dir(env: Mapping[str, str] | None = None, platform: str | None = None) -> Path:
-    """HoverAim's folder: logs, plays, fits, params.json, reports."""
+    """HoverAim's folder: logs, plays, fits, reports."""
     env = _env(env)
     if is_windows(platform):
         return _local_appdata(env, platform) / "HoverAim"

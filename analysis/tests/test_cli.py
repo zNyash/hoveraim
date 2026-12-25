@@ -151,9 +151,8 @@ def test_format_presets_marks_infeasible():
 
 def test_presets_section_has_no_params_file_instructions():
     from hoveraim.report import presets_section
-    html = presets_section({"ShakeSmoothingHz": 6.0}, _presets(),
-                           [{"TravelMm": 12.5, "Multiplier": 0.5}], "/x/params.json")
-    assert "Params file" not in html
+    html = presets_section({"ShakeSmoothingHz": 6.0}, _presets())
+    assert "Params file" not in html and "params.json" not in html
     assert "type these into OTD" in html
 
 
@@ -168,59 +167,36 @@ def test_format_presets_keeps_columns_apart_when_infeasible():
     assert "7.0" in cells and "6.0" in cells  # values stay separate tokens
 
 
-def test_fit_saves_only_the_habit_curve_and_says_when_it_applies(tmp_path, monkeypatch, capsys):
+def test_fit_writes_no_params_file_and_prints_no_habit_lines(tmp_path, monkeypatch, capsys):
     import json
     import hoveraim.cli as cli
     import hoveraim.fit as fit_mod
     osu, logs = _osu_dir(tmp_path)
     monkeypatch.setattr(fit_mod, "fit_presets", lambda plays, base, **kw: _presets())
-    out = tmp_path / "params.json"
     rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
-                   "--out", str(tmp_path / "r.html"), "--params-out", str(out), "--fits-dir", str(tmp_path / "fits")])
-    if rc == 1 and "not found" in capsys.readouterr().out:
-        import pytest
+                   "--out", str(tmp_path / "r.html"), "--fits-dir", str(tmp_path / "fits")])
+    printed = capsys.readouterr().out
+    if rc == 1 and "not found" in printed:
         pytest.skip("HoverAim.Sim not built")
     assert rc == 0
-    assert set(json.loads(out.read_text())) == {"HabitCurve"}
-    assert json.loads(out.read_text())["HabitCurve"] == fit_mod.FLAT_CURVE  # a short test map: too few jumps
-    printed = capsys.readouterr().out
-    assert "next time OTD applies settings" in printed
-    assert "at least 300" in printed
+    assert not list(tmp_path.rglob("params.json"))
+    assert "habit" not in printed.lower()
+    assert "Habit" not in (tmp_path / "r.html").read_text()
     saved = list((tmp_path / "fits").glob("*.json"))
     assert len(saved) == 1 and saved[0].with_suffix(".html").is_file()
     assert str(saved[0]) in printed
-    (play,) = json.loads(saved[0].read_text())["plays"]
+    raw = json.loads(saved[0].read_text())
+    assert "habit_curve" not in raw
+    (play,) = raw["plays"]
     assert play["key"].endswith(".osr") and (osu / "Data" / "r" / play["key"]).is_file()
     assert play["logs"] == ["s.haim"]
 
 
-class _FakeHabitEvaluator:
-    """Stands in for the simulator: 900 jumps; with the curve flat at 1 the short ones land 4 osu!px short and the
-    long ones 4 long, and each +1 on a point's multiplier lands its group 8 osu!px shorter."""
+class _FakeEvaluator:
+    """Stands in for the simulators: fit_presets is faked too, so it only has to be closed."""
 
     def __init__(self, *a, **kw):
         self.closed = False
-        self.calls = 0
-
-    def habit_distances(self):
-        return np.linspace(12.0, 66.0, 900)
-
-    def many(self, plist):
-        out = []
-        for p in plist:
-            self.calls += 1
-            assert p["HabitStrength"] == 1.0 and p["BrakingWeight"] == 1.0  # stable preset has no braking
-            groups = len(p["_HabitEdges"]) - 1
-            m = {}
-            for k, pt in enumerate(p["HabitCurve"]):
-                a = -4.0 + 8.0 * k / max(groups - 1, 1)
-                m[f"habit_sum_{k}"] = 10.0 * (a - 8.0 * (pt["Multiplier"] - 1.0))
-                m[f"habit_n_{k}"] = 10.0
-            out.append(m)
-        return out
-
-    def __call__(self, p):
-        return self.many([p])[0]
 
     def close(self):
         self.closed = True
@@ -229,7 +205,7 @@ class _FakeHabitEvaluator:
         self.closed = True
 
 
-def test_fit_saves_the_simulated_habit_curve(tmp_path, monkeypatch, capsys):
+def test_fit_uses_one_evaluator_and_saves_the_phase_timings(tmp_path, monkeypatch, capsys):
     import json
     import hoveraim.cli as cli
     import hoveraim.fit as fit_mod
@@ -239,34 +215,21 @@ def test_fit_saves_the_simulated_habit_curve(tmp_path, monkeypatch, capsys):
     def fake_presets(plays, base, **kw):
         seen["evaluate"] = kw.get("evaluate")
         return _presets()
-    ev = _FakeHabitEvaluator()
+    ev = _FakeEvaluator()
     monkeypatch.setattr(fit_mod, "fit_presets", fake_presets)
     monkeypatch.setattr(fit_mod, "make_evaluator", lambda *a, **kw: ev)
-    out = tmp_path / "params.json"
     rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
-                   "--out", str(tmp_path / "r.html"), "--params-out", str(out), "--fits-dir", str(tmp_path / "fits")])
+                   "--out", str(tmp_path / "r.html"), "--fits-dir", str(tmp_path / "fits")])
     printed = capsys.readouterr().out
     if rc == 1 and "not found" in printed:
-        import pytest
         pytest.skip("HoverAim.Sim not built")
     assert rc == 0
-    assert seen["evaluate"] is ev and ev.closed  # one evaluator for the presets and the curve
-    curve = json.loads(out.read_text())["HabitCurve"]
-    assert len(curve) == 3 and all(set(p) == {"TravelMm", "Multiplier"} for p in curve)
-    mm = [p["TravelMm"] for p in curve]
-    assert mm == sorted(mm) and 12 < mm[0] < mm[-1] < 66
-    mult = [p["Multiplier"] for p in curve]
-    assert all(0.0 <= m <= 2.0 for m in mult) and mult[0] < 1.0 < mult[-1]
-    assert ev.calls <= 12
-    assert "does nothing unless Habit correction and Braking weight are above 0" in printed
-    report = (tmp_path / "r.html").read_text()
-    assert "Habit curve" in report and "300 jumps" in report
+    assert seen["evaluate"] is ev and ev.closed
     saved = json.loads(next((tmp_path / "fits").glob("*.json")).read_text())
-    assert saved["habit_curve"] == curve
     phases = [r["phase"] for r in saved["timings"]]
-    assert phases[:2] == ["analyze", "loading plays"] and "habit sweep" in phases and "habit refine" in phases
-    assert "sim sets" in printed and "habit sweep" in printed  # the timing table
-    assert "sim sets" in report
+    assert phases[:2] == ["analyze", "loading plays"] and not any("habit" in ph for ph in phases)
+    assert "sim sets" in printed  # the timing table
+    assert "sim sets" in (tmp_path / "r.html").read_text()
 
 
 def test_fit_threads_choice_reaches_analyze_and_the_search(tmp_path, monkeypatch, capsys):
@@ -287,7 +250,7 @@ def test_fit_threads_choice_reaches_analyze_and_the_search(tmp_path, monkeypatch
     monkeypatch.setattr(cli, "analyze", spy_analyze)
     monkeypatch.setattr(fit_mod, "fit_presets", spy_presets)
     rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"), "--threads",
-                   "quarter", "--out", str(tmp_path / "r.html"), "--params-out", str(tmp_path / "p.json"),
+                   "quarter", "--out", str(tmp_path / "r.html"),
                    "--fits-dir", str(tmp_path / "fits")])
     out = capsys.readouterr().out
     if rc == 1 and "not found" in out:
@@ -353,18 +316,18 @@ def test_fit_stopped_with_ctrl_c_says_so(tmp_path, monkeypatch, capsys):
         raise KeyboardInterrupt
     monkeypatch.setattr(fit_mod, "fit_presets", stop)
     rc = cli.main(["fit", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"), "--out",
-                   str(tmp_path / "r.html"), "--params-out", str(tmp_path / "p.json"), "--fits-dir", str(tmp_path / "f")])
+                   str(tmp_path / "r.html"), "--fits-dir", str(tmp_path / "f")])
     out = capsys.readouterr().out
     if rc == 1 and "not found" in out:
         import pytest
         pytest.skip("HoverAim.Sim not built")
     assert rc == 130 and "Stopped" in out
-    assert not (tmp_path / "p.json").exists() and not (tmp_path / "f").exists()
+    assert not (tmp_path / "f").exists()
 
 
 def test_report_says_stop_distance_barely_moves():
     from hoveraim.report import presets_section
-    html = presets_section({}, _presets(), [{"TravelMm": 10.0, "Multiplier": 1.0}], "p.json")
+    html = presets_section({}, _presets())
     assert "barely moves" in html and "jump ends" in html
 
 
@@ -387,3 +350,9 @@ def test_fit_table_shows_jump_start_lag():
 def test_report_lists_jump_start_lag():
     from hoveraim.report import METRICS
     assert any(k == "lag_start_ms" for k, _ in METRICS)
+
+
+def test_fit_no_longer_offers_params_out():
+    import hoveraim.cli as cli
+    with pytest.raises(SystemExit):
+        cli.main(["fit", "--params-out", "x.json"])

@@ -21,9 +21,8 @@ def test_fit_rejects_sets_over_lag_budget():
     assert any(c["ShakeSmoothingHz"] < 2.0 for c in calls)  # it did try lower values
 
 
-def test_fit_never_touches_habit_strength_or_prediction():
+def test_fit_never_touches_prediction():
     fitted, _, _ = fit([], dict(BASE_DEFAULTS), evaluate=_mock_eval([]))
-    assert fitted["HabitStrength"] == 0
     assert fitted["PredictionEnabled"] is False
     assert fitted["PredictionMs"] == 0
 
@@ -77,10 +76,9 @@ def test_preset_with_no_feasible_setting_is_none():
     assert all(res[name] == (None, {}) for name in PRESETS)
 
 
-def test_presets_never_touch_habit_strength_or_prediction():
-    res = fit_presets([], dict(BASE_DEFAULTS, HabitStrength=0.3, PredictionMs=2.0), evaluate=_lag_vs_hz_eval([]))
+def test_presets_never_touch_prediction():
+    res = fit_presets([], dict(BASE_DEFAULTS, PredictionMs=2.0), evaluate=_lag_vs_hz_eval([]))
     for params, _ in res.values():
-        assert params["HabitStrength"] == 0.3
         assert params["PredictionMs"] == 2.0
         assert params["PredictionEnabled"] is False
 
@@ -336,163 +334,13 @@ def test_smoothing_is_searched_on_a_log_scale_with_fine_last_steps():
     assert _narrow("SpeedRelease", 0.5, 0.0, 1.0) == pytest.approx((0.25, 0.75))
 
 
-# ---------- habit curve ----------
-
-def test_habit_groups_equal_count():
-    from hoveraim.fit import habit_groups
-    d = np.random.default_rng(0).uniform(12, 66, 3000)
-    edges = habit_groups(d)
-    assert len(edges) == 9
-    k = np.searchsorted(edges[1:-1], d, "right")
-    counts = np.bincount(k, minlength=8)
-    assert len(counts) == 8 and counts.max() - counts.min() <= 1
-    assert len(habit_groups(d[:500])) == 2  # one group
-    assert len(habit_groups(d[:299])) == 0  # too few: no fit
-
-
-def _habit_play(short_px=5.0):
-    """A map of long jumps and a filter output that lands `short_px` osu!px short of every jump target, along
-    the jump, at its hit time. Returns (play, sim_t, sim_units)."""
-    from hoveraim.analyze import Play
-    from hoveraim.beatmap import Beatmap, HitObject
-    from hoveraim.mapping import Playfield
-    from hoveraim.sync import PlaySync
-    from synth import START, make_play, osu_to_units
-    log, _ = make_play()
-    rng = np.random.default_rng(3)
-    times = np.arange(2000.0, 56000.0, 600.0)
-    xs = np.where(np.arange(len(times)) % 2 == 0, 60.0, 452.0) + rng.uniform(-30, 30, len(times))
-    ys = rng.uniform(40, 340, len(times))
-    bm = Beatmap([HitObject(float(t), float(x), float(y), "circle") for t, x, y in zip(times, xs, ys)], 4.0)
-    sync = PlaySync(None, None, START.timestamp(), 1.0, 0.137, 0.0, Playfield(2.25, 384.0, 130.0), 0.0, True)
-    play = Play(None, None, log, bm, sync, song_range=(0.0, 58000.0))
-    pts = np.column_stack([xs, ys])
-    land = pts.copy()
-    d = pts[1:] - pts[:-1]
-    land[1:] = pts[1:] - short_px * d / np.linalg.norm(d, axis=1)[:, None]
-    w0, w1 = sync.wall_of_song([0.0, 58000.0])
-    t = np.arange(w0 - 0.5, w1 + 0.5, 0.001)
-    song = (t - START.timestamp() - 0.137) * 1000.0
-    kt = np.repeat(times, 2) + np.tile([-20.0, 20.0], len(times))  # rests on each landing point around its hit
-    cur = np.column_stack([np.interp(song, kt, np.repeat(land[:, j], 2)) for j in range(2)])
-    return play, t, osu_to_units(cur)
-
-
-def test_score_habit_sums():
-    from hoveraim.fit import PlayPre, habit_errors, habit_groups, score
-    play, t, units = _habit_play()
-    pre = PlayPre(play)
-    assert len(pre.jump_hand_mm) == len(pre.jump_targets) > 50
-    assert np.all((pre.jump_hand_mm > 20) & (pre.jump_hand_mm < 60))
-    assert np.allclose(np.linalg.norm(pre.jump_dir, axis=1), 1.0)
-    edges = habit_groups(pre.jump_hand_mm[pre.jump_in_play], max_points=3, min_per=10)
-    assert len(edges) == 4
-    m = score(t, units, play, pre, edges=edges)
-    assert sum(m[f"habit_n_{k}"] for k in range(3)) == pre.jump_in_play.sum()
-    assert np.allclose(habit_errors(m), -5.0, atol=0.05)
-    # only the first half simulated: the jumps it has no output for are left out, not counted as 0
-    half = t < t[0] + 30.0
-    m2 = score(t[half], units[half], play, pre, edges=edges)
-    n2 = sum(m2[f"habit_n_{k}"] for k in range(3))
-    assert 0 < n2 < pre.jump_in_play.sum()
-    assert np.allclose(habit_errors(m2)[np.isfinite(habit_errors(m2))], -5.0, atol=0.05)
-    assert not any(k.startswith("habit_") for k in score(t, units, play, pre))  # no edges, no habit keys
-
-
-def test_combine_sums_habit_keys():
-    from types import SimpleNamespace
-
-    from hoveraim.fit import Evaluator, habit_errors
-    a = {"jitter_hold_mm": 1.0, "lag_fast_ms": 2.0, "habit_sum_0": -20.0, "habit_n_0": 10.0}
-    b = {"jitter_hold_mm": 3.0, "lag_fast_ms": 4.0, "habit_sum_0": -30.0, "habit_n_0": 30.0}
-    base = [{"lag_fast_ms": 1.0, "habit_sum_0": 99.0, "habit_n_0": 1.0}] * 2
-    out = Evaluator._combine(SimpleNamespace(_baseline=base), [a, b])
-    assert out["habit_sum_0"] == -50.0 and out["habit_n_0"] == 40.0
-    assert habit_errors(out)[0] == pytest.approx(-1.25)
-    assert out["jitter_hold_mm"] == pytest.approx(2.0) and out["lag_fast_ms"] == pytest.approx(2.0)
-
-
-def _linear_habit_eval(a, calls=None):
-    """Group k lands a[k] osu!px off with the curve flat at 1; each +1 on its point's multiplier (more braking)
-    lands it 10 osu!px shorter."""
-    def evaluate(params):
-        if calls is not None:
-            calls.append(params)
-        assert params["HabitStrength"] == 1.0
-        assert len(params["_HabitEdges"]) == len(a) + 1
-        h = [p["Multiplier"] for p in params["HabitCurve"]]
-        out = {"jitter_hold_mm": 1.0}
-        for k, ak in enumerate(a):
-            out[f"habit_sum_{k}"] = 100.0 * (ak - 10.0 * (h[k] - 1.0))
-            out[f"habit_n_{k}"] = 100.0
-        return out
-    return evaluate
-
-
-EDGES4 = np.array([10.0, 18.0, 24.0, 33.0, 66.0])
-MEDS4 = np.array([15.0, 21.0, 28.0, 41.0])
-
-
-def test_sim_fit_finds_zero_crossing():
-    from hoveraim.fit import fit_habit_curve_sim
-    calls = []
-    info = {}
-    curve = fit_habit_curve_sim(_linear_habit_eval([-5.0] * 4, calls), EDGES4, MEDS4,
-                                dict(BASE_DEFAULTS, BrakingWeight=1.5), info=info)
-    assert [p["TravelMm"] for p in curve] == list(MEDS4)
-    assert all(p["Multiplier"] == pytest.approx(0.5, abs=0.05) for p in curve)
-    assert len(calls) <= 12  # 9 sweep values and at most 3 refinement curves
-    assert len(info["sweep"]) == 9 and info["errors"].shape == (9, 4)
-    assert info["errors"][4] == pytest.approx([-5.0] * 4)  # the flat x1 curve
-
-
-def test_sim_fit_clips_to_range():
-    from hoveraim.fit import fit_habit_curve_sim
-    curve = fit_habit_curve_sim(_linear_habit_eval([-30.0, -30.0, 30.0, 30.0]), EDGES4, MEDS4, dict(BASE_DEFAULTS))
-    # 0, 0, 2, 2 before smoothing pulls the two interior points toward their neighbours
-    assert [p["Multiplier"] for p in curve] == pytest.approx([0.0, 0.5, 1.5, 2.0])
-    # all short, all long: smoothing has nothing to pull them with
-    assert all(p["Multiplier"] == 0.0 for p in fit_habit_curve_sim(_linear_habit_eval([-30.0] * 4), EDGES4, MEDS4,
-                                                                   dict(BASE_DEFAULTS)))
-    assert all(p["Multiplier"] == 2.0 for p in fit_habit_curve_sim(_linear_habit_eval([30.0] * 4), EDGES4, MEDS4,
-                                                                   dict(BASE_DEFAULTS)))
-
-
-def test_sim_fit_smooths_interior_points():
-    from hoveraim.fit import fit_habit_curve_sim
-    # alone each point would go to 0.5, 1.0, 1.5, 1.0: interior ones are pulled toward their neighbours
-    curve = fit_habit_curve_sim(_linear_habit_eval([-5.0, 0.0, 5.0, 0.0]), EDGES4, MEDS4, dict(BASE_DEFAULTS))
-    m = [p["Multiplier"] for p in curve]
-    assert m == pytest.approx([0.5, 0.25 * 0.5 + 0.5 * 1.0 + 0.25 * 1.5, 0.25 * 1.0 + 0.5 * 1.5 + 0.25 * 1.0, 1.0])
-
-
-def test_sim_fit_too_few_jumps_flat():
-    from hoveraim.fit import FLAT_CURVE, fit_habit_curve_sim
-    calls = []
-    curve = fit_habit_curve_sim(_linear_habit_eval([], calls), np.zeros(0), np.zeros(0), dict(BASE_DEFAULTS))
-    assert curve == FLAT_CURVE == [{"TravelMm": 0.0, "Multiplier": 1.0}, {"TravelMm": 200.0, "Multiplier": 1.0}]
-    assert calls == []
-
-
-def test_habit_fit_params():
-    from hoveraim.fit import habit_fit_params
-    base = dict(BASE_DEFAULTS)
-    stable = dict(base, ShakeSmoothingHz=3.0, BrakingWeight=1.5)
-    p = habit_fit_params(base, {"stable": (stable, {})})
-    assert p == dict(stable, HabitStrength=1.0)
-    for presets in ({"stable": (None, {})}, {"stable": (dict(stable, BrakingWeight=0.0), {})}, {}):
-        assert habit_fit_params(base, presets) == dict(base, BrakingWeight=1.0, HabitStrength=1.0)
-
-
 def test_fit_phases_are_timed():
-    from hoveraim.fit import fit_habit_curve_sim
     from hoveraim.progress_line import Progress
     pr = Progress(out=None)
     fit_presets([], dict(BASE_DEFAULTS), evaluate=_lag_vs_hz_eval([]), progress=pr)
-    fit_habit_curve_sim(_linear_habit_eval([-5.0] * 4), EDGES4, MEDS4, dict(BASE_DEFAULTS), progress=pr)
     pr.finish()
     names = [r["phase"] for r in pr.timings()]
-    assert names == ["responsive", "balanced", "stable", "habit sweep", "habit refine"]
+    assert names == ["responsive", "balanced", "stable"]
 
 
 def test_workers_report_each_result_to_the_parent():
@@ -613,16 +461,6 @@ def test_no_sampling_with_40_plays_or_fewer():
     assert ev.subsets == []
 
 
-def test_sim_fit_without_crossing_takes_the_end_closest_to_zero():
-    from hoveraim.fit import _zero_crossing
-    xs = np.linspace(0, 2, 9)
-    # all short, a little noisy, slightly closer to 0 in the middle than at either end: the low end wins (spec)
-    e = np.array([-9.54, -9.52, -9.52, -9.52, -9.54, -9.57, -9.61, -9.66, -9.72])
-    assert _zero_crossing(xs, e) == 0.0
-    assert _zero_crossing(xs, -e[::-1]) == 2.0
-    assert _zero_crossing(xs, np.linspace(-1, 1, 9)) == pytest.approx(1.0)
-
-
 def test_confirm_falls_back_to_the_next_candidate():
     from hoveraim.fit import objective
     plays = _fake_plays()
@@ -692,3 +530,9 @@ def test_no_jump_starts_anywhere_limits_nothing():
     out = Evaluator._combine(object.__new__(Evaluator), ms, base)
     assert "lag_start_ms" not in out
     assert np.isfinite(objective(out, PRESETS["responsive"]))
+
+
+def test_sim_defaults_and_fit_params_have_no_habit_keys():
+    from hoveraim import fit as fit_mod
+    assert not any("Habit" in k for k in fit_mod.BASE_DEFAULTS)
+    assert not any(n.lower().startswith("habit") for n in dir(fit_mod))

@@ -5,11 +5,9 @@ import hoveraim.cli as cli
 from hoveraim.history import fit_version, load_fits, save_fit
 from test_cli import _presets
 
-CURVE = [{"TravelMm": 12.5, "Multiplier": 0.5}]
-
 
 def _save(d, when, presets=None, report=None):
-    return save_fit(d, presets or _presets(), CURVE, ["a.osr", "tosu:x@1"], report, when)
+    return save_fit(d, presets or _presets(), ["a.osr", "tosu:x@1"], report, when)
 
 
 def test_save_load_round_trip(tmp_path):
@@ -22,14 +20,13 @@ def test_save_load_round_trip(tmp_path):
     assert p.name == "2026-12-24_140309.json"
     assert p.with_suffix(".html").read_text() == "<html>r</html>"
     raw = json.loads(p.read_text())  # strict JSON: no NaN tokens
-    assert set(raw) >= {"when", "version", "plays", "presets", "habit_curve"}
+    assert set(raw) >= {"when", "version", "plays", "presets"}
     (f,) = load_fits(tmp_path / "fits")
     assert f["when"] == "2026-12-24T14:03:09"
     assert f["plays"] == [{"key": "a.osr", "logs": []}, {"key": "tosu:x@1", "logs": []}]
     assert f["presets"]["responsive"] is None
     assert f["presets"]["balanced"]["params"]["ShakeSmoothingHz"] == 7.0
     assert f["presets"]["stable"]["metrics"]["lag_fast_ms"] is None
-    assert f["habit_curve"] == CURVE
 
 
 def test_load_in_time_order_and_skips_junk(tmp_path):
@@ -89,9 +86,9 @@ def test_plays_carry_their_log_names_and_old_files_still_load(tmp_path, capsys):
     from hoveraim.history import play_entries
     d = tmp_path / "fits"
     plays = [{"key": "a.osr", "logs": ["2026-12-24_062841.haim"]}, {"key": "tosu:x@1-2", "logs": ["b.haim"]}]
-    save_fit(d, _presets(), CURVE, plays, None, datetime(2026, 12, 25, 9, 0, 0))
+    save_fit(d, _presets(), plays, None, datetime(2026, 12, 25, 9, 0, 0))
     (d / "2026-12-24_090000.json").write_text(json.dumps(
-        {"when": "2026-12-24T09:00:00", "version": "x", "plays": ["old.osr"], "habit_curve": [],
+        {"when": "2026-12-24T09:00:00", "version": "x", "plays": ["old.osr"],
          "presets": {"responsive": None, "balanced": None, "stable": None}}))
     old, new = load_fits(d)
     assert play_entries(new) == plays
@@ -103,5 +100,16 @@ def test_plays_carry_their_log_names_and_old_files_still_load(tmp_path, capsys):
 
 def test_save_fit_keeps_phase_timings(tmp_path):
     t = [{"phase": "responsive", "seconds": 12.5, "sim_sets": 40, "plays": 28}]
-    p = save_fit(tmp_path / "fits", _presets(), CURVE, ["a.osr"], None, datetime(2026, 12, 24, 9, 0, 0), timings=t)
+    p = save_fit(tmp_path / "fits", _presets(), ["a.osr"], None, datetime(2026, 12, 24, 9, 0, 0), timings=t)
     assert json.loads(p.read_text())["timings"] == t
+
+
+def test_new_fits_have_no_habit_curve(tmp_path):
+    p = save_fit(tmp_path, _presets(), ["a.osr"], None, datetime(2026, 12, 25, 9, 0, 0))
+    assert "habit_curve" not in json.loads(p.read_text())
+
+
+def test_old_fit_with_habit_curve_still_loads(tmp_path):
+    (tmp_path / "old.json").write_text(json.dumps({"when": "2026-12-24T09:00:00", "version": "x",
+        "plays": ["old.osr"], "habit_curve": [{"TravelMm": 0, "Multiplier": 0}], "presets": {}}))
+    assert len(load_fits(tmp_path)) == 1

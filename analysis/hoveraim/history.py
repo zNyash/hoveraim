@@ -54,7 +54,7 @@ def play_entries(fit: dict) -> list[dict]:
     return out
 
 
-def save_fit(fits_dir: Path, presets: dict, habit_curve, play_keys: list, report_html: Path | None,
+def save_fit(fits_dir: Path, presets: dict, play_keys: list, report_html: Path | None,
              when: datetime, timings: list[dict] | None = None) -> Path:
     """Writes the fit's JSON and a copy of its report (report_html: the written report file). Returns the JSON path.
     play_keys: {"key", "logs"} per play (plain keys are accepted too)."""
@@ -70,7 +70,6 @@ def save_fit(fits_dir: Path, presets: dict, habit_curve, play_keys: list, report
         "plays": play_entries({"plays": list(play_keys)}),
         "presets": {name: (None if params is None else {"params": params, "metrics": metrics})
                     for name, (params, metrics) in presets.items()},
-        "habit_curve": habit_curve,
     }
     if timings is not None:
         doc["timings"] = timings  # wall-clock seconds, simulator passes and plays per fit phase
