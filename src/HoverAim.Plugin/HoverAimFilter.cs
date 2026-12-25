@@ -41,10 +41,6 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
      ToolTip("0..1. Extra sideways stability when your pen moves in a stream-like way (quick back-and-forth, or steady even-speed motion). Judged only from your own pen movement; it never reads the game. Positions along your movement are kept, so rhythm and spacing don't change. 0 = off.")]
     public float StreamSteadiness { get; set; }
 
-    [Property("Habit correction"), DefaultPropertyValue(0f),
-     ToolTip("0..1, off (0) by default. Makes braking follow your own habits: hoveraim fit runs your jumps through the filter and saves, per jump length, a braking multiplier from 0 to 2 that lands them neither short nor long. This sets how much of that curve is used. It only changes how strongly braking smooths and does nothing unless Braking weight is above 0 too.")]
-    public float HabitStrength { get; set; }
-
     [BooleanProperty("Prediction", ""), DefaultPropertyValue(false),
      ToolTip("Looks a few ms ahead along your own movement, to hide the lag smoothing adds. Too much makes the cursor run past where you stop.")]
     public bool PredictionEnabled { get; set; }
@@ -59,10 +55,8 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     private FilterParams Params()
     {
         if (_params != null) return _params;
-        var p = FilterParams.FromSliders(ShakeSmoothingHz, SpeedRelease, BrakingWeight, StreamSteadiness,
-                HabitStrength, PredictionEnabled, PredictionMs)
-            .WithHabitCurveFrom(HoverAimPaths.ReadHabitFile());
-        return _params = p;
+        return _params = FilterParams.FromSliders(ShakeSmoothingHz, SpeedRelease, BrakingWeight, StreamSteadiness,
+            PredictionEnabled, PredictionMs);
     }
 
     private (float X, float Y) UnitsPerMm()

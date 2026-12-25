@@ -1,8 +1,8 @@
 namespace HoverAim.Core;
 
 /// <summary>
-/// Where HoverAim keeps its files (logs and the habit curve `hoveraim fit` saves) and where OTD keeps its
-/// settings. The same rules as the tool's hoveraim/paths.py, so plugin and tool agree:
+/// Where HoverAim keeps its files (logs, fits, reports) and where OTD keeps its settings. The same rules as
+/// the tool's hoveraim/paths.py, so plugin and tool agree:
 /// Linux: $XDG_DATA_HOME/hoveraim (default ~/.local/share/hoveraim) and $XDG_CONFIG_HOME/OpenTabletDriver
 /// (default ~/.config/OpenTabletDriver). Windows: %LOCALAPPDATA%\HoverAim and %LOCALAPPDATA%\OpenTabletDriver.
 /// </summary>
@@ -15,8 +15,6 @@ public static class HoverAimPaths
 
     public static string OtdSettingsFile =>
         OtdSettingsFileFor(Environment.GetEnvironmentVariable, OperatingSystem.IsWindows(), Home);
-
-    public static string HabitFile => Path.Combine(DataDirectory, "params.json");
 
     /// <summary>The data folder for the given environment and OS (tests pass their own).</summary>
     public static string DataDirectoryFor(Func<string, string?> env, bool windows, string home) =>
@@ -52,18 +50,5 @@ public static class HoverAimPaths
         for (var i = 1; i < parts.Length; i++)
             s = s.EndsWith(sep) ? s + parts[i] : s + sep + parts[i];
         return s;
-    }
-
-    /// <summary>The habit file's text, or null when it is missing or can't be read.</summary>
-    public static string? ReadHabitFile()
-    {
-        try
-        {
-            return File.Exists(HabitFile) ? File.ReadAllText(HabitFile) : null;
-        }
-        catch
-        {
-            return null;
-        }
     }
 }

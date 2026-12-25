@@ -27,7 +27,6 @@ public sealed class AimFilter
     private Vector2 _posVel;       // velocity of the filtered position itself (used between reports)
     private double _speedPrev;
     private double _accel;         // smoothed d|v|/dt, mm/s²
-    private double _travel;
     private double _interval = 1.0 / 133.0;
     private Vector2 _glideFrom;    // where the cursor was when the latest report arrived
     // Glide a little longer than the average report gap so a late report never leaves the cursor waiting.
@@ -57,7 +56,6 @@ public sealed class AimFilter
             _posVel = Vector2.Zero;
             _speedPrev = 0;
             _accel = 0;
-            _travel = 0;
             _hist.Clear();
             _mxx = _mxy = _myy = 0;
             _tLast = t;
@@ -77,14 +75,11 @@ public sealed class AimFilter
         var s = (double)_vel.Length();
         _accel += av * ((s - _speedPrev) / dt - _accel);
         _speedPrev = s;
-        _travel = s < MovingSpeedMmS ? 0 : _travel + (x - _xLast).Length();
 
         var fc = _p.ShakeSmoothingHz + _p.SpeedRelease * s;
         if (_accel < 0)
         {
-            var brake = _p.BrakingWeight * Math.Clamp(-_accel / _p.BrakingRefAccel, 0, 1);
-            brake *= 1 + (_p.Habit(_travel) - 1) * _p.HabitStrength;
-            fc /= 1 + brake;
+            fc /= 1 + _p.BrakingWeight * Math.Clamp(-_accel / _p.BrakingRefAccel, 0, 1);
         }
 
         var k = StreamLikeness(t, x, s);

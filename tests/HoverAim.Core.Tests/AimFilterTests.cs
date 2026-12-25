@@ -136,15 +136,6 @@ public class AimFilterTests
     }
 
     [Fact]
-    public void HabitZeroChangesNothing()
-    {
-        Vector2 Path(double t) => new((float)(100 * Math.Sin(6 * t)), (float)(40 * Math.Cos(9 * t)));
-        var a = Run(new AimFilter(new FilterParams { HabitStrength = 0, HabitCurve = new[] { new HabitPoint(0, 1), new HabitPoint(200, 1) } }), Path, 1);
-        var b = Run(new AimFilter(new FilterParams { HabitStrength = 0, HabitCurve = new[] { new HabitPoint(0, 3), new HabitPoint(200, 0.2) } }), Path, 1);
-        Assert.Equal(a.Select(s => s.Out), b.Select(s => s.Out));
-    }
-
-    [Fact]
     public void NeverOffsetsWithoutMovement()
     {
         var f = new AimFilter(new FilterParams { PredictionEnabled = true, PredictionMs = 10 });

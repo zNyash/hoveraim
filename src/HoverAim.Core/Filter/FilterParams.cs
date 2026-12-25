@@ -2,10 +2,7 @@ using System.Text.Json;
 
 namespace HoverAim.Core.Filter;
 
-/// <summary>Travel distance since the movement started (mm) -> braking multiplier.</summary>
-public readonly record struct HabitPoint(double TravelMm, double Multiplier);
-
-/// <summary>All filter settings. Property names are the JSON names in params.json.</summary>
+/// <summary>All filter settings. Property names are the JSON names in the log header and the simulator config.</summary>
 public sealed record FilterParams
 {
     /// <summary>Smoothing cutoff when the pen is still (Hz). Lower = heavier.</summary>
@@ -18,9 +15,6 @@ public sealed record FilterParams
     public double BrakingRefAccel { get; init; } = 20000;
     /// <summary>0..1, extra sideways smoothing during stream-like movement.</summary>
     public double StreamSteadiness { get; init; } = 0.0;
-    /// <summary>0..1, how much HabitCurve shapes braking. 0 = off.</summary>
-    public double HabitStrength { get; init; } = 0.0;
-    public HabitPoint[] HabitCurve { get; init; } = { new(0, 1), new(200, 1) };
     public bool PredictionEnabled { get; init; } = false;
     /// <summary>0..10 ms.</summary>
     public double PredictionMs { get; init; } = 0;
@@ -30,50 +24,23 @@ public sealed record FilterParams
 
     /// <summary>The OTD UI controls, clamped the way the filter uses them.</summary>
     public static FilterParams FromSliders(double shakeSmoothingHz, double speedRelease, double brakingWeight,
-        double streamSteadiness, double habitStrength, bool predictionEnabled, double predictionMs) => new()
+        double streamSteadiness, bool predictionEnabled, double predictionMs) => new()
     {
         ShakeSmoothingHz = shakeSmoothingHz,
         SpeedRelease = speedRelease,
         BrakingWeight = brakingWeight,
         StreamSteadiness = Math.Clamp(streamSteadiness, 0, 1),
-        HabitStrength = Math.Clamp(habitStrength, 0, 1),
         PredictionEnabled = predictionEnabled,
         PredictionMs = Math.Clamp(predictionMs, 0, 10),
     };
 
-    /// <summary>
-    /// Takes only the habit curve from a params.json text (what `hoveraim fit` saves). Every other key is
-    /// ignored: the sliders own their values. Missing, empty or broken: the flat curve.
-    /// </summary>
-    public FilterParams WithHabitCurveFrom(string? json)
-    {
-        var flat = new FilterParams().HabitCurve;
-        if (string.IsNullOrWhiteSpace(json)) return this with { HabitCurve = flat };
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty(nameof(HabitCurve), out var c)
-                && c.ValueKind == JsonValueKind.Array)
-            {
-                var curve = c.Deserialize<HabitPoint[]>();
-                if (curve is { Length: > 0 }) return this with { HabitCurve = curve };
-            }
-        }
-        catch
-        {
-            // broken file: flat curve
-        }
-        return this with { HabitCurve = flat };
-    }
-
     public const string OtdFilterPath = "HoverAim.Plugin.HoverAimFilter";
 
     /// <summary>
-    /// What the HoverAim filter runs with under these OTD settings (settings.json) for this tablet and this
-    /// habit file text, or null if the filter isn't enabled there.
+    /// What the HoverAim filter runs with under these OTD settings (settings.json) for this tablet, or null if
+    /// the filter isn't enabled there. Entries with no matching slider are ignored.
     /// </summary>
-    public static FilterParams? FromOtdSettings(string settingsJson, string tabletName, string? habitJson)
+    public static FilterParams? FromOtdSettings(string settingsJson, string tabletName)
     {
         try
         {
@@ -96,11 +63,9 @@ public sealed record FilterParams
                 var d = new FilterParams();
                 double Num(string k, double def) => v.TryGetValue(k, out var e) && e.ValueKind == JsonValueKind.Number ? e.GetDouble() : def;
                 bool Flag(string k, bool def) => v.TryGetValue(k, out var e) && e.ValueKind is JsonValueKind.True or JsonValueKind.False ? e.GetBoolean() : def;
-                var sliders = FromSliders(Num("ShakeSmoothingHz", d.ShakeSmoothingHz), Num("SpeedRelease", d.SpeedRelease),
+                return FromSliders(Num("ShakeSmoothingHz", d.ShakeSmoothingHz), Num("SpeedRelease", d.SpeedRelease),
                     Num("BrakingWeight", d.BrakingWeight), Num("StreamSteadiness", d.StreamSteadiness),
-                    Num("HabitStrength", d.HabitStrength), Flag("PredictionEnabled", d.PredictionEnabled),
-                    Num("PredictionMs", d.PredictionMs));
-                return sliders.WithHabitCurveFrom(habitJson);
+                    Flag("PredictionEnabled", d.PredictionEnabled), Num("PredictionMs", d.PredictionMs));
             }
             return null;
         }
@@ -114,22 +79,4 @@ public sealed record FilterParams
         JsonSerializer.Deserialize<FilterParams>(json) ?? new FilterParams();
 
     public string ToJson() => JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-
-    public double Habit(double travelMm)
-    {
-        var c = HabitCurve;
-        if (c.Length == 0) return 1;
-        if (travelMm <= c[0].TravelMm) return c[0].Multiplier;
-        for (var i = 1; i < c.Length; i++)
-        {
-            if (travelMm <= c[i].TravelMm)
-            {
-                var a = c[i - 1];
-                var b = c[i];
-                var u = (travelMm - a.TravelMm) / Math.Max(b.TravelMm - a.TravelMm, 1e-9);
-                return a.Multiplier + u * (b.Multiplier - a.Multiplier);
-            }
-        }
-        return c[^1].Multiplier;
-    }
 }

@@ -24,7 +24,7 @@ internal static class PluginShared
         try { settings = File.ReadAllText(HoverAimPaths.OtdSettingsFile); }
         catch { settings = ""; }
         var name = tablet.Properties.Name ?? "";
-        var filter = FilterParams.FromOtdSettings(settings, name, HoverAimPaths.ReadHabitFile());
+        var filter = FilterParams.FromOtdSettings(settings, name);
         return new LogHeader(LogHeader.CurrentVersion, name,
             d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, filter?.ToJson());
     }
