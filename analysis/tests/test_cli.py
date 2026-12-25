@@ -374,3 +374,16 @@ def test_preset_table_labels_leave_a_gap_before_the_values():
     for line in format_presets(_presets()).splitlines()[1:]:
         if line.strip():
             assert "  " in line.rstrip()  # label and first value never run together
+
+
+def test_fit_table_shows_jump_start_lag():
+    from hoveraim.cli import METRIC_ROWS, format_presets
+    assert ("lag_start_ms", "Added lag, starts (ms)", "{:.1f}") in METRIC_ROWS
+    p = {"ShakeSmoothingHz": 5.0, "SpeedRelease": 0.3, "BrakingWeight": 1.0, "StreamSteadiness": 0.2}
+    text = format_presets({"balanced": (p, {"lag_start_ms": 6.4}), "stable": (p, {})})
+    assert "Added lag, starts (ms)" in text and "6.4" in text and "–" in text
+
+
+def test_report_lists_jump_start_lag():
+    from hoveraim.report import METRICS
+    assert any(k == "lag_start_ms" for k, _ in METRICS)

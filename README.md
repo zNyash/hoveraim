@@ -59,7 +59,8 @@ before deleting your logs.
    your logs. Anything marked ✗ comes with what to do.
 4. **Play** as you normally would. More plays give better presets.
 5. **Run `hoveraim fit`.** It prints three presets: **responsive** (least lag), **balanced** and **stable**
-   (steadiest).
+   (steadiest). Each preset also limits how late the cursor follows the start of a jump (responsive 4 ms,
+   balanced 7 ms, stable 10 ms), so jumps don't feel heavy to start.
 6. **Turn on HoverAim Filter.** In OTD, enable it, type one preset's four values (Shake smoothing, Speed release,
    Braking weight, Stream steadiness), then Save and Apply. Keep the Logger on, so later fits learn from your new
    plays.

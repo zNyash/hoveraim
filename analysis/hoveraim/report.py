@@ -167,6 +167,7 @@ METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm"
            ("stream_wobble_mm", "Fast sideways wobble in streams (mm)"), ("stream_shape_mm", "Stream notes rounded off (mm)"),
            ("lag_fast_ms", "Added lag, fast moves (ms)"), ("lag_slow_ms", "Added lag, slow moves (ms)"),
            ("lag_decel_ms", "Added lag as jumps slow down (ms)"),
+           ("lag_start_ms", "Added lag as jumps start (ms)"),
            ("stop_error_osupx", "Stop distance from circle centre (osu!px)"),
            ("jump_overshoot_mm", "Landing overshoot past where you stop (mm, shown only)")]
 
@@ -233,7 +234,7 @@ def presets_section(base: dict, presets: dict, habit_curve: list[dict], params_p
         how = "Fewer than 300 jumps were measured, so the curve stays flat (×1: braking unchanged)."
     return f"""<h2>Presets</h2>
 <p>Pick one and type these into OTD: HoverAim Filter. Each preset is the steadiest setting whose added lag
-stays within its budget (lag on fast moves, slow moves and as jump ends). Steadiest means the least stream
+stays within its budget (lag on fast moves, slow moves, jump ends and jump starts). Steadiest means the least stream
 wobble, shake on circles and stop distance, each counted against what it is with smoothing off. Stop distance
 barely moves between settings, so in practice the choice comes down to wobble and shake. Habit correction and
 prediction are yours to set; fitting never changes them.</p>

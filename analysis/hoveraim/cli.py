@@ -192,6 +192,7 @@ PRESET_ROWS = [("ShakeSmoothingHz", "Shake smoothing (Hz)", "{:.1f}"), ("SpeedRe
                ("BrakingWeight", "Braking weight", "{:.2f}"), ("StreamSteadiness", "Stream steadiness", "{:.2f}")]
 METRIC_ROWS = [("lag_fast_ms", "Added lag, fast (ms)", "{:.1f}"), ("lag_slow_ms", "Added lag, slow (ms)", "{:.1f}"),
                ("lag_decel_ms", "Lag at jump end (ms)", "{:.1f}"),
+               ("lag_start_ms", "Added lag, starts (ms)", "{:.1f}"),
                ("jitter_hold_mm", "Shake on circles (mm)", "{:.4f}"),
                ("stream_wobble_mm", "Stream wobble (mm)", "{:.4f}"),
                ("stop_error_osupx", "Stop distance (osu!px)", "{:.2f}"),
