@@ -51,14 +51,14 @@ The script puts the plugin in OTD's `Plugins/HoverAim` folder and installs the `
 
 Options:
 
-- A given release instead of the latest. On Linux, end the line with `sh -s -- --version 0.1.7` instead of `sh`:
+- A given release instead of the latest. On Linux, end the line with `sh -s -- --version 0.1.8` instead of `sh`:
 
   ```sh
-  curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh -s -- --version 0.1.7
+  curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh -s -- --version 0.1.8
   ```
 
-  On Windows, run `$env:HOVERAIM_VERSION = '0.1.7'` first, in the same window.
-  This works for releases that came with the one-line installer (they have a `SHA256SUMS.txt`).
+  On Windows, run `$env:HOVERAIM_VERSION = '0.1.8'` first, in the same window.
+  This works for 0.1.8 and later (releases that came with the one-line installer).
 - Portable OTD: give its Plugins folder. On Linux, end the line with `sh -s -- --plugins "/path/to/Plugins"`. On
   Windows, run `$env:HOVERAIM_PLUGINS = 'D:\OTD\userdata\Plugins'` first.
 
