@@ -40,15 +40,18 @@ SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has s
 # last pass moves by about 13% at most.
 LOG_SEARCH = {"ShakeSmoothingHz"}
 EXTRA_STEPS = {"ShakeSmoothingHz": 2}
-# Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves, end of jumps).
+# Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves, end of jumps,
+# jump starts).
 # The budget alone decides how heavy a preset may go: within it, the steadiest setting wins. The end-of-jump
 # limit is what keeps braking in check: braking only adds lag on the final approach of a jump (see _jump_end_mask).
 # Its 2/5/10 ms kept their meaning when that measure moved down to the final approach: on the player's plays it
 # reads about 1.7x lag_fast_ms and 0.55x lag_slow_ms at the same smoothing, so it still sits between those limits.
-PRESETS: dict[str, tuple[float, float, float]] = {
-    "responsive": (1.0, 4.0, 2.0),
-    "balanced": (2.5, 8.0, 5.0),
-    "stable": (5.0, 15.0, 10.0),
+# The jump-start limit (lag_start_ms, how late the cursor follows the pen leaving rest) keeps the start of a jump
+# from feeling heavy: no other limit covers the first millimetre of a movement (see _starts_prep).
+PRESETS: dict[str, tuple[float, float, float, float]] = {
+    "responsive": (1.0, 4.0, 2.0, 4.0),
+    "balanced": (2.5, 8.0, 5.0, 7.0),
+    "stable": (5.0, 15.0, 10.0, 10.0),
 }
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
@@ -57,7 +60,7 @@ STOP_SPEED_WINDOW_S = 0.020
 # measured against it too: each steadiness measure is scored as a fraction of what it is with smoothing off.
 PASSTHROUGH = {"ShakeSmoothingHz": 10000.0, "SpeedRelease": 0.0, "BrakingWeight": 0.0, "StreamSteadiness": 0.0,
                "PredictionEnabled": False, "PredictionMs": 0.0}
-LAG_KEYS = ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms")  # in the order of a PRESETS budget
+LAG_KEYS = ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms", "lag_start_ms")  # in the order of a PRESETS budget
 # What the fit makes as small as it can: wobble in streams, shake on circles, how far from the centre you stop.
 STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
@@ -956,6 +959,8 @@ class Evaluator:
         off = _mean_metrics([base[i] for i in used if i < len(base)])
         for k in STEADY_KEYS:
             out[OFF_PREFIX + k] = off.get(k, float("nan"))
+        if not np.isfinite(out.get("lag_start_ms", 0.0)):
+            out.pop("lag_start_ms")  # no play has a jump start: nothing to limit (objective counts NaN as over)
         return out
 
     def __call__(self, params: dict) -> Metrics:

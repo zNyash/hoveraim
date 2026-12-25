@@ -195,7 +195,7 @@ def test_unmeasured_lag_counts_as_over_budget():
 
 def test_presets_budget_end_of_jump_lag():
     from hoveraim.fit import LAG_KEYS, objective
-    assert LAG_KEYS == ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms")
+    assert LAG_KEYS == ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms", "lag_start_ms")
     assert {n: b[2] for n, b in PRESETS.items()} == {"responsive": 2.0, "balanced": 5.0, "stable": 10.0}
     m = {"jitter_hold_mm": 1.0, "lag_fast_ms": 0.5, "lag_slow_ms": 1.0, "lag_decel_ms": 3.0}
     assert objective(m, PRESETS["responsive"]) == np.inf
@@ -672,3 +672,23 @@ def test_a_start_too_close_to_the_end_is_skipped():
     t, raw, _ = _start_track()
     cut = t < 0.42  # the move starts at 0.3 s: less than 200 ms of track after it
     assert _starts_prep(t[cut], raw[cut], t[0], t[cut][-1]) is None
+
+
+def test_presets_budget_jump_start_lag():
+    from hoveraim.fit import LAG_KEYS, objective
+    assert LAG_KEYS[3] == "lag_start_ms"
+    assert {n: b[3] for n, b in PRESETS.items()} == {"responsive": 4.0, "balanced": 7.0, "stable": 10.0}
+    m = {"jitter_hold_mm": 1.0, "lag_fast_ms": 0.5, "lag_slow_ms": 1.0, "lag_decel_ms": 1.0, "lag_start_ms": 8.0}
+    assert objective(m, PRESETS["balanced"]) == np.inf
+    assert np.isfinite(objective(m, PRESETS["stable"]))
+
+
+def test_no_jump_starts_anywhere_limits_nothing():
+    from hoveraim.fit import Evaluator, objective
+    ms = [{"jitter_hold_mm": 1.0, "lag_fast_ms": 0.5, "lag_slow_ms": 1.0, "lag_decel_ms": 1.0,
+           "lag_start_ms": float("nan")} for _ in range(3)]
+    base = [{"jitter_hold_mm": 2.0, "lag_fast_ms": 0.0, "lag_slow_ms": 0.0, "lag_decel_ms": 0.0,
+             "lag_start_ms": float("nan")} for _ in range(3)]
+    out = Evaluator._combine(object.__new__(Evaluator), ms, base)
+    assert "lag_start_ms" not in out
+    assert np.isfinite(objective(out, PRESETS["responsive"]))

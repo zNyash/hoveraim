@@ -240,7 +240,9 @@ def test_evaluator_matches_the_old_one(tmp_path, split):
         new = ev.many(params)
         again = ev(params[1])
     for a, b in zip(new, old):
-        assert {k for k in a if not k.startswith(fit_mod.OFF_PREFIX)} == set(b) | {"lag_decel_ms", "lag_start_ms", "jump_overshoot_mm"}
+        # lag_start_ms: only when a play has a jump start (this synthetic play may have none)
+        assert ({k for k in a if not k.startswith(fit_mod.OFF_PREFIX)} - {"lag_start_ms"}
+                == set(b) | {"lag_decel_ms", "jump_overshoot_mm"})
         _metrics_equal({k: a[k] for k in b}, b)
     _metrics_equal({k: again[k] for k in old[1]}, old[1])
 
