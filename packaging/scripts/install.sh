@@ -2,7 +2,8 @@
 # HoverAim installer for Linux.
 #   sh install.sh                     install into OpenTabletDriver's usual Plugins folder
 #   sh install.sh "/path/to/Plugins"  portable OTD: give its Plugins folder
-# Puts the plugin in <Plugins>/HoverAim and the hoveraim program in ~/.local/bin. Safe to run again (upgrades).
+# Puts the plugin in <Plugins>/HoverAim and the hoveraim program in ~/.local/bin, and keeps a copy of uninstall.sh in
+# ~/.local/share/hoveraim. Safe to run again (upgrades).
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -39,6 +40,19 @@ cp -f -- "$prog" "$bin/.hoveraim.new"
 chmod 755 "$bin/.hoveraim.new"
 mv -f -- "$bin/.hoveraim.new" "$bin/hoveraim"
 echo "Program installed: $bin/hoveraim"
+
+# keep the uninstall script, so HoverAim can be removed without the unzipped folder
+data=${XDG_DATA_HOME:-}
+case $data in
+  /*) ;;
+  *) data="$HOME/.local/share" ;;
+esac
+data="$data/hoveraim"
+if [ -f "$here/uninstall.sh" ]; then
+  mkdir -p -- "$data"
+  cp -f -- "$here/uninstall.sh" "$data/uninstall.sh"
+  chmod 644 "$data/uninstall.sh"
+fi
 
 case ":${PATH:-}:" in
   *":$bin:"*|*":$bin/:"*) ;;

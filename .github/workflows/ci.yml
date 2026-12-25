@@ -61,14 +61,16 @@ jobs:
           sh "$unz/install.sh"
           test -f "$plug/HoverAim.Plugin.dll" && test -f "$plug/HoverAim.Core.dll"
           test -x "$HOME/.local/bin/hoveraim"
+          test -f "$HOME/.local/share/hoveraim/uninstall.sh"
           sh "$unz/install.sh"
           [ "$(ls "$plug" | wc -l)" -eq 2 ]
           mkdir -p "$HOME/.local/share/hoveraim/logs" && echo x > "$HOME/.local/share/hoveraim/logs/a.haim"
           echo n | sh "$unz/uninstall.sh"
           test ! -e "$plug" && test ! -e "$HOME/.local/bin/hoveraim"
           test -f "$HOME/.local/share/hoveraim/logs/a.haim"
-          echo y | sh "$unz/uninstall.sh"
-          test ! -e "$HOME/.local/share/hoveraim"
+          sh "$unz/install.sh"
+          echo y | sh "$HOME/.local/share/hoveraim/uninstall.sh"
+          test ! -e "$HOME/.local/share/hoveraim" && test ! -e "$plug" && test ! -e "$HOME/.local/bin/hoveraim"
       - name: Install, reinstall, uninstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -95,6 +97,7 @@ jobs:
           Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Core.dll')) 'core dll'
           Check (Test-Path -LiteralPath $exe) 'hoveraim.exe'
           Check (Test-Path -LiteralPath $lnk) 'Start menu shortcut'
+          Check (Test-Path -LiteralPath (Join-Path $app 'uninstall.bat')) 'uninstall.bat kept in the HoverAim folder'
           Check ((New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -ieq $exe) 'shortcut target'
           Check ((PathCount) -eq 1) 'one PATH entry'
           & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'reinstall exit code'
@@ -109,5 +112,7 @@ jobs:
           Check ((PathCount) -eq 0) 'PATH entry removed'
           Check (Test-Path -LiteralPath (Join-Path $app 'logs\a.haim')) 'data kept on n'
           & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'install again'
-          'y' | & (Join-Path $unz 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'uninstall with y'
+          'y' | & (Join-Path $app 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'uninstall with y, from the HoverAim folder'
           Check (-not (Test-Path -LiteralPath $app)) 'data deleted on y'
+          Check (-not (Test-Path -LiteralPath $plug)) 'plugin removed by the kept uninstall.bat'
+          Check ((PathCount) -eq 0) 'PATH entry removed by the kept uninstall.bat'

@@ -2,7 +2,7 @@
 rem HoverAim installer for Windows. Double-click it, or run:  install.bat ["C:\path\to\OTD\Plugins"]
 rem The optional folder is for portable OpenTabletDriver: its Plugins folder.
 rem Puts the plugin in <Plugins>\HoverAim and hoveraim.exe in %LOCALAPPDATA%\HoverAim (added to your PATH, with a
-rem "HoverAim" Start menu shortcut). No admin rights needed. Safe to run again (upgrades).
+rem "HoverAim" Start menu shortcut, and a copy of uninstall.bat). No admin rights needed. Safe to run again (upgrades).
 setlocal
 set "HA_SELF=%~f0"
 set "HA_HERE=%~dp0"
@@ -45,6 +45,9 @@ try {
         throw "Could not copy hoveraim.exe to $app ($($_.Exception.Message)). Close any HoverAim window, then run install.bat again."
     }
     Write-Host "Program installed: $exe"
+    # keep the uninstall script, so HoverAim can be removed without the unzipped folder
+    $un = Join-Path $here 'uninstall.bat'
+    if (Test-Path -LiteralPath $un) { Copy-Item -LiteralPath $un -Destination (Join-Path $app 'uninstall.bat') -Force }
 
     # User PATH, once. Read and written raw (REG_EXPAND_SZ), so entries like %USERPROFILE%\bin keep working.
     $reg = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')

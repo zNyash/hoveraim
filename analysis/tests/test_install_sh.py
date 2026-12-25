@@ -170,3 +170,27 @@ def test_bat_files_exist_and_use_powershell_without_profile():
         t = (SCRIPTS / n).read_text(encoding="ascii")  # ASCII only: cmd reads .bat files in the OEM code page
         assert "powershell -NoProfile -ExecutionPolicy Bypass" in t
         assert "\r\n" in (SCRIPTS / n).read_bytes().decode("ascii")  # CRLF, or cmd mis-parses labels
+
+
+def test_install_leaves_the_uninstall_script_in_the_data_folder(box):
+    assert _run(box, "install.sh").returncode == 0
+    u = box["home"] / ".local" / "share" / "hoveraim" / "uninstall.sh"
+    assert u.is_file()
+    assert u.read_bytes() == (SCRIPTS / "uninstall.sh").read_bytes()
+
+
+def test_install_puts_the_uninstall_script_under_xdg_data_home(box):
+    data = box["tmp"] / "xdg data"
+    assert _run(box, "install.sh", env_extra={"XDG_DATA_HOME": str(data)}).returncode == 0
+    assert (data / "hoveraim" / "uninstall.sh").is_file()
+
+
+def test_uninstall_from_the_data_folder_removes_everything_on_yes(box):
+    assert _run(box, "install.sh").returncode == 0
+    data = box["home"] / ".local" / "share" / "hoveraim"
+    (data / "logs").mkdir(parents=True, exist_ok=True)
+    (data / "logs" / "a.haim").write_text("x")
+    r = _run(box, str(data / "uninstall.sh"), stdin="y\n")
+    assert r.returncode == 0, r.stderr
+    assert not data.exists() and not (box["home"] / ".local" / "bin" / "hoveraim").exists()
+    assert not _plugin_dir(box).exists()

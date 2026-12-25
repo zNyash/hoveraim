@@ -3,8 +3,22 @@ rem HoverAim uninstaller for Windows. Double-click it, or run:  uninstall.bat ["
 rem Removes the plugin, hoveraim.exe, its PATH entry and Start menu shortcut, then asks before deleting your
 rem logs and data (%LOCALAPPDATA%\HoverAim).
 setlocal
-set "HA_SELF=%~f0"
+rem Run from %LOCALAPPDATA%\HoverAim, answering y would delete this file while cmd still reads it, so a copy in
+rem %TEMP% does the work. The copy gets the Plugins folder through HA_PLUGINS. The call and the exit share a line:
+rem cmd must not read this file again once the copy has deleted it.
+if defined HA_UNINSTALL_COPY goto start
 set "HA_PLUGINS=%~1"
+set "HA_IN_HOME="
+if /i "%~dp0"=="%LOCALAPPDATA%\HoverAim\" set "HA_IN_HOME=1"
+for %%I in ("%LOCALAPPDATA%\HoverAim\.") do if /i "%~sdp0"=="%%~sI\" set "HA_IN_HOME=1"
+if not defined HA_IN_HOME goto start
+copy /y "%~f0" "%TEMP%\hoveraim-uninstall.bat" >nul || goto start
+set "HA_UNINSTALL_COPY=1"
+cd /d "%TEMP%"
+setlocal EnableDelayedExpansion
+call ".\hoveraim-uninstall.bat" & exit /b !errorlevel!
+:start
+set "HA_SELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:HA_SELF); iex $t.Substring($t.LastIndexOf('#' + '!PS'))"
 set "HA_RC=%errorlevel%"
 if not "%HA_RC%"=="0" goto done
