@@ -2,29 +2,27 @@
 
 An OpenTabletDriver filter for osu! stable that is tuned from your own play.
 
-HoverAim records your pen while you play, lines that recording up with your plays, and tests the real filter on
-your own movement. Then it suggests three presets: responsive, balanced and stable. You type one into OTD and play.
+It records your pen while you play, line it up with your replay and tests the filter on your own momevent.
+Then it suggests three presets: responsive, balanced and stable. You just type the values on OTD and play, nothing crazy.
 As you keep playing, `hoveraim fit` tunes it again and `hoveraim progress` shows how your aim changes.
 
 ## What it is not
 
-It is not aim assist. The filter only smooths your own pen movement. It never reads the game, never knows where the
-circles are, and never moves the cursor toward anything. All the analysis happens afterwards, from your recordings
-and replays. The optional Prediction setting (off by default) only extends your own recent movement by a few
-milliseconds.
+It's not an aim assist. The filter only smooths your own pen movement and it never read the game. It doesn't know where circles are and never moves the cursor toward anything.
+All the analysis happens after you play from the data (raw input from the tablet) collected by the logger.
 
 ## Requirements
 
-- The latest OpenTabletDriver 0.6.x. **Update OTD before installing HoverAim:** the OTD installer asks for the
+- Latest [OpenTabletDriver](https://opentabletdriver.net/) 0.6.x. **Update OTD before installing HoverAim:** the OTD installer asks for the
   .NET runtime it needs, and HoverAim uses that same runtime. An older OTD can leave you with an older .NET, and
-  then `hoveraim fit` can't start its simulator.
+  then `hoveraim fit` can't start its simulator or the filter just don't appear on the filters tab.
 - osu! stable. osu!lazer is not supported.
 - Windows or Linux, x64.
 - [tosu](https://github.com/tosuapp/tosu), so failed and quit plays count too (see First setup).
 
 ## Install
 
-1. Update OpenTabletDriver to the latest 0.6.x release
+1. Update OpenTabletDriver to the latest 0.6.x release if you haven't already
    ([download](https://github.com/OpenTabletDriver/OpenTabletDriver/releases)) and let it install .NET if it asks.
 2. Download `HoverAim-<version>-windows.zip` or `HoverAim-<version>-linux.zip` from the
    [Releases](../../releases) page and unzip it anywhere.
@@ -34,6 +32,7 @@ milliseconds.
 4. Restart OpenTabletDriver if the script asks you to.
 
 The script puts the plugin in OTD's `Plugins/HoverAim` folder and installs the `hoveraim` program:
+
 - **Windows:** in `%LOCALAPPDATA%\HoverAim`, added to your PATH, with a **HoverAim** Start menu shortcut that
   opens the hoveraim menu.
 - **Linux:** in `~/.local/bin`. If OTD runs as a systemd user service, the script restarts it.
@@ -50,9 +49,11 @@ before deleting your logs.
    you quit halfway would be missed. `hoveraim record` catches them through
    [tosu](https://github.com/tosuapp/tosu). Install tosu, or use the one osu-winello starts with osu!. Then keep this
    running while you play:
+
    ```
    hoveraim record
    ```
+
    It starts tosu if none is running, and stops it afterwards if it started it.
 3. **Run `hoveraim doctor` before you play.** It checks OTD, the plugin, the Logger, your osu! folder, tosu and
    your logs. Anything marked ✗ comes with what to do.
@@ -68,6 +69,7 @@ On Windows you can also open **HoverAim** from the Start menu: it shows a number
 ## Disk use
 
 Each log is about 2 MB, so 100 logs take roughly 200 MB. The plugin keeps it there on its own:
+
 - It deletes logs that `fit`, `analyze` or `progress` checked and found no play in.
 - It keeps at most 100 logs, deleting the oldest first. To change that, set `"max_logs"` in `settings.json` in
   your HoverAim folder (see Where files go, in the FAQ).
@@ -99,12 +101,12 @@ movement.
 
 The smoothing cutoff is `Shake smoothing + Speed release × pen speed (mm/s)`. With 6 Hz and 0.2:
 
-| You're doing | Pen speed | Cutoff | Cursor behind your pen by about |
-|---|---|---|---|
-| Holding on a circle | 5 mm/s | 7 Hz | 23 ms |
-| A slow slider | 40 mm/s | 14 Hz | 11 ms |
-| A stream | 120 mm/s | 30 Hz | 5 ms |
-| A jump | 250 mm/s | 56 Hz | 3 ms |
+| You're doing        | Pen speed | Cutoff | Cursor behind your pen by about |
+| ------------------- | --------- | ------ | ------------------------------- |
+| Holding on a circle | 5 mm/s    | 7 Hz   | 23 ms                           |
+| A slow slider       | 40 mm/s   | 14 Hz  | 11 ms                           |
+| A stream            | 120 mm/s  | 30 Hz  | 5 ms                            |
+| A jump              | 250 mm/s  | 56 Hz  | 3 ms                            |
 
 ![Speed release: the cutoff rises with pen speed](docs/img/speed-release.svg)
 
@@ -173,10 +175,11 @@ game. Check your own community's rules.
 **Does it work with osu!lazer?** No, only osu! stable.
 
 **"No synced plays yet".** hoveraim lists what it found and gives the most likely reason on the `Why:` line:
-- *No pen logs:* turn on HoverAim Logger in OTD, Save and Apply, and keep OTD running while you play.
-- *None of the plays happened while a pen log was being written:* OTD or the Logger was off, or the PC clock is
+
+- _No pen logs:_ turn on HoverAim Logger in OTD, Save and Apply, and keep OTD running while you play.
+- _None of the plays happened while a pen log was being written:_ OTD or the Logger was off, or the PC clock is
   wrong.
-- *The cursor paths didn't line up:* hoveraim reads osu!'s resolution from `osu!.<your name>.cfg` in your osu!
+- _The cursor paths didn't line up:_ hoveraim reads osu!'s resolution from `osu!.<your name>.cfg` in your osu!
   folder (`hoveraim doctor` shows it). Check that it's the resolution you played at, and that you didn't change the
   tablet area in OTD between playing and running hoveraim.
 
@@ -186,6 +189,7 @@ Wine, Lutris and Bottles folders on Linux.
 
 **Recording without a terminal open (Linux).** Run `hoveraim record` as a systemd user service. Save this as
 `~/.config/systemd/user/hoveraim-record.service`, then run `systemctl --user enable --now hoveraim-record`:
+
 ```
 [Service]
 ExecStart=%h/.local/bin/hoveraim record
@@ -211,10 +215,10 @@ a number picks an exact count.
 
 **Where files go.**
 
-| | Windows | Linux |
-|---|---|---|
-| Logs, fits, reports, habit curve, `settings.json` | `%LOCALAPPDATA%\HoverAim\` | `~/.local/share/hoveraim/` (or `$XDG_DATA_HOME/hoveraim`) |
-| OTD settings and plugins | `%LOCALAPPDATA%\OpenTabletDriver\` | `~/.config/OpenTabletDriver/` |
+|                                                   | Windows                            | Linux                                                     |
+| ------------------------------------------------- | ---------------------------------- | --------------------------------------------------------- |
+| Logs, fits, reports, habit curve, `settings.json` | `%LOCALAPPDATA%\HoverAim\`         | `~/.local/share/hoveraim/` (or `$XDG_DATA_HOME/hoveraim`) |
+| OTD settings and plugins                          | `%LOCALAPPDATA%\OpenTabletDriver\` | `~/.config/OpenTabletDriver/`                             |
 
 **The filters don't show up in OTD.** Check that both DLLs are in `Plugins/HoverAim`, then restart OTD completely.
 
