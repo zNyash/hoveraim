@@ -7,6 +7,9 @@ Install
 
   Portable OpenTabletDriver: give its Plugins folder, e.g.  install.bat "D:\OTD\userdata\Plugins"
   Running it again upgrades in place.
+  Next time, one line in a terminal downloads and installs the newest release (see README.md):
+    Linux:   curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh
+    Windows: irm https://github.com/zNyash/hoveraim/releases/latest/download/install.ps1 | iex   (in PowerShell)
 
   What it does:
     - copies HoverAim.Plugin.dll and HoverAim.Core.dll into OTD's Plugins\HoverAim folder
@@ -27,6 +30,8 @@ Then
 
 Uninstall
   Windows: double-click uninstall.bat      Linux: sh uninstall.sh
+  Without this folder: Linux: sh ~/.local/share/hoveraim/uninstall.sh
+                       Windows (PowerShell): & "$env:LOCALAPPDATA\HoverAim\uninstall.bat"
   It asks before deleting your logs and data.
 
 Full guide: README.md in the GitHub repository.

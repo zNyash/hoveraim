@@ -69,20 +69,38 @@ jobs:
           python3 packaging/release_zip.py --os linux --version "$v" --dlls art --exe art/hoveraim-linux-x64 --out out
           python3 packaging/release_zip.py --os windows --version "$v" --dlls art --exe art/hoveraim-windows-x64.exe --out out
           cp art/HoverAim-OTD-plugin-*.zip art/hoveraim-linux-x64 art/hoveraim-windows-x64.exe out/
+      - name: One-line installers and SHA256SUMS.txt
+        run: |
+          python3 packaging/bootstrap.py --version "${GITHUB_REF_NAME#v}" --out out
+          cat out/SHA256SUMS.txt
           ls -l out
       - name: Release notes with file sizes
         run: |
           {
+            echo "## Install"
+            echo
+            echo "Linux:"
+            echo
+            echo '```sh'
+            echo 'curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh'
+            echo '```'
+            echo
+            echo "Windows (PowerShell):"
+            echo
+            echo '```powershell'
+            echo 'irm https://github.com/zNyash/hoveraim/releases/latest/download/install.ps1 | iex'
+            echo '```'
+            echo
+            echo "Running it again updates. The zips below are for manual installs: unzip and run install.bat"
+            echo "(double-click) or \`sh install.sh\` (see INSTALL.txt). Then in OTD enable HoverAim Logger and run"
+            echo "\`hoveraim doctor\`. SHA256SUMS.txt lists the checksum of every file."
+            echo "Needs OpenTabletDriver 0.6.x (with its .NET 8 runtime) and osu! stable, on Linux or Windows x64."
+            echo
             echo "## Downloads"
             echo
             for f in out/*; do
               printf -- '- `%s` (%s MB)\n' "$(basename "$f")" "$(awk "BEGIN{printf \"%.1f\", $(stat -c %s "$f")/1000000}")"
             done
-            echo
-            echo "Install: download HoverAim-<version>-windows.zip or -linux.zip, unzip it, and run install.bat"
-            echo "(double-click) or \`sh install.sh\`. Then in OTD enable HoverAim Logger and run \`hoveraim doctor\`."
-            echo "The plugin zip and the bare hoveraim files are there for manual installs (see INSTALL.txt)."
-            echo "Needs OpenTabletDriver 0.6.x (with its .NET 8 runtime) and osu! stable, on Linux or Windows x64."
           } > notes.md
           cat notes.md
       - name: Draft release

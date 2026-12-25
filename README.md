@@ -23,14 +23,25 @@ tablet input the Logger recorded.
 
 ## Install
 
-1. Update OpenTabletDriver to the latest 0.6.x release if you haven't already
-   ([download](https://github.com/OpenTabletDriver/OpenTabletDriver/releases)) and let it install .NET if it asks.
-2. Download `HoverAim-<version>-windows.zip` or `HoverAim-<version>-linux.zip` from the
-   [Releases](../../releases) page and unzip it anywhere.
-3. Run the install script in the unzipped folder:
-   - Windows: double-click `install.bat`.
-   - Linux: `sh install.sh`
-4. Restart OpenTabletDriver if the script asks you to.
+First update OpenTabletDriver to the latest 0.6.x release if you haven't already
+([download](https://github.com/OpenTabletDriver/OpenTabletDriver/releases)) and let it install .NET if it asks.
+Then paste one line in a terminal.
+
+Linux:
+
+```sh
+curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh
+```
+
+Windows (in PowerShell):
+
+```powershell
+irm https://github.com/zNyash/hoveraim/releases/latest/download/install.ps1 | iex
+```
+
+It downloads the latest release for your system, checks it against the release's checksums, and runs the release's
+install script. Running the same line again updates HoverAim to the newest release. Restart OpenTabletDriver if it
+asks you to.
 
 The script puts the plugin in OTD's `Plugins/HoverAim` folder and installs the `hoveraim` program:
 
@@ -38,8 +49,39 @@ The script puts the plugin in OTD's `Plugins/HoverAim` folder and installs the `
   opens the hoveraim menu.
 - **Linux:** in `~/.local/bin`. If OTD runs as a systemd user service, the script restarts it.
 
-Running the script again upgrades in place. To remove HoverAim, run `uninstall.bat` or `sh uninstall.sh`. It asks
-before deleting your logs.
+Options:
+
+- A given release instead of the latest. On Linux, end the line with `sh -s -- --version 0.1.7` instead of `sh`:
+
+  ```sh
+  curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh -s -- --version 0.1.7
+  ```
+
+  On Windows, run `$env:HOVERAIM_VERSION = '0.1.7'` first, in the same window.
+  This works for releases that came with the one-line installer (they have a `SHA256SUMS.txt`).
+- Portable OTD: give its Plugins folder. On Linux, end the line with `sh -s -- --plugins "/path/to/Plugins"`. On
+  Windows, run `$env:HOVERAIM_PLUGINS = 'D:\OTD\userdata\Plugins'` first.
+
+To remove HoverAim:
+
+- Linux: `sh ~/.local/share/hoveraim/uninstall.sh`
+- Windows (PowerShell): `& "$env:LOCALAPPDATA\HoverAim\uninstall.bat"`
+
+It asks before deleting your logs. For portable OTD, add its Plugins folder at the end.
+
+### Manual install
+
+For a machine without internet, or if you'd rather not pipe a script into a shell:
+
+1. Download `HoverAim-<version>-windows.zip` or `HoverAim-<version>-linux.zip` from the
+   [Releases](../../releases) page and unzip it anywhere.
+2. Run the install script in the unzipped folder:
+   - Windows: double-click `install.bat`.
+   - Linux: `sh install.sh`
+3. Restart OpenTabletDriver if the script asks you to.
+
+Running the script again upgrades in place. `uninstall.bat` or `sh uninstall.sh` in the same folder removes
+HoverAim.
 
 ## First setup
 
@@ -192,8 +234,9 @@ WantedBy=default.target
 `/opt/tosu/tosu` (Linux) or `%LOCALAPPDATA%\tosu\tosu.exe` (Windows). A tosu that's already running, such as
 osu-winello's, works too. `--no-tosu` only records and never starts tosu.
 
-**Portable OTD.** Give the install script its Plugins folder: `install.bat "D:\OTD\userdata\Plugins"` or
-`sh install.sh "/path/to/Plugins"`. The same works for the uninstall script.
+**Portable OTD.** Give the installer its Plugins folder: see the options under Install. With the zip, run
+`install.bat "D:\OTD\userdata\Plugins"` or `sh install.sh "/path/to/Plugins"`. The same works for the uninstall
+script.
 
 **Windows says "Windows protected your PC".** That's SmartScreen, because the program isn't signed. Click "More info", then
 "Run anyway".
