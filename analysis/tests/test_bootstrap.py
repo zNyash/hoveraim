@@ -3,13 +3,17 @@
 The installers run against a fake release folder reached through HOVERAIM_BASE_URL (a file:// URL), with a temp HOME
 and a fake systemctl first on PATH, so nothing here touches the real home or OpenTabletDriver.
 """
+import functools
 import hashlib
+import http.server
 import importlib.util
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 
@@ -263,3 +267,69 @@ def test_cli_writes_scripts_and_sums(tmp_path):
     assert r.returncode == 0, r.stderr
     assert sorted(p.name for p in tmp_path.iterdir()) == ["SHA256SUMS.txt", "install.ps1", "install.sh"]
     assert "'1.2.3'" in (tmp_path / "install.sh").read_text()
+
+
+def test_install_ps1_is_ascii_wrapped_and_never_exits():
+    t = (BOOT / "install.ps1").read_bytes().decode("ascii")  # 5.1 may decode the download as Latin-1
+    code = [l.split("#", 1)[0] for l in t.splitlines()]
+    body = [l for l in code if l.strip()]
+    assert body[0].strip() == "& {" and body[-1].strip() == "}"  # one block: a cut-off download fails to parse
+    assert not any(re.search(r"(^|[;{}(]|\|)\s*exit\b", l, re.I) for l in code)  # exit under iex closes the window
+    assert "Tls12" in t and "@VERSION@" in t and "-UseBasicParsing" in t
+
+
+@pytest.fixture
+def served(release):
+    """The fake release with a Windows zip as well, served over HTTP on 127.0.0.1."""
+    boot = _module()
+    d = release.rel / "v0.1.5"
+    with zipfile.ZipFile(d / "HoverAim-0.1.5-windows.zip", "w") as z:
+        z.writestr("HoverAim.Plugin.dll", "MZ plugin")
+        z.writestr("HoverAim.Core.dll", "MZ core")
+        z.writestr("hoveraim.exe", "MZ exe")
+        z.write(SCRIPTS / "install.bat", "install.bat")
+        z.write(SCRIPTS / "uninstall.bat", "uninstall.bat")
+    boot.write_sums(d)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(release.rel))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield release, f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def _pwsh(release, url, tmp):
+    env = {"HOME": str(release.home), "PATH": os.environ.get("PATH", ""), "HOVERAIM_BASE_URL": url,
+           "TMPDIR": str(tmp), "LANG": "C.UTF-8"}
+    script = release.rel / "v0.1.5" / "install.ps1"
+    cmd = f"Get-Content -Raw -LiteralPath '{script}' | Invoke-Expression"
+    return subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command", cmd],
+                          capture_output=True, env=env, timeout=120)
+
+
+pwsh_only = pytest.mark.skipif(not shutil.which("pwsh") or os.name == "nt",
+                               reason="needs pwsh; on Windows the CI install job runs install.ps1 for real")
+
+
+@pwsh_only
+def test_pwsh_downloads_checks_and_unpacks(served, tmp_path):
+    release, url = served
+    t = tmp_path / "pstmp"
+    t.mkdir()
+    r = _pwsh(release, url, t)
+    assert r.returncode == 0, _out(r) + _err(r)
+    assert "Would run:" in _out(r) and "install.bat" in _out(r)
+    assert list(t.iterdir()) == []  # temp folder removed
+
+
+@pwsh_only
+def test_pwsh_checksum_mismatch_throws(served, tmp_path):
+    release, url = served
+    with open(release.rel / "v0.1.5" / "HoverAim-0.1.5-windows.zip", "ab") as f:
+        f.write(b"tampered")
+    t = tmp_path / "pstmp"
+    t.mkdir()
+    r = _pwsh(release, url, t)
+    assert r.returncode != 0
+    assert "checksum" in _out(r) + _err(r)
+    assert "Would run:" not in _out(r)

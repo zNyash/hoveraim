@@ -116,3 +116,62 @@ jobs:
           Check (-not (Test-Path -LiteralPath $app)) 'data deleted on y'
           Check (-not (Test-Path -LiteralPath $plug)) 'plugin removed by the kept uninstall.bat'
           Check ((PathCount) -eq 0) 'PATH entry removed by the kept uninstall.bat'
+      # The one-line installer, under Windows PowerShell 5.1 (what `irm ... | iex` gets on a stock Windows), against
+      # a fake release served on 127.0.0.1: the same zip plus the rendered install.ps1 and SHA256SUMS.txt.
+      - name: One-line installer (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" } else { Write-Host "ok: $what" } }
+          Write-Host "PowerShell $($PSVersionTable.PSVersion)"
+          $rel = Join-Path $env:RUNNER_TEMP 'rel'
+          $v = Join-Path $rel 'v0.0.0'
+          New-Item -ItemType Directory -Force -Path $v | Out-Null
+          Copy-Item -LiteralPath 'dist\HoverAim-0.0.0-windows.zip' -Destination $v
+          python packaging/bootstrap.py --version 0.0.0 --out $v
+          if ($LASTEXITCODE -ne 0) { throw 'bootstrap.py failed' }
+          Get-Content -LiteralPath (Join-Path $v 'SHA256SUMS.txt')
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8765', '--bind', '127.0.0.1', '--directory', $rel -PassThru -WindowStyle Hidden
+          try {
+            $url = 'http://127.0.0.1:8765'
+            for ($i = 0; $i -lt 50; $i++) {
+              try { Invoke-WebRequest -UseBasicParsing -Uri "$url/v0.0.0/SHA256SUMS.txt" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
+            }
+            $env:HOVERAIM_BASE_URL = $url
+            function UseProfile($name) {
+              $p = Join-Path $env:RUNNER_TEMP $name
+              $env:LOCALAPPDATA = Join-Path $p 'AppData\Local'
+              $env:APPDATA = Join-Path $p 'AppData\Roaming'
+              New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
+            }
+            # a user name with a space and non-ASCII letters, written with [char] so this file stays ASCII
+            UseProfile ("Boot J$([char]0xF6)hn Sm$([char]0xEF)th")
+            $plug = Join-Path $env:LOCALAPPDATA 'OpenTabletDriver\Plugins\HoverAim'
+            $app = Join-Path $env:LOCALAPPDATA 'HoverAim'
+            irm "$url/v0.0.0/install.ps1" | iex
+            Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Plugin.dll')) 'one-liner: plugin dll'
+            Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Core.dll')) 'one-liner: core dll'
+            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe')) 'one-liner: hoveraim.exe'
+            Check (Test-Path -LiteralPath (Join-Path $app 'uninstall.bat')) 'one-liner: uninstall.bat'
+            Check (-not (Test-Path Env:HOVERAIM_NO_PAUSE)) 'one-liner leaves HOVERAIM_NO_PAUSE unset'
+            # run again: the stand-in hoveraim.exe can't report a version, which must not stop the upgrade
+            irm "$url/v0.0.0/install.ps1" | iex
+            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe')) 'one-liner again: hoveraim.exe'
+            $env:HOVERAIM_NO_PAUSE = '1'
+            'y' | & (Join-Path $app 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'kept uninstall.bat'
+            Remove-Item Env:HOVERAIM_NO_PAUSE
+            Check (-not (Test-Path -LiteralPath $app)) 'kept uninstall.bat removed the HoverAim folder'
+
+            Add-Content -LiteralPath (Join-Path $v 'HoverAim-0.0.0-windows.zip') -Value 'tampered'
+            UseProfile 'Boot Tampered'
+            $plug = Join-Path $env:LOCALAPPDATA 'OpenTabletDriver\Plugins\HoverAim'
+            $app = Join-Path $env:LOCALAPPDATA 'HoverAim'
+            $threw = $false
+            try { irm "$url/v0.0.0/install.ps1" | iex } catch { $threw = $true; Write-Host "threw: $($_.Exception.Message)" }
+            Check $threw 'tampered zip: the installer threw'
+            Check (-not (Test-Path -LiteralPath $plug)) 'tampered zip: no plugin'
+            Check (-not (Test-Path -LiteralPath $app)) 'tampered zip: no program'
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
