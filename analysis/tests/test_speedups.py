@@ -131,7 +131,7 @@ def _fake_sim_output(log, seed=2):
 
 
 def _metrics_equal(a, b):
-    new = ("lag_decel_ms", "jump_overshoot_mm")  # measured since; the old score had no such keys
+    new = ("lag_decel_ms", "lag_start_ms", "jump_overshoot_mm")  # measured since; the old score had no such keys
     a = {k: v for k, v in a.items() if k not in new}
     b = {k: v for k, v in b.items() if k not in new}
     assert a.keys() == b.keys()
@@ -240,7 +240,7 @@ def test_evaluator_matches_the_old_one(tmp_path, split):
         new = ev.many(params)
         again = ev(params[1])
     for a, b in zip(new, old):
-        assert {k for k in a if not k.startswith(fit_mod.OFF_PREFIX)} == set(b) | {"lag_decel_ms", "jump_overshoot_mm"}
+        assert {k for k in a if not k.startswith(fit_mod.OFF_PREFIX)} == set(b) | {"lag_decel_ms", "lag_start_ms", "jump_overshoot_mm"}
         _metrics_equal({k: a[k] for k in b}, b)
     _metrics_equal({k: again[k] for k in old[1]}, old[1])
 

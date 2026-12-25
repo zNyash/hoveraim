@@ -632,3 +632,43 @@ def test_confirm_falls_back_to_the_next_candidate():
     for name, budget in PRESETS.items():
         params, m = res[name]
         assert params is not None and np.isfinite(objective(m, budget)), name
+
+
+def _start_track(delay_s=0.0, hz=1000.0):
+    """Pen still 0.3 s, then a smooth 30 mm move over 0.15 s, then still. Cursor = pen delayed by delay_s."""
+    t = np.arange(0, 1.0, 1 / hz)
+    u = np.clip((t - 0.3) / 0.15, 0, 1)
+    x = 30.0 * (10 * u**3 - 15 * u**4 + 6 * u**5)
+    raw = np.column_stack([x, np.zeros_like(x)])
+    cur = np.column_stack([np.interp(t - delay_s, t, x), np.zeros_like(x)])
+    return t, raw, cur
+
+
+def test_start_lag_measures_a_known_delay():
+    from hoveraim.fit import _start_lag, _starts_prep
+    t, raw, cur = _start_track(0.008)
+    prep = _starts_prep(t, raw, t[0], t[-1])
+    assert prep and len(prep) == 1
+    assert abs(_start_lag(prep, t, cur) - 8.0) < 1.0
+
+
+def test_start_lag_works_at_133_hz():
+    from hoveraim.fit import _start_lag, _starts_prep
+    t, raw, cur = _start_track(0.008, hz=133.0)
+    prep = _starts_prep(t, raw, t[0], t[-1])
+    assert prep and abs(_start_lag(prep, t, cur) - 8.0) < 8.0  # one report gap of resolution
+
+
+def test_no_starts_when_the_pen_never_leaves_rest():
+    from hoveraim.fit import _start_lag, _starts_prep
+    t = np.arange(0, 1.0, 0.001)
+    raw = np.column_stack([0.05 * np.sin(2 * np.pi * 9 * t), np.zeros_like(t)])
+    assert _starts_prep(t, raw, t[0], t[-1]) is None
+    assert np.isnan(_start_lag(None, t, raw))
+
+
+def test_a_start_too_close_to_the_end_is_skipped():
+    from hoveraim.fit import _starts_prep
+    t, raw, _ = _start_track()
+    cut = t < 0.42  # the move starts at 0.3 s: less than 200 ms of track after it
+    assert _starts_prep(t[cut], raw[cut], t[0], t[cut][-1]) is None

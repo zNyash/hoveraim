@@ -314,6 +314,7 @@ class _Grid:
     stop_windows: object
     landing: np.ndarray
     habit_at: tuple[np.ndarray, np.ndarray, np.ndarray]  # per jump: grid index after its hit time, weight, usable
+    starts: object = None  # _starts_prep: jump starts from the raw pen
 
 
 class PlayPre:
@@ -380,7 +381,8 @@ class PlayPre:
                                                           self.fast_cut)),
                      self._shape_prep(t), _stop_windows(song_ms, self.jump_ms),
                      np.searchsorted(song_ms, self.landing_ms, "left").reshape(-1, 2),
-                     _habit_at(song_ms, self.jump_ms))
+                     _habit_at(song_ms, self.jump_ms),
+                     _starts_prep(self.raw_t, self.raw_mm, t[0], t[-1]))
 
     def _shape_prep(self, t):
         if self.hit_wall is None:
@@ -496,9 +498,69 @@ def score(sim_t: np.ndarray, sim_units: np.ndarray, play: Play, pre: PlayPre | N
         "lag_fast_ms": _lag_on(g.lag_fast, mm),
         "lag_slow_ms": _lag_on(g.lag_slow, mm),
         "lag_decel_ms": _lag_on(g.lag_decel, mm),
+        "lag_start_ms": _start_lag(g.starts, t, mm),
         "stop_error_osupx": float(np.nanmedian(errs)) if np.isfinite(errs).any() else float("nan"),
         "jump_overshoot_mm": float(np.nanmean(over)) if np.isfinite(over).any() else float("nan"),
     }
+
+
+START_REST_S, START_REST_MM, START_AWAY_S, START_AWAY_MM, START_AT_MM = 0.060, 0.3, 0.120, 6.0, 0.5
+START_LOOK_S, START_SKIP_S = 0.200, 0.150
+
+
+def _starts_prep(raw_t, raw_mm, t0, t1):
+    """Movements leaving rest (jump starts), for _start_lag. A start is raw sample i with every raw position in
+    the 60 ms before it within 0.3 mm of it, and the position 120 ms later more than 6 mm away, inside t0..t1;
+    the search skips 150 ms after one. Per start: raw times from i over 200 ms, unit direction u, and the raw
+    seconds until the pen is 0.5 mm along u. Window lengths come from the raw sample spacing. None: no start."""
+    n = len(raw_t)
+    if n < 3:
+        return None
+    dt = float(np.median(np.diff(raw_t)))
+    if not dt > 0:
+        return None
+    w_rest = max(int(round(START_REST_S / dt)), 2)
+    w_away = int(round(START_AWAY_S / dt))
+    w_end = int(round(START_LOOK_S / dt))
+    if n < w_rest + 1 + w_end:
+        return None
+    win = np.lib.stride_tricks.sliding_window_view(raw_mm, (w_rest + 1, 2))[:, 0]   # rows: i-w_rest .. i
+    span = np.max(np.linalg.norm(win - win[:, -1:], axis=2), axis=1)
+    idx = np.arange(w_rest, n)
+    ok = span < START_REST_MM
+    far = np.zeros(len(idx), bool)
+    lim = idx + w_end < n
+    far[lim] = np.linalg.norm(raw_mm[idx[lim] + w_away] - raw_mm[idx[lim]], axis=1) > START_AWAY_MM
+    cand = idx[ok & far & (raw_t[np.minimum(idx + w_end, n - 1)] <= t1) & (raw_t[idx] >= t0)]
+    out, last_t = [], -np.inf
+    for i in cand:
+        if raw_t[i] - last_t < START_SKIP_S:
+            continue
+        u = raw_mm[i + w_away] - raw_mm[i]
+        u = u / np.linalg.norm(u)
+        rp = (raw_mm[i:i + w_end] - raw_mm[i]) @ u
+        k = int(np.argmax(rp >= START_AT_MM))
+        if rp[k] < START_AT_MM:
+            continue
+        out.append((raw_t[i:i + w_end].copy(), u, float(raw_t[i + k] - raw_t[i])))
+        last_t = raw_t[i]
+    return out or None
+
+
+def _start_lag(prep, t, sim_mm) -> float:
+    """Median over jump starts of (cursor reaches 0.5 mm) - (pen reaches 0.5 mm), in ms, each counted from its
+    own position at the start, along the start's direction; the cursor is read at the raw sample times. NaN
+    with no start, or none the cursor follows 0.5 mm within 200 ms."""
+    if not prep:
+        return float("nan")
+    d = []
+    for ts, u, raw_k in prep:
+        c = np.column_stack([np.interp(ts, t, sim_mm[:, j]) for j in range(2)])
+        cp = (c - c[0]) @ u
+        k = int(np.argmax(cp >= START_AT_MM))
+        if cp[k] >= START_AT_MM:
+            d.append((ts[k] - ts[0] - raw_k) * 1000.0)
+    return float(np.median(d)) if d else float("nan")
 
 
 def _shape_on(prep, t, sim_mm) -> float:
