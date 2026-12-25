@@ -4,9 +4,9 @@ rem Removes the plugin, hoveraim.exe, its PATH entry and Start menu shortcut, th
 rem logs and data (%LOCALAPPDATA%\HoverAim).
 setlocal
 rem Run from %LOCALAPPDATA%\HoverAim, answering y would delete this file while cmd still reads it, so a copy in
-rem %TEMP% does the work. The copy gets the Plugins folder through HA_PLUGINS. The call and the exit share a line:
-rem cmd must not read this file again once the copy has deleted it. "exit /b" with no number keeps the copy's
-rem exit code (no delayed expansion here: it would strip the "!" in the PowerShell line below).
+rem %TEMP% does the work. The copy gets the Plugins folder through HA_PLUGINS. It runs without "call", so cmd
+rem hands over to it for good: after a call, cmd reopens this file, which fails once its folder is deleted. The
+rem copy's exit code is the script's. No delayed expansion here: it would strip the "!" in the PowerShell line below.
 if defined HA_UNINSTALL_COPY goto start
 set "HA_PLUGINS=%~1"
 set "HA_IN_HOME="
@@ -16,7 +16,7 @@ if not defined HA_IN_HOME goto start
 copy /y "%~f0" "%TEMP%\hoveraim-uninstall.bat" >nul || goto start
 set "HA_UNINSTALL_COPY=1"
 cd /d "%TEMP%"
-call ".\hoveraim-uninstall.bat" & exit /b
+".\hoveraim-uninstall.bat"
 :start
 set "HA_SELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:HA_SELF); iex $t.Substring($t.LastIndexOf('#' + '!PS'))"
