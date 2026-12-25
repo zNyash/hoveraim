@@ -2,20 +2,21 @@
 
 An OpenTabletDriver filter for osu! stable that is tuned from your own play.
 
-It records your pen while you play, line it up with your replay and tests the filter on your own momevent.
-Then it suggests three presets: responsive, balanced and stable. You just type the values on OTD and play, nothing crazy.
+It records your pen while you play, lines the recording up with your replays, and tests the filter on your own
+movement. Then it suggests three presets: responsive, balanced and stable. You type one into OTD and play.
 As you keep playing, `hoveraim fit` tunes it again and `hoveraim progress` shows how your aim changes.
 
 ## What it is not
 
-It's not an aim assist. The filter only smooths your own pen movement and it never read the game. It doesn't know where circles are and never moves the cursor toward anything.
-All the analysis happens after you play from the data (raw input from the tablet) collected by the logger.
+It's not an aim assist. The filter only smooths your own pen movement. It never reads the game, doesn't know where
+circles are, and never moves the cursor toward anything. All the analysis happens after you play, from the raw
+tablet input the Logger recorded.
 
 ## Requirements
 
-- Latest [OpenTabletDriver](https://opentabletdriver.net/) 0.6.x. **Update OTD before installing HoverAim:** the OTD installer asks for the
-  .NET runtime it needs, and HoverAim uses that same runtime. An older OTD can leave you with an older .NET, and
-  then `hoveraim fit` can't start its simulator or the filter just don't appear on the filters tab.
+- The latest [OpenTabletDriver](https://opentabletdriver.net/) 0.6.x. Update OTD before installing HoverAim. The
+  OTD installer sets up the .NET runtime HoverAim also uses, and with an older one `hoveraim fit` can't start its
+  simulator or the filters don't show up in OTD.
 - osu! stable. osu!lazer is not supported.
 - Windows or Linux, x64.
 - [tosu](https://github.com/tosuapp/tosu), so failed and quit plays count too (see First setup).
@@ -43,8 +44,8 @@ before deleting your logs.
 ## First setup
 
 1. **Turn on only the Logger.** In OTD, go to Filters, add **HoverAim Logger**, enable it, then Save and Apply.
-   Leave **HoverAim Filter** off for now: there's nothing to tune it from yet. The Logger records your pen only
-   while osu! is running.
+   Leave **HoverAim Filter** off for now, since there's nothing to tune it from yet. The Logger records your pen
+   only while osu! is running.
 2. **Have tosu running while you play.** osu! only saves a replay when you finish a map, so failed plays and plays
    you quit halfway would be missed. `hoveraim record` catches them through
    [tosu](https://github.com/tosuapp/tosu). Install tosu, or use the one osu-winello starts with osu!. Then keep this
@@ -59,17 +60,17 @@ before deleting your logs.
    your logs. Anything marked ✗ comes with what to do.
 4. **Play** as you normally would. More plays give better presets.
 5. **Run `hoveraim fit`.** It prints three presets: **responsive** (least lag), **balanced** and **stable**
-   (steadiest). Each preset also limits how late the cursor follows the start of a jump (responsive 4 ms,
-   balanced 7 ms, stable 10 ms), so jumps don't feel heavy to start.
+   (steadiest). Each one also keeps the start of a jump from lagging more than
+   4, 7 or 10 ms, so jumps don't feel heavy to start.
 6. **Turn on HoverAim Filter.** In OTD, enable it, type one preset's four values (Shake smoothing, Speed release,
    Braking weight, Stream steadiness), then Save and Apply. Keep the Logger on, so later fits learn from your new
    plays.
 
-On Windows you can also open **HoverAim** from the Start menu: it shows a numbered menu with the same commands.
+On Windows you can also open **HoverAim** from the Start menu, which shows a numbered menu with the same commands.
 
 ## Disk use
 
-Each log is about 2 MB, so 100 logs take roughly 200 MB. The plugin keeps it there on its own:
+Each log is about 2 MB, so 100 logs take roughly 200 MB. The plugin keeps it around there by itself:
 
 - It deletes logs that `fit`, `analyze` or `progress` checked and found no play in.
 - It keeps at most 100 logs, deleting the oldest first. To change that, set `"max_logs"` in `settings.json` in
@@ -78,27 +79,26 @@ Each log is about 2 MB, so 100 logs take roughly 200 MB. The plugin keeps it the
 To free space yourself, `hoveraim clean` deletes the unused logs and `hoveraim clean --all` deletes every log. Both
 show how many files and MB first, and ask. `hoveraim doctor` shows how much space your logs use.
 
-Cleaning doesn't take plays out of your progress history: once `progress` has measured a play, it stays there
-after its log is deleted. A deleted log does leave `fit`, which needs the pen data.
+Cleaning doesn't remove plays from your progress history. Once `progress` has measured a play, it stays there
+after its log is deleted. `fit` does lose it, because it needs the pen data.
 
-The `logs/old/` folder is never cleaned and doesn't count toward the limit. **Upgrading with more than 100 logs?**
-The plugin trims to 100 the first time OTD loads it, so run `hoveraim progress` once before that: every play in
-your logs is measured and kept. To keep the log files themselves, move them into `logs/old/`.
+The `logs/old/` folder is never cleaned and doesn't count toward the limit. If you're upgrading with more than 100
+logs, run `hoveraim progress` once first: the plugin trims to 100 the first time OTD loads it, and this keeps every
+play's results. To keep the log files themselves, move them into `logs/old/`.
 
 ## What each field does
 
 ### Shake smoothing (Hz)
 
-How heavy the cursor feels when you're barely moving. Lower is heavier and steadier but adds lag; higher is lighter
-and more raw. Hz is the cutoff for the smoothing: movement that wobbles faster than this many times per second gets
-smoothed out.
+How heavy the cursor feels when you're barely moving. Lower is heavier and steadier but adds lag. Higher is lighter
+and closer to raw. Movement that wobbles faster than this many times per second gets smoothed out.
 
 ![Shake smoothing: a shaky pen held still, raw and smoothed](docs/img/shake-smoothing.svg)
 
 ### Speed release
 
-How fast smoothing gets out of the way as you speed up. Higher = freer fast movement; lower = heavier fast
-movement.
+How quickly smoothing gets out of the way as you speed up. Higher makes fast movement freer, lower makes it
+heavier.
 
 The smoothing cutoff is `Shake smoothing + Speed release × pen speed (mm/s)`. With 6 Hz and 0.2:
 
@@ -116,22 +116,21 @@ The smoothing cutoff is `Shake smoothing + Speed release × pen speed (mm/s)`. W
 
 ### Braking weight
 
-Extra weight while you slow down at the end of a jump, so the cursor slides past the circle less. It costs a
-little lag at the end of jumps and does little on smooth aim. 0 = off.
+Extra weight while you slow down at the end of a jump, meant to keep the cursor from sliding past the circle. It
+adds a little lag as you land. If you don't overshoot circles, leave it at 0. 0 is off.
 
 ![Braking weight: landing with and without braking](docs/img/braking.svg)
 
 ### Stream steadiness
 
-Extra sideways stability when your pen moves in a stream-like way (quick back-and-forth, or steady even-speed
-motion). Judged only from your own pen movement; it never reads the game. Positions along your movement are kept,
-so rhythm and spacing don't change. 0 = off.
+Extra sideways stability when your pen moves like it does in streams: quick back-and-forth, or steady even-speed
+motion. Positions along your movement are kept, so rhythm and spacing don't change. 0 is off.
 
 ![Stream steadiness: sideways wobble smoothed, along the stream kept](docs/img/stream-steadiness.svg)
 
 ### Prediction and Prediction (ms)
 
-Looks a few milliseconds ahead along your own movement, to hide the lag smoothing adds. Off by default. Prediction
+Looks a few milliseconds ahead along your own movement to hide the lag smoothing adds. Off by default. Prediction
 (ms) sets how far ahead, from 0 to 10 ms. Too much makes the cursor run past where you stop.
 
 ![Prediction: lag with and without prediction](docs/img/prediction.svg)
@@ -148,15 +147,15 @@ How many times per second the filter sends a cursor position (OTD's own setting)
 ## Presets and progress
 
 - `hoveraim presets` prints the latest fit's presets again. `hoveraim presets --all` lists every fit you've saved.
-- `hoveraim progress` writes `progress.html`: how your raw hand and your results changed day by day.
+- `hoveraim progress` writes `progress.html`, showing how your raw hand and your results changed day by day.
 - Started from the menu, `fit` and `progress` open their report in your browser.
 
 ## FAQ
 
 **Something doesn't work.** Run `hoveraim doctor`. Each ✗ line says what to do.
 
-**Does the Logger read osu!'s memory?** No. Every 2 seconds it checks whether a process named `osu!` is running, by
-name only, like the list in Task Manager. It never opens osu!'s process or reads its memory. tosu, which
+**Does the Logger read osu!'s memory?** No. Every 2 seconds it checks whether a process named `osu!` is running,
+by name only, the way Task Manager lists it. It never opens osu!'s process or reads its memory. tosu, which
 `hoveraim record` uses, is a separate program you choose to run.
 
 **Is it allowed?** It only smooths your own input, like other OTD smoothing filters, and reads nothing from the
@@ -164,7 +163,7 @@ game. Check your own community's rules.
 
 **Does it work with osu!lazer?** No, only osu! stable.
 
-**"No synced plays yet".** hoveraim lists what it found and gives the most likely reason on the `Why:` line:
+**"No synced plays yet".** hoveraim lists what it found and gives the most likely reason on the `Why:` line.
 
 - _No pen logs:_ turn on HoverAim Logger in OTD, Save and Apply, and keep OTD running while you play.
 - _None of the plays happened while a pen log was being written:_ OTD or the Logger was off, or the PC clock is
@@ -196,7 +195,7 @@ osu-winello's, works too. `--no-tosu` only records and never starts tosu.
 **Portable OTD.** Give the install script its Plugins folder: `install.bat "D:\OTD\userdata\Plugins"` or
 `sh install.sh "/path/to/Plugins"`. The same works for the uninstall script.
 
-**Windows says "Windows protected your PC".** That's SmartScreen: the program isn't signed. Click "More info", then
+**Windows says "Windows protected your PC".** That's SmartScreen, because the program isn't signed. Click "More info", then
 "Run anyway".
 
 **Fitting slows my PC down.** `fit`, `analyze` and `progress` use several worker processes at low priority. The
@@ -232,7 +231,7 @@ uv run python ../packaging/release_zip.py --os linux   # dist/HoverAim-<version>
 
 Layout: `src/HoverAim.Core` (log format, filter maths), `src/HoverAim.Plugin` (the OTD plugins),
 `src/HoverAim.Sim` (runs the filter over a log), `analysis/` (the Python tool), `packaging/` (builds, zips and
-install scripts). Design notes are in `docs/`.
+install scripts). The log format is described in `docs/log-format.md`.
 
 ## License
 
