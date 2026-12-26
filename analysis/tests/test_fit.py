@@ -441,9 +441,11 @@ def test_sample_search_confirms_on_all_plays():
     ev = _SampleEval(len(plays))
     res = fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
     assert len(ev.subsets) == 1 and len(ev.subsets[0]) == 28
-    assert len(ev.full_calls) == 2  # calibration (two settings) and one confirm batch on all plays
+    # calibration (two settings), then at most one confirm batch per preset on all plays: the best of its two
+    # searches (braking free and braking off); all of them meet their budgets, so nothing falls back
     assert len(ev.full_calls[0]) == 2
-    assert len(ev.full_calls[1]) <= 3  # each preset's best first: all of them meet their budgets
+    assert len(ev.full_calls) <= 1 + len(PRESETS)
+    assert all(len(c) <= 2 for c in ev.full_calls[1:])
     for name, budget in PRESETS.items():
         params, m = res[name]
         assert params is not None, name
@@ -466,7 +468,9 @@ def test_confirm_falls_back_to_the_next_candidate():
     plays = _fake_plays()
     ev = _SampleEval(len(plays), heavy_only=True)  # calibration under-corrects heavy settings
     res = fit_presets(plays, dict(BASE_DEFAULTS), evaluate=ev)
-    assert len(ev.full_calls) == 3  # calibration, the best of each preset, then the rest for the ones that failed
+    # calibration, the best of each preset (one batch per preset; stable's best was measured already), then one
+    # more batch with the rest for stable, whose best failed
+    assert [len(c) for c in ev.full_calls][:3] == [2, 1, 1] and len(ev.full_calls) == 4
     for name, budget in PRESETS.items():
         params, m = res[name]
         assert params is not None and np.isfinite(objective(m, budget)), name
@@ -536,3 +540,124 @@ def test_sim_defaults_and_fit_params_have_no_habit_keys():
     from hoveraim import fit as fit_mod
     assert not any("Habit" in k for k in fit_mod.BASE_DEFAULTS)
     assert not any(n.lower().startswith("habit") for n in dir(fit_mod))
+
+
+# ---------- sliders must earn their place ----------
+
+def _earn_eval(braking_stop=0.0, braking_shake=0.3, stream_wobble=0.0, stream_lag_relief=0.0, calls=None,
+               light_only=False):
+    """A fake filter. Heavier smoothing (lower Hz, lower release) is steadier and costs lag; braking costs lag at
+    jump ends and lowers shake by `braking_shake` per unit, stop distance by `braking_stop` per unit (a share;
+    light_only: only above 8 Hz). Stream steadiness lowers wobble by `stream_wobble` per unit (a share) and,
+    with stream_lag_relief, lowers slow lag (so setting it to 0 can go over a budget)."""
+    def evaluate(params):
+        if calls is not None:
+            calls.append(dict(params))
+        hz, sr = params["ShakeSmoothingHz"], params["SpeedRelease"]
+        bw, ss = params["BrakingWeight"], params["StreamSteadiness"]
+        heavy = 1.0 / hz + 0.2 / (sr + 0.5)
+        steady = 1 + 5 * heavy
+        stop_gain = braking_stop * bw if (not light_only or hz > 8.0) else 0.0
+        return {"stream_wobble_mm": 0.01 / steady * (1 - stream_wobble * ss),
+                "jitter_hold_mm": 0.004 / (steady + braking_shake * bw),
+                "stop_error_osupx": 8.0 * max(0.05, 1 - stop_gain), "jump_overshoot_mm": 0.5,
+                "off_stream_wobble_mm": 0.01, "off_jitter_hold_mm": 0.004, "off_stop_error_osupx": 9.0,
+                "lag_fast_ms": 6.0 * heavy, "lag_slow_ms": 24.0 * heavy * (1 - stream_lag_relief * ss),
+                "lag_decel_ms": 6.0 * heavy + 1.0 * bw, "lag_start_ms": 8.0 * heavy}
+    return evaluate
+
+
+def test_braking_dropped_when_it_only_helps_shake():
+    notes = {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(braking_shake=0.5), sample_above=10**9,
+                      notes=notes)
+    for name in PRESETS:
+        assert res[name][0]["BrakingWeight"] == 0, name
+        assert notes[name][0].startswith("Braking off: it improved landing by only"), (name, notes[name])
+
+
+def test_braking_kept_when_it_cuts_stop_distance():
+    notes = {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(braking_stop=0.05), sample_above=10**9,
+                      notes=notes)
+    assert res["balanced"][0]["BrakingWeight"] > 0
+    assert notes["balanced"][0].startswith("Braking on: it brought stop distance down"), notes["balanced"]
+
+
+def test_stream_steadiness_dropped_below_two_percent():
+    notes = {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(stream_wobble=0.011), sample_above=10**9,
+                      notes=notes)
+    for name in PRESETS:
+        assert res[name][0]["StreamSteadiness"] == 0, name
+    assert any(n.startswith("Stream steadiness off: it lowered stream wobble by only") for n in notes["balanced"])
+
+
+def test_stream_steadiness_kept_when_it_lowers_wobble():
+    notes = {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(stream_wobble=0.5), sample_above=10**9,
+                      notes=notes)
+    assert res["balanced"][0]["StreamSteadiness"] > 0
+    assert any(n.startswith("Stream steadiness on: it lowered stream wobble") for n in notes["balanced"])
+
+
+def test_stream_steadiness_kept_when_zero_is_over_budget():
+    # it barely lowers wobble, but it takes slow lag off: without it the setting goes over the budget
+    notes = {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(stream_wobble=0.005, stream_lag_relief=0.5),
+                      sample_above=10**9, notes=notes)
+    assert res["balanced"][0]["StreamSteadiness"] > 0
+    assert any(n.startswith("Stream steadiness on") for n in notes["balanced"])
+
+
+def test_no_braking_runs_one_search_and_never_sets_braking():
+    calls, notes = [], {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(braking_stop=0.05, calls=calls),
+                      sample_above=10**9, no_braking=True, notes=notes)
+    assert not any(c["BrakingWeight"] > 0 for c in calls)
+    for name in PRESETS:
+        assert res[name][0]["BrakingWeight"] == 0
+        assert "Braking off (--no-braking)." in notes[name]
+
+
+def test_no_stream_steadiness_locks_it_at_zero():
+    calls, notes = [], {}
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(stream_wobble=0.5, calls=calls),
+                      sample_above=10**9, no_stream=True, notes=notes)
+    assert not any(c["StreamSteadiness"] > 0 for c in calls)
+    for name in PRESETS:
+        assert res[name][0]["StreamSteadiness"] == 0
+        assert "Stream steadiness off (--no-stream-steadiness)." in notes[name]
+
+
+def test_only_balanced():
+    calls = []
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(calls=calls), sample_above=10**9,
+                      only=["balanced"])
+    assert list(res) == ["balanced"]
+    assert res["balanced"][0] is not None
+
+
+def test_only_keeps_the_usual_order():
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(), sample_above=10**9,
+                      only=["stable", "responsive"])
+    assert list(res) == ["responsive", "stable"]
+
+
+def test_only_refuses_an_unknown_preset():
+    with pytest.raises(ValueError):
+        fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(), only=["fast"])
+
+
+def test_looser_preset_never_shakier():
+    from hoveraim.fit import objective
+    notes = {}
+    # braking only helps landing with light smoothing: responsive keeps it, heavier presets drop it
+    res = fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(braking_stop=0.05, light_only=True),
+                      sample_above=10**9, notes=notes)
+    assert res["responsive"][0]["BrakingWeight"] > 0, notes
+    assert res["balanced"][0]["BrakingWeight"] == 0, notes
+    order = ["responsive", "balanced", "stable"]
+    for tight, loose in zip(order, order[1:]):
+        b = PRESETS[loose]
+        assert objective(res[loose][1], b) <= objective(res[tight][1], b)

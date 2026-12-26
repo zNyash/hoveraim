@@ -969,9 +969,10 @@ def _candidates(name: str, lo: float, hi: float, steps: int) -> np.ndarray:
     return np.linspace(lo, hi, n)
 
 
-def _narrow(name: str, cur: float, lo: float, hi: float) -> tuple[float, float]:
-    """The next pass's range: centred on the best value, half as wide (in log terms for LOG_SEARCH)."""
-    blo, bhi = SEARCH[name]
+def _narrow(name: str, cur: float, lo: float, hi: float, bounds: dict | None = None) -> tuple[float, float]:
+    """The next pass's range: centred on the best value, half as wide (in log terms for LOG_SEARCH), inside
+    bounds (default SEARCH)."""
+    blo, bhi = (bounds or SEARCH)[name]
     if name in LOG_SEARCH and lo > 0 and cur > 0:
         f = (hi / lo) ** 0.25
         return max(blo, cur / f), min(bhi, cur * f)
@@ -984,22 +985,32 @@ def _own_settings(p: dict, base: dict) -> dict:
                 PredictionMs=base.get("PredictionMs", 0.0))
 
 
+def _locked(p: dict, search: dict) -> dict:
+    """p with every slider whose range in `search` is a single value set to that value."""
+    return dict(p, **{k: float(lo) for k, (lo, hi) in search.items() if lo == hi})
+
+
 def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
             passes: int, steps: int, start: dict | None = None,
-            progress: Progress | None = None, top: list | None = None) -> tuple[dict | None, Metrics]:
-    """Coordinate search over SEARCH within one lag budget, from `start` (default base).
-    (None, {}) if no candidate met it. A coordinate's candidates only differ in that slider, so they are
-    evaluated together and then compared in order, exactly as one at a time.
+            progress: Progress | None = None, top: list | None = None,
+            search: dict | None = None) -> tuple[dict | None, Metrics]:
+    """Coordinate search over `search` (default SEARCH) within one lag budget, from `start` (default base).
+    A slider whose range is a single value is locked there. (None, {}) if no candidate met the budget. A
+    coordinate's candidates only differ in that slider, so they are evaluated together and then compared in
+    order, exactly as one at a time.
     top: if given, gets (objective, settings) of every evaluated setting within the budget."""
-    cur = dict(start if start is not None else base)
+    search = SEARCH if search is None else search
+    cur = _locked(dict(start if start is not None else base), search)
     best_metrics = evaluate(cur)
     best_score = objective(best_metrics, budget)
     found = np.isfinite(best_score)
     if top is not None and found:
         top.append((best_score, _own_settings(cur, base)))
-    ranges = dict(SEARCH)
+    ranges = dict(search)
     for i in range(passes):
         for name, (lo, hi) in ranges.items():
+            if lo == hi:
+                continue  # locked
             if progress is not None:
                 progress.step(f"pass {i + 1}/{passes}, {name}")
             cands = [dict(cur, **{name: float(v)}) for v in _candidates(name, lo, hi, steps)]
@@ -1009,7 +1020,7 @@ def _search(evaluate: _Memo, base: dict, budget: tuple[float, float],
                     top.append((sc, _own_settings(cand, base)))
                 if sc < best_score:
                     best_score, best_metrics, cur, found = sc, m, cand, True
-        ranges = {k: _narrow(k, cur[k], lo, hi) for k, (lo, hi) in ranges.items()}
+        ranges = {k: (lo, hi) if lo == hi else _narrow(k, cur[k], lo, hi, search) for k, (lo, hi) in ranges.items()}
     if not found:
         return None, {}
     return _own_settings(cur, base), best_metrics
@@ -1121,18 +1132,139 @@ def _best_distinct(top: list, k: int) -> list[dict]:
     return out
 
 
+MIN_LANDING_GAIN = 0.02  # braking stays only if it brings stop distance or overshoot down by at least this share
+MIN_WOBBLE_GAIN = 0.02   # stream steadiness stays only if it brings stream wobble down by at least this share
+
+
+def _within(m: Metrics, budget) -> bool:
+    return bool(m) and bool(np.isfinite(objective(m, budget)))
+
+
+def _measure(m: Metrics, k: str) -> float:
+    v = m.get(k, float("nan"))
+    return float(v) if isinstance(v, (int, float)) and np.isfinite(v) else float("nan")
+
+
+def _gain(with_: Metrics, without: Metrics, k: str) -> float:
+    """The share by which `with_` lowers measure k against `without` (NaN when either is unmeasured)."""
+    a, b = _measure(with_, k), _measure(without, k)
+    return 1.0 - a / b if np.isfinite(a) and np.isfinite(b) and b > 0 else float("nan")
+
+
+def _lowers(with_: Metrics, without: Metrics, k: str, min_gain: float) -> bool:
+    a, b = _measure(with_, k), _measure(without, k)
+    return bool(np.isfinite(a) and np.isfinite(b) and b > 0 and a <= (1.0 - min_gain) * b)
+
+
+def _pct(g: float) -> str:
+    return f"{g * 100:.1f}%"
+
+
+def _choose_braking(a: tuple, b: tuple, budget) -> tuple[tuple, list[str]]:
+    """a: the search with braking free, b: the same with braking locked at 0 (all-plays metrics). Braking stays
+    only if it brings stop distance or overshoot down by MIN_LANDING_GAIN; the pick and its note."""
+    (pa, ma), (pb, mb) = a, b
+    fa, fb = pa is not None and _within(ma, budget), pb is not None and _within(mb, budget)
+    if not fa and not fb:
+        return (None, {}), []
+    if not fb:
+        return a, (["Braking on: without it no setting met this budget."] if pa["BrakingWeight"] > 0 else [])
+    if not fa:
+        return b, []
+    if not pa["BrakingWeight"] > 0:  # the search itself left braking off: both are braking-free settings
+        return (a if objective(ma, budget) < objective(mb, budget) else b), []
+    gs, go = _gain(ma, mb, "stop_error_osupx"), _gain(ma, mb, "jump_overshoot_mm")
+    kept = [(g, what) for g, what, k in ((gs, "stop distance", "stop_error_osupx"),
+                                         (go, "overshoot", "jump_overshoot_mm"))
+            if _lowers(ma, mb, k, MIN_LANDING_GAIN)]
+    if kept:
+        g, what = max(kept, key=lambda gw: gw[0])
+        return a, [f"Braking on: it brought {what} down {_pct(g)}."]
+    gains = [g for g in (gs, go) if np.isfinite(g)]
+    if not gains:
+        return b, ["Braking off: its effect on landing could not be measured."]
+    return b, [f"Braking off: it improved landing by only {_pct(max(gains))} (needs 2%)."]
+
+
+def _stream_test(pick: tuple, budget, full: _Memo) -> tuple[tuple, list[str]]:
+    """Stream steadiness stays only if it brings stream wobble down by MIN_WOBBLE_GAIN, or if the setting without
+    it goes over the lag budget. The setting without it is measured on all plays."""
+    p, m = pick
+    if p is None or not p.get("StreamSteadiness", 0.0) > 0:
+        return pick, []
+    z = dict(p, StreamSteadiness=0.0)
+    mz = full(z)
+    if not _within(mz, budget):
+        return pick, ["Stream steadiness on: without it this preset goes over its lag budget."]
+    g = _gain(m, mz, "stream_wobble_mm")
+    if _lowers(m, mz, "stream_wobble_mm", MIN_WOBBLE_GAIN):
+        return pick, [f"Stream steadiness on: it lowered stream wobble {_pct(g)}."]
+    if not np.isfinite(g):
+        return (z, mz), ["Stream steadiness off: its effect on stream wobble could not be measured."]
+    return (z, mz), [f"Stream steadiness off: it lowered stream wobble by only {_pct(g)} (needs 2%)."]
+
+
+def _confirm(tops: list[list], extra: list[list[dict]], budget, full: _Memo) -> list[tuple]:
+    """Each search's best setting (found on the sample) measured on all plays, all in one batch. One over the
+    budget there falls back, in a second batch, on its search's next best few and `extra` (per search: tighter
+    presets' final settings and the lightest setting, locked as that search is); the steadiest one within the
+    budget wins. Returns (params | None, all-plays metrics) per search."""
+    cands = [_best_distinct(top, CONFIRM_TOP) for top in tops]
+    firsts = full.many([c[0] for c in cands if c])
+    out: list = [None] * len(tops)
+    it = iter(firsts)
+    for i, c in enumerate(cands):
+        if c:
+            m = next(it)
+            if _within(m, budget):
+                out[i] = (c[0], m)
+    pools = {i: _best_distinct([(0, p) for p in cands[i] + extra[i]], 10 ** 6) for i in range(len(tops))
+             if out[i] is None}
+    flat = [p for i in pools for p in pools[i]]
+    ms = dict(zip([json.dumps(p, sort_keys=True) for p in flat], full.many(flat)))
+    for i, pool in pools.items():
+        ok = [p for p in pool if _within(ms[json.dumps(p, sort_keys=True)], budget)]
+        if ok:
+            p = min(ok, key=lambda p: objective(ms[json.dumps(p, sort_keys=True)], budget))
+            out[i] = (p, ms[json.dumps(p, sort_keys=True)])
+        else:
+            out[i] = (None, {})
+    return out
+
+
 def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
                 sim_path: Path = DEFAULT_SIM, passes: int = 3, steps: int = 5,
                 threads: int = 1, progress: Progress | None = None, sample_size: int = SAMPLE_SIZE,
-                sample_above: float = SAMPLE_ABOVE) -> dict[str, tuple[dict | None, Metrics]]:
+                sample_above: float = SAMPLE_ABOVE, *, no_braking: bool = False, no_stream: bool = False,
+                only: list[str] | None = None,
+                notes: dict[str, list[str]] | None = None) -> dict[str, tuple[dict | None, Metrics]]:
     """Best setting within each preset's lag budget. One shared cache: no setting is simulated twice.
     Never changes prediction. progress: phases are named after the presets.
-    With more than sample_above plays (and an evaluator that can score a subset), the search runs on
-    pick_sample(plays) (lag calibrated to all plays) and each preset's best setting is then checked on all plays;
-    one over its budget there falls back on the preset's next best few. Metrics returned are always all-plays metrics."""
+
+    Sliders must earn their place: each preset is searched twice, with braking free and with it locked at 0, and
+    keeps braking only if it brings stop distance or overshoot down by MIN_LANDING_GAIN; stream steadiness then
+    stays only if it brings stream wobble down by MIN_WOBBLE_GAIN (or the preset goes over budget without it).
+    no_braking: only the braking-free search runs. no_stream: stream steadiness locked at 0. only: the presets to
+    fit (in PRESETS order; the result holds only these). notes: filled with each preset's note lines (why braking
+    and stream steadiness are on or off).
+
+    With more than sample_above plays (and an evaluator that can score a subset), the searches run on
+    pick_sample(plays) (lag calibrated to all plays) and their best settings are then checked on all plays;
+    one over its budget there falls back on its next best few. Metrics returned are always all-plays metrics.
+    Presets are fitted tightest budget first, each starting from the tighter presets' final settings, and a
+    looser preset takes a tighter one's final setting (with its notes) when that scores better within its budget."""
+    unknown = sorted(set(only or []) - set(PRESETS))
+    if unknown:
+        raise ValueError(f"unknown preset {', '.join(unknown)} (choose from {', '.join(PRESETS)})")
+    names = list(PRESETS) if only is None else [n for n in PRESETS if n in set(only)]
     own = evaluate is None
     progress = progress if progress is not None else Progress(out=None)
     ev = make_evaluator(plays, sim_path, threads, progress) if own else evaluate
+    search_a = dict(SEARCH)
+    if no_stream:
+        search_a["StreamSteadiness"] = (0.0, 0.0)
+    search_b = dict(search_a, BrakingWeight=(0.0, 0.0))
+    variants = [search_b] if no_braking else [search_a, search_b]
     try:
         full = _memo(ev)
         sample = None
@@ -1145,56 +1277,49 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
             # Lag on the sample runs a few % apart from lag on all plays, by about the same factor at any
             # setting. Measured on two settings, the sample search then aims at each budget on all plays.
             progress.phase("calibrate sample", plays=len(plays))
-            refs = [dict(base), lightest(base)]
+            refs = [_locked(dict(base), variants[0]), _locked(lightest(base), variants[0])]
             scale = _lag_scale(full.many(refs), run.many(refs))
-        out: dict[str, tuple[dict | None, Metrics]] = {}
-        tops: dict[str, list[dict]] = {}
-        order = sorted(PRESETS.items(), key=lambda kv: kv[1])
+        final: dict[str, tuple[dict | None, Metrics]] = {}
+        final_notes: dict[str, list[str]] = {}
         # Tightest budget first. A setting that met a tighter budget meets every looser one, so each search
-        # starts from the best of base, the lightest setting and the earlier results: a looser preset is never
-        # shakier than a tighter one.
-        for name, budget in order:
+        # starts from the best of base, the lightest setting and the tighter presets' final settings.
+        for name, budget in sorted(((n, PRESETS[n]) for n in names), key=lambda kv: kv[1]):
             progress.phase(name, plays=n_search)
-            seeds = [dict(base), lightest(base)] + [p for p, _ in out.values() if p is not None]
-            scored = run.many(seeds)
             sb = tuple(b / scale[k] for k, b in zip(LAG_KEYS, budget))
-            start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], sb))]
-            top: list = []
-            out[name] = _search(run, base, tuple(b / scale[k] for k, b in zip(LAG_KEYS, budget)), passes, steps,
-                                start, progress, top)
-            tops[name] = _best_distinct(top, CONFIRM_TOP)
-        if sample is not None:
-            progress.phase("confirm on all plays", plays=len(plays))
-            # Each preset's best setting on the sample first, all in one batch. A preset whose best is over its
-            # budget on all plays then tries, in a second batch, its next best ones, what tighter presets found
-            # (they meet its looser budget) and the lightest setting; the steadiest one within budget wins.
-            pools, earlier = {}, []
-            for name, _ in order:
-                pools[name] = _best_distinct([(0, p) for p in tops[name] + earlier + [_own_settings(lightest(base), base)]],
-                                             10 ** 6)
-                earlier = earlier + tops[name]
-            ms: dict[str, Metrics] = {}
-
-            def measure(cands):
-                todo = _best_distinct([(0, p) for p in cands if json.dumps(p, sort_keys=True) not in ms], 10 ** 6)
-                ms.update(zip([json.dumps(p, sort_keys=True) for p in todo], full.many(todo)))
-
-            def within(name, cands):
-                return [p for p in cands if np.isfinite(objective(ms[json.dumps(p, sort_keys=True)], PRESETS[name]))]
-
-            measure([tops[name][0] for name, _ in order if tops[name]])
-            failed = [name for name, _ in order if not (tops[name] and within(name, tops[name][:1]))]
-            if failed:
-                measure([p for name in failed for p in pools[name]])
-            for name, budget in order:
-                cands = tops[name][:1] if name not in failed else pools[name]
-                ok = within(name, cands)
-                if ok:
-                    p = min(ok, key=lambda p: objective(ms[json.dumps(p, sort_keys=True)], budget))
-                    out[name] = (p, ms[json.dumps(p, sort_keys=True)])
-                else:
-                    out[name] = (None, {})
-        return {name: out[name] for name in PRESETS}
+            tighter = [p for p, _ in final.values() if p is not None]
+            found, tops, extra = [], [], []
+            for search in variants:
+                seeds = [_locked(dict(base), search), _locked(lightest(base), search)] + \
+                        [_locked(p, search) for p in tighter]
+                scored = run.many(seeds)
+                start = seeds[min(range(len(seeds)), key=lambda i: objective(scored[i], sb))]
+                top: list = []
+                found.append(_search(run, base, sb, passes, steps, start, progress, top, search))
+                tops.append(top)
+                extra.append([_locked(p, search) for p in tighter]
+                             + [_own_settings(_locked(lightest(base), search), base)])
+            if sample is not None:
+                progress.phase("confirm on all plays", plays=len(plays))
+                found = _confirm(tops, extra, budget, full)
+            if no_braking:
+                pick, ns = found[0], ["Braking off (--no-braking)."]
+            else:
+                pick, ns = _choose_braking(found[0], found[1], budget)
+            if no_stream:
+                ns.append("Stream steadiness off (--no-stream-steadiness).")
+            else:
+                pick, more = _stream_test(pick, budget, full)
+                ns += more
+            best, best_notes = pick, ns
+            best_score = objective(pick[1], budget) if pick[0] is not None else np.inf
+            for n, (p, m) in final.items():  # a looser preset is never shakier than a tighter one
+                if p is not None and objective(m, budget) < best_score:
+                    best, best_notes, best_score = (p, m), list(final_notes[n]), objective(m, budget)
+            final[name] = best
+            final_notes[name] = best_notes if best[0] is not None else []
+        if notes is not None:
+            notes.update({n: list(final_notes[n]) for n in names})
+        return {name: final[name] for name in names}
     except BaseException:
         if own:
             ev.terminate()  # Ctrl+C or an error: don't wait for the workers

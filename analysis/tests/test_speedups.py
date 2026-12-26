@@ -332,7 +332,7 @@ def test_interrupted_fit_stops_its_workers_and_simulators(tmp_path, monkeypatch)
     plays = _split_track_plays(tmp_path)
     seen = {}
 
-    def interrupted(evaluate, base, budget, passes, steps, start=None, progress=None, top=None):
+    def interrupted(evaluate, base, budget, passes, steps, start=None, progress=None, top=None, search=None):
         evaluate(dict(base, ShakeSmoothingHz=4.0))
         seen["info"] = evaluate.evaluate.worker_info()
         raise KeyboardInterrupt
