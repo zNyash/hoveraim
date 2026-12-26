@@ -47,6 +47,15 @@ def test_report_has_all_sections_and_the_data():
     assert _blob(html)["answers"]["aim"] == "No jumps measured yet."
 
 
+def test_nav_starts_with_summary_back_to_the_top():
+    from test_cli import _presets
+    for html in (report_html(AnalysisResult()), report_html(AnalysisResult(), presets_section({}, _presets()))):
+        nav = re.search(r'<nav class="sections"[^>]*>(.*?)</nav>', html, re.S).group(1)
+        hrefs = re.findall(r'href="#([^"]+)"', nav)
+        assert hrefs[0] == "top" and ">Summary</a>" in nav.split("</a>")[0] + "</a>"
+        assert 'id="top"' in html
+
+
 def test_report_with_presets_has_the_presets_section():
     from test_cli import _presets
     html = report_html(AnalysisResult(), presets_section({}, _presets()))

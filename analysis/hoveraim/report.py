@@ -151,7 +151,7 @@ def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
     now = datetime.now()
     written = f"{now.day} {now:%B %Y}"
     good = len(res.good_plays)
-    nav = [("presets", "Presets")] if extra_sections else []
+    nav = [("top", "Summary")] + ([("presets", "Presets")] if extra_sections else [])
     nav += [(sid, label) for sid, label, *_ in SECTIONS] + [("details", "Details")]
     links = "".join(f'<a class="chip" href="#{sid}">{html.escape(label)}</a>' for sid, label in nav)
     sections = "".join(_section(sid, q, how, charts, data["answers"][ANSWER_KEY[sid]],
@@ -164,7 +164,7 @@ def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
 <style>{_style()}</style></head><body>
 <a class="skip" href="#main">Skip to the report</a>
 <div class="page">
-<header class="top"><h1>HoverAim report</h1>
+<header class="top" id="top"><h1>HoverAim report</h1>
 <p class="meta">Written {written} · {good} play{'s' if good != 1 else ''} · {res.hours_logged:.1f} hours logged</p></header>
 <nav class="sections" aria-label="Sections">{links}</nav>
 <main id="main">

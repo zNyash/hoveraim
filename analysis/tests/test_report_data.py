@@ -213,3 +213,20 @@ def test_pen_line_is_the_mean_without_unknown_values():
     p = pen(_res([_jump(0.0)], hover_profiles={"jump": rows}))
     assert p["kinds"]["jump"]["mean"][0] == pytest.approx((3 * 28 + 6 * 30) / 9, abs=1e-3)
     assert p["kinds"]["jump"]["median"][0] == 30.0
+
+
+def test_aim_growth_needs_the_same_direction():
+    # short on most jumps, but the longest ones overshoot: that is not "it grows"
+    movs = [_jump(-3.0, dist=d) for d in np.linspace(100, 400, 84)] + \
+           [_jump(6.0, dist=d) for d in np.linspace(500, 600, 36)]
+    a = answers(build(_res(movs)))["aim"]
+    assert a == "You fall short by about 3 osu!px on jumps."
+
+
+def test_pen_limit_is_the_closest_value_the_tablet_reported():
+    rows = np.full((10, len(OFFSETS_MS)), 27.0)
+    rows[0, 5] = 29.0
+    rows[1, 6] = 255.0
+    movs = [_jump(1.0, hover=27.0) for _ in range(12)]
+    p = pen(_res(movs, hover_profiles={"jump": rows}))
+    assert p["limit"] == 29.0

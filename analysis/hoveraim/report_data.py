@@ -200,9 +200,14 @@ def pen(res) -> dict:
             accuracy.append([lo, lo + HOVER_BUCKET - 1, med, q1, q3, len(v)])
     by_hover = (res.shake or {}).get("by_hover", {})
     shake_rows = [[int(b), v] for b, v in sorted(by_hover.items()) if int(b) < HOVER_UNKNOWN - 1]
+    # the closest reading the tablet gave in any profile: its limit near the surface for anyone who gets that low
+    known = [np.nanmax(r) for r in (_known_hover(v) for v in res.hover_profiles.values())
+             if np.size(r) and np.isfinite(r).any()]
+    known += [float(h) for h in _known_hover([m.hover for m in res.movements]) if np.isfinite(h)]
+    limit = (max(known) if HOVER_LARGER_IS_CLOSER else min(known)) if known else None
     has_hover = bool(kinds) or bool(accuracy) or any(
         np.isfinite(_known_hover([m.hover])[0]) for m in res.movements)
-    return {"has_hover": bool(has_hover), "larger_is_closer": HOVER_LARGER_IS_CLOSER, "offsets": OFFSETS_MS,
+    return {"has_hover": bool(has_hover), "larger_is_closer": HOVER_LARGER_IS_CLOSER, "limit": limit, "offsets": OFFSETS_MS,
             "kinds": kinds, "accuracy": accuracy, "shake": shake_rows, "touch_share": touch_share(res)}
 
 
@@ -308,7 +313,8 @@ def _aim_answer(d: dict) -> str:
     if third:
         first = np.mean([b[1] for b in bands[:third]])
         last = np.mean([b[1] for b in bands[-third:]])
-        if abs(last) - abs(first) >= 2:
+        # further out in the same direction as the overall miss (long jumps that flip to overshoot don't count)
+        if np.sign(last) == np.sign(a) and abs(last) - abs(first) >= 2:
             out += " It grows on long jumps."
     return out
 

@@ -707,10 +707,10 @@ HA.penCharts = function (data) {
 	if (p.shake.length) HA.numbers(sec.numbers, ["Pen height (steps)", "Hand shake (mm)"],
 		p.shake.map(function (b) { return [b[0] + "\u2013" + (b[0] + 1), HA.fmt(b[1], 4)]; }), "Hand shake by pen height");
 
-	var limitRaw = null; // the tablet's limit near the surface: the closest value seen
-	kinds.forEach(function (k) { p.kinds[k].q3.concat(line(k)).forEach(function (v) {
+	var limitRaw = p.limit !== undefined ? p.limit : null; // the closest reading the tablet gave: its limit near the surface
+	if (limitRaw === null) kinds.forEach(function (k) { p.kinds[k].q3.concat(line(k)).forEach(function (v) {
 		var h = HA.penY(v, close); if (h !== null && (limitRaw === null || HA.penY(limitRaw, close) > h)) limitRaw = v; }); });
-	p.accuracy.forEach(function (b) { if (limitRaw === null || HA.penY(limitRaw, close) > HA.penY(b[1], close)) limitRaw = b[1]; });
+
 	var steps = function (h) { return String(Math.abs(Math.round(h))); };
 
 	function drawMain() {
@@ -1024,20 +1024,32 @@ HA.handCharts = function (data) {
 
 /* Section links: mark the one whose section is on screen. */
 HA.navSpy = function () {
+	// the chip of the part of the page you are reading is lit: "Summary" while the summary tiles still show
+	// under the sticky nav, after that the last section whose top has passed a third of the way down
 	var links = Array.prototype.slice.call(document.querySelectorAll(".sections a"));
-	if (!links.length || typeof IntersectionObserver === "undefined") return;
-	var byId = {};
-	links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
-	var io = new IntersectionObserver(function (entries) {
-		entries.forEach(function (e) {
-			if (!e.isIntersecting) return;
-			links.forEach(function (a) { a.classList.remove("current"); a.removeAttribute("aria-current"); });
-			var a = byId[e.target.id];
-			if (a) { a.classList.add("current"); a.setAttribute("aria-current", "true"); }
-		});
-	}, { rootMargin: "-30% 0px -60% 0px" });
-	Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
+	if (!links.length) return;
+	var nav = document.querySelector(".sections"), tiles = document.getElementById("tiles");
+	var parts = links.map(function (a) { return { a: a, el: document.getElementById(a.getAttribute("href").slice(1)) }; })
+		.filter(function (p) { return p.el; });
+	var lit = null, queued = false;
+	var update = function () {
+		queued = false;
+		var navBottom = nav.getBoundingClientRect().bottom, line = window.innerHeight * 0.35;
+		var pick = parts[0];
+		if (!(tiles && tiles.getBoundingClientRect().bottom > navBottom + 8)) {
+			parts.forEach(function (p) { if (p.el.id !== "top" && p.el.getBoundingClientRect().top <= line) pick = p; });
+		}
+		if (pick === lit) return;
+		if (lit) { lit.a.classList.remove("current"); lit.a.removeAttribute("aria-current"); }
+		pick.a.classList.add("current"); pick.a.setAttribute("aria-current", "true");
+		lit = pick;
+	};
+	var queue = function () { if (!queued) { queued = true; requestAnimationFrame(update); } };
+	window.addEventListener("scroll", queue, { passive: true });
+	window.addEventListener("resize", queue);
+	update();
 };
+
 
 HA.boot = function () {
 	var blob = document.getElementById("hoveraim-data");
