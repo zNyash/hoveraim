@@ -139,6 +139,7 @@ class WinBox(Box):
 
     def env(self, extra=None):
         env = dict(os.environ)
+        env.pop("PSModulePath", None)  # CI runs us from PowerShell 7; 5.1 needs its own module path
         env.update({"LOCALAPPDATA": str(self.la), "APPDATA": str(self.ad), "HOVERAIM_BASE_URL": self.url,
                     "HOVERAIM_LATEST_URL": f"{self.url}/latest", "HOVERAIM_NO_PAUSE": "1"})
         for k in ("HOVERAIM_TTY", "HOVERAIM_TOOL", "HOVERAIM_UPDATE", "HOVERAIM_UNINSTALL", "HOVERAIM_DELETE_DATA",

@@ -362,6 +362,7 @@ install_tool() {
 tool_extras() {
   completion fish "$fish_completion"
   completion bash "$bash_completion"
+  # shellcheck disable=SC2016  # printed for the user to copy, not expanded here
   say '  For zsh, add to ~/.zshrc:  eval "$(hoveraim completion zsh)"'
   case ":${PATH:-}:" in
     *":$bin:"*|*":$bin/:"*) ;;

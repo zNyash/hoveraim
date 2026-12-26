@@ -42,13 +42,15 @@ param(
     $S = @{}
 
     # hoveraim-setup.bat (kept in the data folder; the manual zip's install.bat is the same file). CRLF, ASCII.
-    # The whole body is one parenthesised block, which cmd reads before running it, so the script may delete the
-    # .bat file (uninstalling everything) while it runs.
+    # The whole body is one parenthesised block, which cmd reads before running it. When the kept copy uninstalls
+    # everything, the script leaves this .bat alone (HOVERAIM_FROM_BAT names it) and the .bat deletes itself on its
+    # last line: (goto) leaves the batch file first, so cmd never goes back to read a file that's gone.
     $batText = (@(
         '@echo off',
         'rem HoverAim installer for Windows: runs hoveraim-setup.ps1 next to it, for this one run without the',
         'rem PowerShell execution policy. Double-click it, or run it with options, e.g.:  hoveraim-setup.bat -Uninstall tool',
         'setlocal',
+        'set "HOVERAIM_FROM_BAT=%~f0"',
         '(',
         '  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0hoveraim-setup.ps1" %*',
         '  if errorlevel 1 (',
@@ -56,6 +58,7 @@ param(
         '    exit /b 1',
         '  )',
         '  if not defined HOVERAIM_NO_PAUSE pause',
+        '  if not exist "%~dp0hoveraim-setup.ps1" ((goto) 2>nul & del "%~f0" & cd /d "%TEMP%" & rd "%~dp0" 2>nul & (call ))',
         '  exit /b 0',
         ')'
     ) -join "`r`n") + "`r`n"
@@ -277,7 +280,11 @@ param(
             if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $name) { $want = $parts[0] }
         }
         if (-not $want) { throw "SHA256SUMS.txt has no line for $name, so the download can't be checked. Nothing was changed." }
-        $got = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+        # .NET directly, not Get-FileHash: that one lives in a module that Windows PowerShell 5.1 can't load when it
+        # was started from PowerShell 7 (PSModulePath then points at 7's modules).
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $fs = [IO.File]::OpenRead($dest)
+        try { $got = [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '') } finally { $fs.Dispose(); $sha.Dispose() }
         if ($got -ne $want) { throw "$name does not match its published checksum. Nothing was changed." }   # -ne ignores case
         return $dest
     }
@@ -311,7 +318,9 @@ param(
         if ($plugin) {
             $zip = Get-ReleaseFile 'HoverAim.zip'
             $unz = Join-Path $S.tmp 'zip'
-            Expand-Archive -LiteralPath $zip -DestinationPath $unz -Force
+            Add-Type -AssemblyName System.IO.Compression.FileSystem   # not Expand-Archive: same module problem as above
+            if (Test-Path -LiteralPath $unz) { Remove-Item -LiteralPath $unz -Recurse -Force }
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, $unz)
             $S.srcDll = Join-Path $unz 'HoverAim.dll'
             if (-not (Test-Path -LiteralPath $S.srcDll)) { throw 'HoverAim.zip has no HoverAim.dll. Nothing was changed.' }
         }
@@ -594,7 +603,10 @@ param(
         }
 
         if ($last) {
+            $keptBat = Join-Path $S.data 'hoveraim-setup.bat'
+            $batRunning = $env:HOVERAIM_FROM_BAT -and ([IO.Path]::GetFullPath($env:HOVERAIM_FROM_BAT) -eq [IO.Path]::GetFullPath($keptBat))
             foreach ($n in 'hoveraim-setup.ps1', 'hoveraim-setup.bat', 'install.json', 'uninstall.bat') {
+                if ($batRunning -and $n -eq 'hoveraim-setup.bat') { continue }   # it deletes itself when it ends
                 Remove-Item -LiteralPath (Join-Path $S.data $n) -Force -ErrorAction SilentlyContinue
             }
             Clear-OldCopies $S.data
