@@ -204,11 +204,13 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
             _SHAKE_PARTS[id(p.log)] = shake_parts(p.log)
     measured = pmap(_measure, res.good_plays, threads)
     _SHAKE_PARTS.clear()
-    for p, got in zip(res.good_plays, measured):
+    for pi, (p, got) in enumerate(zip(res.good_plays, measured)):
         if isinstance(got, str):
             res.skip("measure", f"{p.name}: measuring failed ({got})")
             continue
         movs, sh, prof = got
+        for m in movs:
+            m.play = pi
         res.movements += movs
         shakes.append(sh)
         for k, rows in prof.items():

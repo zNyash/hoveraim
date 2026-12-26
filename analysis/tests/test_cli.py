@@ -83,6 +83,12 @@ def test_report_is_self_contained(tmp_path):
     assert "for information only" in html
 
 
+def test_movements_know_their_play(tmp_path):
+    osu, logs = _osu_dir(tmp_path)
+    res = analyze(osu, logs)
+    assert res.movements and all(0 <= m.play < len(res.good_plays) for m in res.movements)
+
+
 def test_analyze_joins_sessions_split_by_a_break(tmp_path):
     osu, logs = _osu_dir(tmp_path, split_gap=(20_000, 27_000))
     res = analyze(osu, logs)

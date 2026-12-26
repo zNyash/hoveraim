@@ -127,3 +127,12 @@ def test_stream_wobble_nan_without_streams():
     from hoveraim.metrics import stream_wobble_rms
     t, xy = _line_with_sideways_sine(0.02)
     assert np.isnan(stream_wobble_rms(t, xy, np.zeros(len(t), bool)))
+
+
+def test_movement_keeps_screen_error_and_radius():
+    t = np.array([[0.0, 0.0], [100.0, 0.0]])
+    times = np.array([0.0, 300.0])
+    cur = np.array([[0.0, 0.0], [95.0, 3.0]])
+    m, = movements_from(t, times, cur, 30.0, np.array([0.1, 0.1]))
+    assert m.err_osu_x == pytest.approx(-5.0) and m.err_osu_y == pytest.approx(3.0)
+    assert m.radius_osupx == 30.0 and m.along == pytest.approx(-5.0)

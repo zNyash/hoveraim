@@ -37,6 +37,10 @@ class Movement:
     hover: float = float("nan")  # pen hover distance at the hit time (NaN if the tablet doesn't report it)
     area_w_mm: float = float("nan")  # tablet area the play was played on (NaN = unknown)
     area_h_mm: float = float("nan")
+    err_osu_x: float = float("nan")  # cursor minus target in osu!px on the screen axes (NaN in old caches)
+    err_osu_y: float = float("nan")
+    radius_osupx: float = float("nan")  # the map's circle radius
+    play: int = -1  # index into AnalysisResult.good_plays (-1 = unknown)
 
     @property
     def landing_osupx(self) -> float:
@@ -75,7 +79,8 @@ def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, r
             i, kind, dist,
             abs(d[0]) * mm_per_osupx[0], abs(d[1]) * mm_per_osupx[1], float(times[i] - times[i - 1]),
             along, across,
-            e[0] * sx * mm_per_osupx[0], e[1] * sy * mm_per_osupx[1]))
+            e[0] * sx * mm_per_osupx[0], e[1] * sy * mm_per_osupx[1],
+            err_osu_x=float(e[0]), err_osu_y=float(e[1]), radius_osupx=float(radius)))
     return out
 
 
