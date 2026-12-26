@@ -49,7 +49,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     public float PredictionMs { get; set; }
 
     [BooleanProperty("Log filtered output", ""), DefaultPropertyValue(true),
-     ToolTip("Also writes what the filter sent to the cursor into the HoverAim log, so hoveraim can compare it with your raw pen. Leave it on.")]
+     ToolTip("Also writes what the filter sent to the cursor into the HoverAim log, so hoveraim can compare it with your raw pen. Only works while HoverAim Logger is enabled; does nothing otherwise. Leave it on.")]
     public bool LogFilteredOutput { get; set; }
 
     private FilterParams Params()
@@ -100,6 +100,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
         try
         {
             var ticks = PluginShared.Clock.UtcNowTicks;
+            if (!PluginShared.LoggerHeartbeat.IsAlive(ticks)) return; // HoverAim Logger is off: log nothing
             if (ticks - _lastLogTicks < TimeSpan.TicksPerSecond / 250) return; // 250 Hz is plenty for analysis
             _lastLogTicks = ticks;
             SessionLog.Shared?.Append(ReportConvert.ToRecord(report, ticks, RecordFlags.FilteredOutput));

@@ -21,7 +21,11 @@ public sealed class HoverAimLogger : IPositionedPipelineElement<IDeviceReport>
         {
             var tablet = TabletReference;
             if (tablet != null && value is IAbsolutePositionReport)
-                PluginShared.SessionFor(tablet).Append(ReportConvert.ToRecord(value, PluginShared.Clock.UtcNowTicks));
+            {
+                var ticks = PluginShared.Clock.UtcNowTicks;
+                PluginShared.LoggerHeartbeat.Beat(ticks);
+                PluginShared.SessionFor(tablet).Append(ReportConvert.ToRecord(value, ticks));
+            }
         }
         catch
         {
