@@ -1,63 +1,64 @@
 # The hoveraim tool
 
-`hoveraim` reads what HoverAim Logger recorded while you played, lines it up with your replays, and tests the
-filter on your own movement to find settings that suit you. It's optional: the filter works without it, you'd just
-pick the values yourself (see [what each field does](fields.md)).
+`hoveraim` reads what HoverAim Logger recorded while you played, matches it up with your replays, and then tests the
+filter on your own movement to find the settings that fit you. It's optional. The filter works fine without it,
+you'd just pick the values yourself (see [what each field does](fields.md)).
 
-Every command has its own help: `hoveraim -h` lists them all, and `hoveraim tune -h` (or any other command with
-`-h` or `--help`) shows that command's options and examples. `hoveraim --version` prints the version.
+Every command has its own help. `hoveraim -h` lists all of them, and `hoveraim tune -h` (or any other command with
+`-h` or `--help`) shows that command's options and examples. `hoveraim --version` shows the version.
 
-The old command names still work: `hoveraim fit` is `hoveraim tune`, and `hoveraim analyze` is `hoveraim report`.
-They're just no longer listed.
+The old command names still work, by the way: `hoveraim fit` is `hoveraim tune`, and `hoveraim analyze` is
+`hoveraim report`. They just don't show up in the list anymore.
 
 ## Adding or removing the tool
 
-The tool is optional and installed separately from the plugin. To add it, run the
-[installer](install.md#the-installer) again and choose `2  Add the hoveraim tool` (or answer `y` on a first
-install). To remove it, run the installer and choose `3  Uninstall…`, then `1  The hoveraim tool only`: the plugin
-stays, and you're asked whether to keep your logs, tunes and settings. Once installed, every update keeps the tool
-and updates it with the plugin. Options for doing this without questions are in
-[install.md](install.md#without-questions-options).
+The tool gets installed separately from the plugin. To add it, run the [installer](install.md#the-installer) again
+and pick `2  Add the hoveraim tool` (or answer `y` the first time you install). To remove it, run the installer, pick
+`3  Uninstall…`, then `1  The hoveraim tool only`. The plugin stays, and it asks if you want to keep your logs,
+tunes and settings. Once you have the tool, every update keeps it and updates it together with the plugin. If you
+want to do all this without the questions, the options are in [install.md](install.md#skipping-the-questions-options).
 
-## The everyday flow
+## How you use it, basically
 
-1. **Record while you play.** Keep HoverAim Logger enabled in OTD, and run `hoveraim record` in a terminal while
-   you play, so failed and quit plays count too.
-2. **Tune.** After a session (or a few), run `hoveraim tune`. It prints three presets and writes a report you can
-   open in your browser.
-3. **Apply.** `hoveraim apply balanced` puts that preset into OpenTabletDriver for you, after a backup.
-4. **Look at the report.** `hoveraim report` and `hoveraim progress` show how you aim and how it changes over time.
+1. **Record while you play.** Keep HoverAim Logger on in OTD, and run `hoveraim record` in a terminal while you
+   play, so your failed and quit plays count too.
+2. **Tune.** After a session (or a few), run `hoveraim tune`. It shows you three presets and writes a report you
+   can open in your browser.
+3. **Apply.** `hoveraim apply balanced` puts that preset into OpenTabletDriver for you, and makes a backup first.
+4. **Check the report.** `hoveraim report` and `hoveraim progress` show how you aim and how that changes over
+   time.
 
-Keep the Logger on after applying a preset. Later tunes then learn from your new plays.
+Keep the Logger on after you apply a preset. That way the next tunes learn from your new plays too.
 
-Prefer not to type commands? Run `hoveraim` with nothing after it, or on Windows open **HoverAim** from the Start
-menu, and pick from [the numbered menu](#menu).
+Don't feel like typing commands? Just run `hoveraim` with nothing after it, or on Windows open **HoverAim** from
+the Start menu, and pick from [the numbered menu](#menu).
 
 ## The Logger
 
-HoverAim Logger is the second filter in the plugin. It passes your pen through untouched and writes what it saw to
-a log file. Nothing here moves your cursor.
+HoverAim Logger is the second filter in the plugin. It lets your pen through untouched and writes down what it
+saw in a log file. It doesn't move your cursor at all.
 
-- **What it records:** the raw position reports from your tablet, as OTD gets them. When HoverAim Filter is on and
-  its **Log filtered output** field is ticked, the filter's output goes into the same log, so hoveraim can compare
-  the two. Each log also notes your tablet and your OTD settings at the time.
-- **When:** only while osu! is running. Every 2 seconds it checks whether a process named `osu!` is running, by
-  name only; it never opens osu! or reads its memory. It stops writing about 10 seconds after osu! closes. A new
-  file starts whenever the pen has been away for 5 seconds or more.
-- **Where logs go:** `%LOCALAPPDATA%\HoverAim\logs` on Windows, `~/.local/share/hoveraim/logs` on Linux (or
+- **What it records:** the raw position reports from your tablet, exactly as OTD gets them. If HoverAim Filter is
+  on and its **Log filtered output** box is ticked, the filter's output goes in the same log too, so hoveraim can
+  compare the two. Each log also saves your tablet and your OTD settings at that time.
+- **When:** only while osu! is open. Every 2 seconds it checks if a program called `osu!` is running, just by the
+  name. It never opens osu! or reads its memory. It stops writing about 10 seconds after osu! closes. And a new file
+  starts every time the pen was away for 5 seconds or more.
+- **Where the logs go:** `%LOCALAPPDATA%\HoverAim\logs` on Windows, `~/.local/share/hoveraim/logs` on Linux (or
   `$XDG_DATA_HOME/hoveraim/logs`). Each file is named after the time it started, like `2026-12-26_201502.haim`.
-  The format is described in [log-format.md](log-format.md).
-- **Cleanup:** when `tune`, `report` or `progress` checks a log and finds no play in it, it lists the log for
-  deletion. The Logger deletes those when it opens its first log after OTD starts, and each time it starts a new file. It also keeps at most
-  100 logs, deleting the oldest first. The file being written is never touched, and neither is the `logs/old/` folder.
-- **Disk use:** each log is about 2 MB, so 100 logs take roughly 200 MB. To keep more or fewer, set `"max_logs"`
+  If you want to know what's inside, see [log-format.md](log-format.md).
+- **Cleanup:** when `tune`, `report` or `progress` checks a log and finds no play in it, it marks that log to be
+  deleted. The Logger deletes those the first time it opens a log after OTD starts, and every time it starts a new
+  file. It also keeps 100 logs at most, deleting the oldest first. It never touches the file it's writing right
+  now, or the `logs/old/` folder.
+- **Disk space:** each log is about 3 MB, so 100 logs take around 300 MB. To keep more or fewer, set `"max_logs"`
   in `settings.json` in your HoverAim folder (the folder above `logs`). `hoveraim doctor` shows how much space your
-  logs use, and [`hoveraim clean`](#clean) frees space now.
+  logs take, and [`hoveraim clean`](#clean) frees space right now.
 
-Deleting a log doesn't remove its play from your progress history: once `progress` has measured a play, it stays.
-`tune` does lose it, because it needs the pen data. If you have more than 100 logs from before cleanup existed, run
-`hoveraim progress` once first so every play's results are kept, or move the logs you want to keep into
-`logs/old/`.
+Deleting a log doesn't remove its play from your progress history. Once `progress` measured a play, it stays
+there. `tune` does lose it though, because it needs the actual pen data. If you have more than 100 logs from before
+cleanup existed, run `hoveraim progress` once first so every play's results get saved, or move the logs you want to
+keep into `logs/old/`.
 
 ## Commands
 
@@ -66,33 +67,34 @@ Deleting a log doesn't remove its play from your progress history: once `progres
 Tests the filter on your logged plays and finds three presets:
 
 - **responsive:** the least lag.
-- **balanced:** in between. A good place to start.
+- **balanced:** in between. A good one to start with.
 - **stable:** the steadiest cursor.
 
-Each preset has a lag budget, and within it the steadiest setting wins. The budgets also keep the start of a jump
-from lagging more than 4, 7 or 10 ms, so jumps don't feel heavy to start. Run it after you've played a while with
-the Logger on; more plays give better presets.
+Each preset has a limit on how much lag it can add, and inside that limit the steadiest setting wins. The limits
+also make sure the start of a jump doesn't lag more than 4, 7 or 10 ms, so jumps don't feel heavy to start. Run it
+after you've played a while with the Logger on. The more plays, the better the presets.
 
-**How it decides Braking weight and Stream steadiness.** These two have to earn their place:
+**How it decides Braking weight and Stream steadiness.** These two have to prove they help you, otherwise they
+stay off:
 
-- Each preset is tuned twice, once with braking free and once with it locked at 0. Braking stays on only if it
-  brings your stop distance or your overshoot on jumps down by 2% or more.
-- Stream steadiness stays on only if it lowers your stream wobble by 2% or more (or if the preset would go over its
-  lag budget without it).
+- Each preset gets tuned twice, once with braking free and once with it locked at 0. Braking only stays on if it
+  makes your stop distance or your overshoot on jumps at least 2% better.
+- Stream steadiness only stays on if it makes your stream wobble at least 2% better (or if the preset would go over
+  its lag limit without it).
 
-The notes under the table say what happened, for example "Braking off: it improved landing by only 1.2% (needs
-2%)." or "Stream steadiness on: it lowered stream wobble 6.3%."
+The notes under the table tell you what happened, like "Braking off: it improved landing by only 1.2% (needs 2%)."
+or "Stream steadiness on: it lowered stream wobble 6.3%."
 
 Useful options:
 
 - `--no-braking` tunes with Braking weight locked at 0. Use it if you already know you don't want braking. It's
-  also faster, since each preset is searched once instead of twice.
+  also faster, since each preset gets searched once instead of twice.
 - `--no-stream-steadiness` tunes with Stream steadiness locked at 0.
 - `--preset NAME` tunes only that preset (`responsive`, `balanced` or `stable`). Repeat it for more than one. The
-  others keep their values from your earlier tunes.
-- `--threads N` sets how many worker processes to use: `full`, `half` (the default), `quarter`, or a number. They
-  run at low priority, so osu! comes first; use `quarter` if you play while it runs.
-- `--osu FOLDER` uses this osu! folder for one run (see [set-osu](#set-osu)).
+  other presets keep their values from your earlier tunes.
+- `--threads N` sets how many workers it uses: `full`, `half` (the default), `quarter`, or a number. They run at low
+  priority, so osu! comes first. Use `quarter` if you're playing while it runs.
+- `--osu FOLDER` uses this osu! folder for just this run (see [set-osu](#set-osu)).
 
 Examples:
 
@@ -102,44 +104,45 @@ hoveraim tune --preset balanced --no-braking
 hoveraim tune --threads quarter
 ```
 
-What you'll see: a progress line that redraws in place, like
-`balanced  ████████░░░░  62%  pass 2/3 · Shake smoothing  ~4:10 left`, and a `✓ balanced  3:42` line as each
-step ends. Then a table with the four slider values of each preset and what they measured on your plays (added
-lag, shake on circles, stream wobble, stop distance, overshoot), the notes, where the report was written, the time
-each step took, and a line like `To use one: hoveraim apply balanced (or responsive, stable)`. Each tune is saved,
-so [presets](#presets) can show it again. Ctrl+C stops it and saves nothing.
+What you'll see: a progress line that updates in place, like
+`balanced  ████████░░░░  62%  pass 2/3 · Shake smoothing  ~4:10 left`, and a `✓ balanced  3:42` line when each
+step finishes. Then a table with the four slider values of each preset and what they measured on your plays (added
+lag, shake on circles, stream wobble, stop distance, overshoot), the notes, where the report got saved, how long
+each step took, and a line like `To use one: hoveraim apply balanced (or responsive, stable)`. Every tune gets
+saved, so [presets](#presets) can show it again later. Ctrl+C stops it and nothing gets saved.
 
-If it finds no plays it can use, it says why on a `Why:` line (see the [FAQ](faq.md#no-synced-plays-yet)).
+If it can't find any plays to use, it tells you why on a `Why:` line (see the [FAQ](faq.md#no-synced-plays-yet)).
 
 ### apply
 
-Puts a tuned preset into OpenTabletDriver, so you don't have to type the values in. Only the four sliders change
-(Shake smoothing, Speed release, Braking weight, Stream steadiness), in every tablet profile that has HoverAim
-Filter. Prediction, Enable and every other setting stay as they are.
+Puts a tuned preset into OpenTabletDriver, so you don't have to type the values yourself. Only the four sliders
+change (Shake smoothing, Speed release, Braking weight, Stream steadiness), in every tablet profile that has
+HoverAim Filter. Prediction, Enable and all your other settings stay the same.
 
-HoverAim Filter has to be in your OTD profile first: in OTD's Filters tab, tick HoverAim Filter, press Save, then
-run apply. If it isn't, apply says so and changes nothing.
+HoverAim Filter needs to be in your OTD profile first. In OTD's Filters tab, tick HoverAim Filter, press Save, and
+then run apply. If it's not there, apply tells you and doesn't change anything.
 
 What happens, in order:
 
-1. **A backup.** OTD's `settings.json` is copied next to itself as
+1. **A backup.** OTD's `settings.json` gets copied right next to itself as
    `settings.hoveraim-backup-<date>_<time>.json`, in OTD's folder (`%LOCALAPPDATA%\OpenTabletDriver` on Windows,
-   `~/.config/OpenTabletDriver` on Linux). At most 10 HoverAim backups are kept. Your settings from before the
-   first apply are the last to go.
-2. **The new values are written** to `settings.json`, and apply prints them per tablet.
-3. **OTD starts using them.** First through OTD's console client, which hands the file to the running OTD without
-   a restart ("applied live"). If that doesn't work, it restarts OTD's background part instead: on Linux the systemd
-   user service when OTD runs as one, otherwise the OTD daemon; on Windows it asks the daemon to close, ends it if it
-   hasn't closed after 5 seconds, and starts it again (unless OTD's window already started a new one). If OTD isn't running, it uses the new values when it starts.
+   `~/.config/OpenTabletDriver` on Linux). It keeps 10 HoverAim backups at most. Your settings from before your
+   very first apply are the last ones to go.
+2. **The new values get written** to `settings.json`, and apply shows them for each tablet.
+3. **OTD starts using them.** First it tries OTD's console client, which hands the file to the running OTD without
+   a restart ("applied live"). If that doesn't work, it restarts OTD's background part instead. On Linux that's the
+   systemd user service if OTD runs as one, otherwise the OTD daemon. On Windows it asks the daemon to close, ends
+   it if it didn't close after 5 seconds, and starts it again (unless OTD's window already started a new one). If
+   OTD isn't running at all, it just uses the new values when it starts.
 
-If OTD's window is open, apply warns that the window still shows the old values. Close and reopen it before you
-press Save there, or Save would write the old values back.
+If OTD's window is open, apply warns you that the window still shows the old values. Close and reopen it before you
+press Save there, or Save writes the old values back.
 
 Useful options:
 
-- `--undo` steps back one apply: it puts back the settings from before the last apply. Run it again to step back
+- `--undo` goes back one apply. It puts back your settings from before the last apply. Run it again to go back
   further, one apply at a time.
-- `--fit FILE` takes the preset from one saved tune (a `.json` in the `fits` folder in your HoverAim folder)
+- `--fit FILE` takes the preset from one specific saved tune (a `.json` in the `fits` folder in your HoverAim folder)
   instead of the newest one.
 
 Examples:
@@ -160,22 +163,22 @@ OpenTabletDriver is using them now (applied live).
 Your old settings are kept in settings.hoveraim-backup-<date>_<time>.json. To step back: hoveraim apply --undo
 ```
 
-A tune made before tunes tested braking never checked whether braking helps you, so applying a preset from one
-sets Braking weight to 0 and says so. Run `hoveraim tune` again to find out.
+Tunes from before tune started testing braking never checked if braking actually helps you. So if you apply a
+preset from one of those, it sets Braking weight to 0 and tells you. Run `hoveraim tune` again to find out.
 
-If something fails after the new values are written, apply says where your old settings are and that
+If something breaks after the new values were written, apply tells you where your old settings are, and that
 `hoveraim apply --undo` puts them back.
 
 ### report
 
 Writes the HTML report of your plays again from your logs, without tuning. The preset cards in it come from your
-latest tunes. Use it after more plays to see how you aim now.
+latest tunes. Use it after more plays to see how you're aiming now.
 
-The report answers questions like: do you overshoot or fall short, where in the circle do you hit, do you drift
-sideways in streams, how close to the tablet do you hold the pen, and where does your hand go. A Details section
-lists plays left out and why.
+The report answers stuff like: do you overshoot or fall short, where in the circle do you hit, do you drift to the
+side in streams, how close to the tablet do you hold the pen, and where does your hand go. There's a Details
+section at the end listing the plays it left out and why.
 
-Useful options: `--out FILE` writes it somewhere else; `--threads` and `--osu` work as for tune.
+Useful options: `--out FILE` saves it somewhere else, and `--threads` and `--osu` work the same as for tune.
 
 Examples:
 
@@ -189,12 +192,12 @@ From the menu, it opens on its own.
 
 ### presets
 
-Shows your saved presets again, without tuning: the same table and notes `tune` printed, and the apply line. Each
-preset comes from the newest tune that has it, so after `tune --preset balanced` the other two still come from your
-earlier tune.
+Shows your saved presets again, without tuning. It's the same table and notes `tune` showed, plus the apply line.
+Each preset comes from the newest tune that has it, so after `tune --preset balanced` the other two still come from
+your earlier tune.
 
-Useful option: `--all` prints one line per saved tune, oldest first, with each preset's four values. Handy to see
-how your presets changed.
+Useful option: `--all` shows one line per saved tune, oldest first, with each preset's four values. Pretty handy to
+see how your presets changed over time.
 
 Examples:
 
@@ -206,10 +209,11 @@ hoveraim presets --all
 ### progress
 
 Writes `progress.html`, a report of how your raw hand and your results changed day by day: streams per day, jumps
-per day, results per day, maps you played more than once, and every play. It also reads the logs in `logs/old/`.
+per day, results per day, maps you played more than once, and every single play. It also reads the logs in
+`logs/old/`.
 
-Each play is measured once and remembered, so later runs are quick and a play stays in your history after its log
-is deleted.
+Each play gets measured once and then remembered, so later runs are quick, and a play stays in your history even
+after its log gets deleted.
 
 Example:
 
@@ -221,18 +225,18 @@ What you'll see: a line like `120 plays: 8 new, 112 from the cache (...). Progre
 
 ### record
 
-osu! only saves a replay when you finish a map, so plays you fail or quit would be missed. `hoveraim record` reads
-them from [tosu](https://github.com/tosuapp/tosu) while you play, so they count too. Keep it running in a terminal
-while you play; Ctrl+C stops it.
+osu! only saves a replay when you finish a map, so the plays you fail or quit would just be missed. `hoveraim
+record` grabs them from [tosu](https://github.com/tosuapp/tosu) while you play, so they count too. Keep it running
+in a terminal while you play. Ctrl+C stops it.
 
-It starts tosu if none is running, and stops it afterwards if it started it. A tosu that's already running, such as
-the one osu-winello starts with osu!, works too. It only reads what tosu publishes, and saves it as
-`plays/tosu-<date>.jsonl` in your HoverAim folder.
+It starts tosu if there's none running, and closes it afterwards if it was the one that started it. A tosu that's
+already running works too, like the one osu-winello starts with osu!. It only reads what tosu shares, and saves it
+as `plays/tosu-<date>.jsonl` in your HoverAim folder.
 
-Where tosu is looked for: `--tosu FILE` first, then the `HOVERAIM_TOSU` variable, then `tosu` on PATH, then
+Where it looks for tosu: `--tosu FILE` first, then the `HOVERAIM_TOSU` variable, then `tosu` on your PATH, then
 `/opt/tosu/tosu` (Linux) or `%LOCALAPPDATA%\tosu\tosu.exe` (Windows).
 
-Useful option: `--no-tosu` never starts tosu; it only records, and waits for a tosu you start yourself.
+Useful option: `--no-tosu` never starts tosu. It only records, and waits for a tosu you start yourself.
 
 Examples:
 
@@ -242,16 +246,16 @@ hoveraim record --no-tosu
 ```
 
 What you'll see: `starting tosu (...)` if it started one, `connected to ws://127.0.0.1:24050/websocket/v2`, and
-`recording to <folder> (Ctrl+C to stop)`. To record without a terminal open on Linux, see the
+`recording to <folder> (Ctrl+C to stop)`. To record without keeping a terminal open on Linux, check the
 [FAQ](faq.md#recording-without-a-terminal-open-linux).
 
 ### doctor
 
-Checks your setup and tells you what to fix. Run it after installing, and whenever something doesn't work.
+Checks your setup and tells you what to fix. Run it after installing, and any time something doesn't work.
 
-It checks: OTD's settings file, that the plugin is installed, that HoverAim Logger and HoverAim Filter are enabled,
-your osu! folder and the resolution osu! runs at, that the simulator tune uses can start, your logs and how much
-space they take, and tosu.
+It checks: OTD's settings file, that the plugin is installed, that HoverAim Logger and HoverAim Filter are on, your
+osu! folder and the resolution osu! runs at, that the simulator tune uses can start, your logs and how much space
+they take, and tosu.
 
 Example:
 
@@ -259,13 +263,14 @@ Example:
 hoveraim doctor
 ```
 
-What you'll see: one line per check. ✓ is fine, ! is a warning, and ✗ comes with what to do.
+What you'll see: one line per check. ✓ means it's fine, ! is a warning, and ✗ comes with what you need to do.
 
 ### set-osu
 
-Remembers your osu! folder, the one with `osu!.db` in it. hoveraim usually finds it on its own (in
-`%LOCALAPPDATA%\osu!` and the registry on Windows, and in common Wine, Lutris and Bottles folders on Linux). Use
-this when it can't, or when it picks the wrong one. With no folder given, a window opens to pick it.
+Remembers your osu! folder, the one with `osu!.db` in it. Usually hoveraim finds it by itself (in
+`%LOCALAPPDATA%\osu!` and the registry on Windows, and in the usual Wine, Lutris and Bottles folders on Linux). Use
+this when it can't find it, or when it picks the wrong one. If you don't give it a folder, a window opens so you can
+pick it.
 
 Examples:
 
@@ -274,21 +279,21 @@ hoveraim set-osu
 hoveraim set-osu "/path/to/osu!"
 ```
 
-To use another folder for one run only, pass `--osu "<folder>"` to tune, report or progress.
+To use another folder for just one run, pass `--osu "<folder>"` to tune, report or progress.
 
 ### clean
 
-Deletes logs to free space, after showing how many files and MB and asking. By default only unused logs: the ones
-`tune`, `report` or `progress` checked and found no play in. The Logger deletes those on its own too; this does it
-now.
+Deletes logs to free up space. It shows you how many files and how many MB first, and asks. By default it only
+deletes unused logs, the ones `tune`, `report` or `progress` checked and found no play in. The Logger deletes those
+on its own too, this just does it right now.
 
 Useful options:
 
-- `--all` deletes every log in the logs folder, not only unused ones. The plays in them leave tune and report;
-  progress keeps the ones it has already measured. `logs/old/` isn't touched.
+- `--all` deletes every log in the logs folder, not just the unused ones. The plays in them are gone from tune and
+  report, but progress keeps the ones it already measured. `logs/old/` doesn't get touched.
 - `--yes` doesn't ask first (for scripts).
 
-The log OTD may still be writing is always skipped.
+It always skips the log OTD might still be writing.
 
 Examples:
 
@@ -299,11 +304,11 @@ hoveraim clean --all
 
 ### menu
 
-The numbered menu: what you get by double-clicking hoveraim, opening **HoverAim** from the Windows Start menu, or
-running `hoveraim` with nothing after it.
+The numbered menu. It's what you get when you double-click hoveraim, open **HoverAim** from the Windows Start menu,
+or run `hoveraim` with nothing after it.
 
-On top it shows when you last tuned (and which preset is applied), how many logs you have and how much of them no
-tune has checked yet, and whether OpenTabletDriver is running. Below are the commands, in the same groups as
+At the top it shows when you last tuned (and which preset is applied), how many logs you have and how many of them
+no tune checked yet, and if OpenTabletDriver is running. Under that are the commands, in the same groups as
 `hoveraim -h`. Type a number and press Enter:
 
 ```
@@ -323,14 +328,14 @@ Setup
   q  Quit
 ```
 
-Each choice runs the same command as typing it, with the default options. After a tune it asks whether to apply a
-preset now (`[b]alanced / [r]esponsive / [s]table / [n]o`). Reports open in your browser on their own. An error or
-Ctrl+C never closes the window: press Enter and the menu comes back.
+Each option runs the same command as typing it, with the default options. After a tune it asks if you want to apply
+a preset right away (`[b]alanced / [r]esponsive / [s]table / [n]o`). Reports open in your browser by themselves. An
+error or Ctrl+C never closes the window, just press Enter and the menu comes back.
 
 ### completion
 
-Prints a tab-completion script for `bash`, `zsh`, `fish` or `powershell`. On Linux the installer already sets it
-up for fish and bash. See [tab completion](install.md#tab-completion) for zsh and PowerShell.
+Prints a tab completion script for `bash`, `zsh`, `fish` or `powershell`. On Linux the installer already sets it up
+for fish and bash. For zsh and PowerShell, see [tab completion](install.md#tab-completion).
 
 Examples:
 
