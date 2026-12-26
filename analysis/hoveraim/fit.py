@@ -837,11 +837,9 @@ class Evaluator:
         if not plist:
             return []
         if self._baseline is None:  # smoothing off: what lag and steadiness are measured against (all plays)
-            prev = self.progress.current
-            self.progress.phase("baseline", plays=len(self.plays))
+            self.progress.push("baseline", plays=len(self.plays))  # inside the current phase, then back to it
             self._baseline = self._run([dict(plist[0], **PASSTHROUGH)])[0]
-            if prev is not None:
-                self.progress.phase(prev)
+            self.progress.pop()
         sub = None if plays is None else frozenset(int(i) for i in plays)
         order = [i for i in self._order if sub is None or i in sub]
         base = [self._baseline[i] for i in order]
@@ -1285,6 +1283,7 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
         # starts from the best of base, the lightest setting and the tighter presets' final settings.
         for name, budget in sorted(((n, PRESETS[n]) for n in names), key=lambda kv: kv[1]):
             progress.phase(name, plays=n_search)
+            progress.plan(sum(passes * sum(lo != hi for lo, hi in search.values()) for search in variants))
             sb = tuple(b / scale[k] for k, b in zip(LAG_KEYS, budget))
             tighter = [p for p, _ in final.values() if p is not None]
             found, tops, extra = [], [], []

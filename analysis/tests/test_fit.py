@@ -661,3 +661,24 @@ def test_looser_preset_never_shakier():
     for tight, loose in zip(order, order[1:]):
         b = PRESETS[loose]
         assert objective(res[loose][1], b) <= objective(res[tight][1], b)
+
+
+@pytest.mark.parametrize("kw", [{}, {"no_braking": True}, {"no_stream": True}])
+def test_each_preset_plans_the_steps_it_runs(kw):
+    from hoveraim.progress_line import Progress
+
+    class Spy(Progress):
+        def __init__(self):
+            super().__init__(out=None)
+            self.planned, self.steps = {}, {}
+
+        def plan(self, n):
+            self.planned[self.current] = n
+            super().plan(n)
+
+        def step(self, text):
+            self.steps[self.current] = self.steps.get(self.current, 0) + 1
+            super().step(text)
+    spy = Spy()
+    fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(), sample_above=10**9, progress=spy, **kw)
+    assert spy.planned == spy.steps and set(spy.planned) == set(PRESETS)
