@@ -42,25 +42,23 @@ param(
     $S = @{}
 
     # hoveraim-setup.bat (kept in the data folder; the manual zip's install.bat is the same file). CRLF, ASCII.
-    # The whole body is one parenthesised block, which cmd reads before running it. When the kept copy uninstalls
-    # everything, the script leaves this .bat alone (HOVERAIM_FROM_BAT names it) and the .bat deletes itself on its
-    # last line: (goto) leaves the batch file first, so cmd never goes back to read a file that's gone.
+    # Plain lines, no parenthesised block (an exit /b inside one can lose its exit code). When the kept copy
+    # uninstalls everything, the script leaves this .bat alone (HOVERAIM_FROM_BAT names it) and the .bat deletes
+    # itself on its last line: (goto) leaves the batch file first, so cmd never goes back to read a file that's gone.
     $batText = (@(
         '@echo off',
         'rem HoverAim installer for Windows: runs hoveraim-setup.ps1 next to it, for this one run without the',
         'rem PowerShell execution policy. Double-click it, or run it with options, e.g.:  hoveraim-setup.bat -Uninstall tool',
         'setlocal',
         'set "HOVERAIM_FROM_BAT=%~f0"',
-        '(',
-        '  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0hoveraim-setup.ps1" %*',
-        '  if errorlevel 1 (',
-        '    if not defined HOVERAIM_NO_PAUSE pause',
-        '    exit /b 1',
-        '  )',
-        '  if not defined HOVERAIM_NO_PAUSE pause',
-        '  if not exist "%~dp0hoveraim-setup.ps1" ((goto) 2>nul & del "%~f0" & cd /d "%TEMP%" & rd "%~dp0" 2>nul & (call ))',
-        '  exit /b 0',
-        ')'
+        'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0hoveraim-setup.ps1" %*',
+        'if errorlevel 1 goto failed',
+        'if not defined HOVERAIM_NO_PAUSE pause',
+        'if not exist "%~dp0hoveraim-setup.ps1" ((goto) 2>nul & del "%~f0" & cd /d "%TEMP%" & rd "%~dp0" 2>nul & (call ))',
+        'exit /b 0',
+        ':failed',
+        'if not defined HOVERAIM_NO_PAUSE pause',
+        'exit /b 1'
     ) -join "`r`n") + "`r`n"
 
     function Say([string]$text) { Write-Host $text }
