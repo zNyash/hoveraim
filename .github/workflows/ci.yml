@@ -81,7 +81,7 @@ jobs:
           setsid -w sh "$v1/hoveraim-setup.sh" --update </dev/null
           check 'plugin updated' '[ "$(cat "$plug/hoveraim-version.txt")" = 0.0.1 ]'
           check 'tool updated' '[ "$(hoveraim --version)" = "hoveraim 0.0.1" ]'
-          check 'one plugin file' '[ "$(ls "$plug" | wc -l)" -eq 2 ]'
+          check 'one plugin file' '[ "$(ls "$plug" | wc -l)" -eq 3 ]'   # HoverAim.dll, hoveraim-version.txt, metadata.json
           mkdir -p "$data/logs" && echo x > "$data/logs/a.haim"
           # the kept copy, offline, answering: Uninstall, the tool only, keep the data
           printf '3\n1\nn\n' > "$RUNNER_TEMP/answers"
@@ -137,7 +137,7 @@ jobs:
           Check ((Get-Content -LiteralPath (Join-Path $plug 'hoveraim-version.txt')) -eq '0.0.1') 'plugin updated'
           Check (Test-Path -LiteralPath $exe) 'tool kept on update'
           Check ((PathCount) -eq 1) 'still one PATH entry'
-          Check (@(Get-ChildItem -LiteralPath $plug).Count -eq 2) 'one plugin file'
+          Check (@(Get-ChildItem -LiteralPath $plug).Count -eq 3) 'one plugin file'   # HoverAim.dll, hoveraim-version.txt, metadata.json
           New-Item -ItemType Directory -Force -Path (Join-Path $app 'logs') | Out-Null
           Set-Content -LiteralPath (Join-Path $app 'logs\a.haim') -Value 'x'
           # the kept copy, offline, answering: Uninstall, the tool only, keep the data
