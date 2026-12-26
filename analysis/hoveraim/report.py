@@ -221,7 +221,7 @@ def _timings_table(timings: list[dict] | None) -> str:
             f"<td><strong>{total:.1f}</strong></td><td></td><td></td></tr></tbody></table></div>")
 
 
-def _preset_card(name: str, params: dict | None, metrics: dict) -> str:
+def _preset_card(name: str, params: dict | None, metrics: dict, notes: list[str] | None = None) -> str:
     note = PRESET_NOTE.get(name, "")
     head = (f'<div class="preset-head"><h3>{html.escape(name.capitalize())}</h3>'
             f'<span class="preset-note">{html.escape(note)}</span></div>')
@@ -230,13 +230,17 @@ def _preset_card(name: str, params: dict | None, metrics: dict) -> str:
     sliders = "".join(f'<div class="slider"><dt>{html.escape(label)}</dt><dd>{_short(params.get(k))}</dd></div>'
                       for k, label in SLIDERS)
     lags = " · ".join(f"{label} {_short(metrics.get(k), 1)} ms" for k, label in LAG_KEYS if metrics.get(k) is not None)
+    why = "".join(f"<li>{html.escape(n)}</li>" for n in notes or [])
+    why = f'<ul class="preset-notes">{why}</ul>' if why else ""
     return (f'<article class="preset">{head}<dl class="sliders">{sliders}</dl>'
-            f'<p class="preset-lag"><span>Added lag</span> {html.escape(lags) or "–"}</p></article>')
+            f'<p class="preset-lag"><span>Added lag</span> {html.escape(lags) or "–"}</p>{why}</article>')
 
 
-def presets_section(base: dict, presets: dict, timings: list[dict] | None = None) -> str:
-    """Three preset cards: slider values to type into OTD and their added lag; the full simulated numbers and the
-    time per phase sit in a "More numbers" disclosure."""
+def presets_section(base: dict, presets: dict, timings: list[dict] | None = None,
+                    notes: dict[str, list[str]] | None = None) -> str:
+    """Preset cards: slider values to put into OTD, their added lag and their notes (why braking or stream
+    steadiness is off); the full simulated numbers and the time per phase sit in a "More numbers" disclosure."""
+    notes = notes or {}
     names = list(presets)
     head = "".join(f"<th>{html.escape(n)}<br><small>{html.escape(PRESET_NOTE.get(n, ''))}</small></th>" for n in names)
 
@@ -252,9 +256,10 @@ def presets_section(base: dict, presets: dict, timings: list[dict] | None = None
 
     sl = "".join(row(label, k, "p") for k, label in SLIDERS)
     mt = "".join(row(label, k, "m") for k, label in METRICS)
-    cards = "".join(_preset_card(n, *presets[n]) for n in names)
+    cards = "".join(_preset_card(n, *presets[n], notes.get(n)) for n in names)
     return f"""<h2 id="presets-h">Which settings should you type into OTD?</h2>
-<p class="answer">Pick one preset and type these into OTD: HoverAim Filter.</p>
+<p class="answer">Pick one preset and type these into OTD: HoverAim Filter (or let hoveraim do it:
+<code>hoveraim apply balanced</code>).</p>
 <p class="intro">A preset is a set of filter slider values fitted to your own plays. Each one is the steadiest
 setting whose added lag stays within its budget (lag on fast moves, slow moves, jump ends and jump starts).
 Steadiest means the least stream wobble, shake on circles and stop distance, each counted against what it is with

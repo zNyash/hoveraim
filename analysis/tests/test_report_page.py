@@ -99,3 +99,11 @@ def test_pyinstaller_spec_lists_report_assets():
 def test_progress_still_has_its_css_and_png():
     from hoveraim.report import CSS, _png  # noqa: F401
     assert "body" in CSS
+
+
+def test_preset_cards_show_their_notes():
+    from test_cli import _presets
+    notes = {"balanced": ["Braking off: it improved landing by only 0.1% (needs 2%)."], "stable": ["<b>x</b>"]}
+    html = presets_section({}, _presets(), notes=notes)
+    assert "Braking off: it improved landing by only 0.1% (needs 2%)." in html
+    assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html

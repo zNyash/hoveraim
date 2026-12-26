@@ -176,6 +176,7 @@ td.num, th.num { text-align: right; }
 .slider dd { margin: 0; font-size: 1.5rem; line-height: 1.17; font-weight: 700; user-select: all; }
 .preset-lag { color: var(--text-muted); font-size: 0.75rem; line-height: 1.5; }
 .preset-lag span { color: var(--text); font-weight: 500; }
+.preset-notes { margin: 8px 0 0; padding-left: 1.1em; color: var(--text-muted); font-size: 0.75rem; line-height: 1.5; }
 
 /* Details */
 .details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; list-style: none; width: auto; }

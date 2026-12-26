@@ -1,7 +1,12 @@
-"""hoveraim command line."""
+"""hoveraim command line.
+
+One table (COMMANDS) drives the grouped help, the typo hints and the shell completion. Old names (ALIASES) still
+work but are not listed anywhere.
+"""
 from __future__ import annotations
 
 import argparse
+import difflib
 import sys
 from pathlib import Path
 
@@ -14,6 +19,24 @@ DEFAULT_REPORT = DATA / "report.html"
 DEFAULT_PROGRESS = DATA / "progress.html"
 DEFAULT_CACHE = DATA / "cache" / "plays"
 OSU_HELP = "your osu! folder, the one with osu!.db in it (default: found on its own)"
+PRESET_NAMES = ("responsive", "balanced", "stable")  # fit.PRESETS' names, without importing numpy for -h
+SHELLS = ("bash", "zsh", "fish", "powershell")
+
+# (group, command, one-line help), in the order help, the menu and completion show them
+COMMANDS: list[tuple[str, str, str]] = [
+    ("Tune and see", "tune", "Tune the filter to your plays: three presets, saved and shown in the report"),
+    ("Tune and see", "apply", "Put a tuned preset into OpenTabletDriver (with a backup; --undo steps back)"),
+    ("Tune and see", "report", "Write the HTML report of your plays (keeps the latest tune's presets)"),
+    ("Tune and see", "presets", "Show the saved presets again, without tuning"),
+    ("Tune and see", "progress", "Write a report of how your aim and results changed over time"),
+    ("Record", "record", "Record play state from tosu while you play, so failed plays count too"),
+    ("Setup", "doctor", "Check your setup: OTD, the plugin, osu!, the simulator, logs, tosu"),
+    ("Setup", "set-osu", "Remember your osu! folder"),
+    ("Setup", "clean", "Delete logs with no play in them (every log with --all), after asking"),
+    ("Setup", "menu", "The numbered menu (what double-clicking hoveraim shows)"),
+    ("Setup", "completion", "Print a tab-completion script for bash, zsh, fish or PowerShell"),
+]
+ALIASES = {"fit": "tune", "analyze": "report"}  # old names: they work, they are not listed
 
 
 class Threads(int):
@@ -38,54 +61,138 @@ THREADS_HELP = ("worker processes: full, half or quarter of your CPU threads, or
                 "They run at low priority, so osu! and the rest of the PC come first")
 
 
+class _Help(argparse.RawDescriptionHelpFormatter):
+    """Keeps the examples as written and adds "(default: …)" to options whose help doesn't say it already."""
+
+    def _get_help_string(self, action):
+        h = action.help or ""
+        if "default" in h.lower() or not action.option_strings:
+            return h
+        d = action.default
+        if d is None or d is False or d is argparse.SUPPRESS or d == []:
+            return h
+        return h + " (default: %(default)s)"
+
+
+def _command_list() -> str:
+    w = max(len(n) for _, n, _ in COMMANDS) + 2
+    out, group = [], None
+    for g, name, text in COMMANDS:
+        if g != group:
+            out.append(("\n" if group else "") + f"{g}:")
+            group = g
+        out.append(f"  {name.ljust(w)}{text}")
+    return "\n".join(out)
+
+
+TOP_EPILOG = ('Run "hoveraim COMMAND -h" for a command\'s options and examples. With no command, hoveraim shows '
+              "the numbered menu.")
+
+
+def _examples(*lines: str) -> str:
+    return "Examples:\n" + "\n".join(f"  {ln}" for ln in lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line (help, completion and tests use it). Each command also answers to its old name."""
+    ap = argparse.ArgumentParser(
+        prog="hoveraim", usage="hoveraim [-h] [--version] COMMAND [options]", formatter_class=_Help,
+        description="Tune the HoverAim filter for OpenTabletDriver to your own osu! plays.\n\n" + _command_list(),
+        epilog=TOP_EPILOG)
+    ap.add_argument("--version", action="version", version=f"hoveraim {__version__}", help="show the version")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND", help=argparse.SUPPRESS)
+    olds = {new: [old] for old, new in ALIASES.items()}
+    helps = {name: text for _, name, text in COMMANDS}
+
+    def cmd(name: str, *examples: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, aliases=olds.get(name, []), prog=f"hoveraim {name}", help=helps[name],
+                              description=helps[name] + ".",
+                              epilog=_examples(*examples), formatter_class=_Help)
+
+    def plays_options(p, out_default, out_help):
+        p.add_argument("--osu", type=Path, default=None, metavar="FOLDER", help=OSU_HELP)
+        p.add_argument("--logs", type=Path, default=DEFAULT_LOGS, metavar="FOLDER", help="the HoverAim pen logs folder")
+        p.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, metavar="FOLDER",
+                       help="tosu recordings (hoveraim record)")
+        p.add_argument("--out", type=Path, default=out_default, metavar="FILE", help=out_help)
+        p.add_argument("--threads", type=_threads, default="half", metavar="N", help=THREADS_HELP)
+
+    fits_help = f"where every tune is saved (default: {DATA / 'fits'})"
+    t = cmd("tune", "hoveraim tune", "hoveraim tune --preset balanced --no-braking")
+    plays_options(t, DEFAULT_REPORT, "the HTML report to write")
+    t.add_argument("--sim", type=Path, default=None, metavar="FILE", help="the HoverAim.Sim program (default: found on its own)")
+    t.add_argument("--fits-dir", type=Path, default=None, metavar="FOLDER", help=fits_help)
+    t.add_argument("--no-braking", action="store_true",
+                   help="tune with Braking weight locked at 0 (one search per preset instead of two)")
+    t.add_argument("--no-stream-steadiness", dest="no_stream", action="store_true",
+                   help="tune with Stream steadiness locked at 0")
+    t.add_argument("--preset", action="append", choices=PRESET_NAMES, default=None, metavar="NAME",
+                   help="tune only this preset: responsive, balanced or stable (repeat for more; default: all three)")
+
+    a = cmd("apply", "hoveraim apply balanced", "hoveraim apply --undo")
+    a.add_argument("preset", nargs="?", choices=PRESET_NAMES, default=None, metavar="PRESET",
+                   help="responsive, balanced or stable, from the newest tune that has it")
+    a.add_argument("--undo", action="store_true", help="put back OTD's settings from before the last apply")
+    a.add_argument("--fit", dest="fit_file", type=Path, default=None, metavar="FILE",
+                   help="take the preset from this saved tune (a .json in the tunes folder) instead")
+    a.add_argument("--fits-dir", type=Path, default=None, metavar="FOLDER", help=fits_help)
+    a.add_argument("--otd-settings", type=Path, default=None, metavar="FILE",
+                   help=f"OpenTabletDriver's settings.json (default: {paths.otd_settings()})")
+
+    r = cmd("report", "hoveraim report", "hoveraim report --out ~/report.html")
+    plays_options(r, DEFAULT_REPORT, "the HTML report to write")
+    r.add_argument("--fits-dir", type=Path, default=None, metavar="FOLDER", help=f"saved tunes, for the preset cards (default: {DATA / 'fits'})")
+
+    ps = cmd("presets", "hoveraim presets", "hoveraim presets --all")
+    ps.add_argument("--all", action="store_true", help="one line per saved tune, oldest first")
+    ps.add_argument("--fits-dir", type=Path, default=None, metavar="FOLDER", help=fits_help)
+
+    pg = cmd("progress", "hoveraim progress")
+    plays_options(pg, DEFAULT_PROGRESS, "the HTML progress report to write")
+    pg.add_argument("--cache", type=Path, default=DEFAULT_CACHE, metavar="FOLDER",
+                    help="per-play measures, so each play is measured once")
+
+    rec = cmd("record", "hoveraim record", "hoveraim record --no-tosu")
+    rec.add_argument("--url", default=None, help="tosu websocket (default: ws://127.0.0.1:24050/websocket/v2)")
+    rec.add_argument("--out", type=Path, default=None, metavar="FOLDER", help="folder for tosu-YYYY-MM-DD.jsonl")
+    rec.add_argument("--tosu", type=Path, default=None, metavar="FILE",
+                     help=f"tosu executable (default: $HOVERAIM_TOSU, then tosu on PATH, then {paths.default_tosu()})")
+    rec.add_argument("--no-tosu", action="store_true", help="never start tosu; only record (wait for it if it's down)")
+
+    cmd("doctor", "hoveraim doctor")
+    so = cmd("set-osu", "hoveraim set-osu", 'hoveraim set-osu "/path/to/osu!"')
+    so.add_argument("path", nargs="?", type=Path, default=None, metavar="FOLDER",
+                    help="your osu! folder, the one with osu!.db in it (with none given, a window opens to pick it)")
+    cl = cmd("clean", "hoveraim clean", "hoveraim clean --all")
+    cl.add_argument("--all", action="store_true", help="delete every log in the logs folder, not only unused ones")
+    cl.add_argument("--yes", action="store_true", help="don't ask first (for scripts)")
+    cl.add_argument("--logs", type=Path, default=DEFAULT_LOGS, metavar="FOLDER", help="the HoverAim pen logs folder")
+    cmd("menu", "hoveraim menu")
+    co = cmd("completion", "hoveraim completion fish > ~/.config/fish/completions/hoveraim.fish",
+             'eval "$(hoveraim completion zsh)"   # in ~/.zshrc')
+    co.add_argument("shell", choices=SHELLS, metavar="SHELL", help="bash, zsh, fish or powershell")
+    return ap
+
+
+def _unknown_command(word: str) -> int:
+    names = [n for _, n, _ in COMMANDS] + list(ALIASES)
+    close = difflib.get_close_matches(word, names, n=1, cutoff=0.6)
+    hint = f" Did you mean '{ALIASES.get(close[0], close[0])}'?" if close else ""
+    print(f"hoveraim: unknown command '{word}'.{hint}\n", file=sys.stderr)
+    print("usage: hoveraim [-h] [--version] COMMAND [options]\n\n" + _command_list(), file=sys.stderr)
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if not argv and sys.stdin is not None and sys.stdin.isatty():
         from . import menu  # started with nothing to do, e.g. double-clicked: show the numbered menu
         return menu.run_menu()
-    ap = argparse.ArgumentParser(prog="hoveraim")
-    ap.add_argument("--version", action="version", version=f"hoveraim {__version__}")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("menu", help="the numbered menu (what you get when you double-click hoveraim)")
-    sub.add_parser("doctor", help="check your setup: OTD, the plugin, osu!, the simulator, logs, tosu")
-    so = sub.add_parser("set-osu", help="remember your osu! folder (with no folder given, a window opens to pick it)")
-    so.add_argument("path", nargs="?", type=Path, default=None, help="your osu! folder, the one with osu!.db in it")
-    a = sub.add_parser("analyze", help="sync logs to replays and write the HTML report")
-    a.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
-    a.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
-    a.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
-    a.add_argument("--out", type=Path, default=DEFAULT_REPORT)
-    a.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
-    f = sub.add_parser("fit", help="analyze, then find three presets to type into OTD")
-    f.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
-    f.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
-    f.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
-    f.add_argument("--out", type=Path, default=DEFAULT_REPORT)
-    f.add_argument("--sim", type=Path, default=None)
-    f.add_argument("--fits-dir", type=Path, default=None, help=f"where every fit is saved (default {DATA / 'fits'})")
-    f.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
-    ps = sub.add_parser("presets", help="show the latest fit's presets again, without fitting")
-    ps.add_argument("--all", action="store_true", help="one line per saved fit, oldest first")
-    ps.add_argument("--fits-dir", type=Path, default=None, help=f"where fits are saved (default {DATA / 'fits'})")
-    pg = sub.add_parser("progress", help="write a report of how your aim and results changed over time")
-    pg.add_argument("--osu", type=Path, default=None, help=OSU_HELP)
-    pg.add_argument("--logs", type=Path, default=DEFAULT_LOGS, help="pen logs; its old/ folder is read too")
-    pg.add_argument("--plays", type=Path, default=DEFAULT_PLAYS, help="tosu recordings (hoveraim record)")
-    pg.add_argument("--out", type=Path, default=DEFAULT_PROGRESS)
-    pg.add_argument("--cache", type=Path, default=DEFAULT_CACHE, help="per-play measures, so each play is measured once")
-    pg.add_argument("--threads", type=_threads, default="half", help=THREADS_HELP)
-    rec = sub.add_parser("record", help="start tosu if it isn't running, then record play state so failed plays count too")
-    rec.add_argument("--url", default=None, help="tosu websocket (default ws://127.0.0.1:24050/websocket/v2)")
-    rec.add_argument("--out", type=Path, default=None, help="folder for tosu-YYYY-MM-DD.jsonl")
-    rec.add_argument("--tosu", type=Path, default=None,
-                     help=f"tosu executable (default: $HOVERAIM_TOSU, then tosu on PATH, then {paths.default_tosu()})")
-    rec.add_argument("--no-tosu", action="store_true", help="never start tosu; only record (wait for it if it's down)")
-    cl = sub.add_parser("clean", help="delete logs with no play in them (or every log with --all), after asking")
-    cl.add_argument("--all", action="store_true", help="delete every log in the logs folder, not only unused ones")
-    cl.add_argument("--yes", action="store_true", help="don't ask first (for scripts)")
-    cl.add_argument("--logs", type=Path, default=DEFAULT_LOGS)
-    args = ap.parse_args(argv)
+    if argv and not argv[0].startswith("-") and argv[0] not in {n for _, n, _ in COMMANDS} | set(ALIASES):
+        return _unknown_command(argv[0])
+    args = build_parser().parse_args(argv)
+    args.cmd = ALIASES.get(args.cmd, args.cmd)
     if args.cmd == "menu":
         from . import menu
         return menu.run_menu()
@@ -97,50 +204,47 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "clean":
         from .logclean import run_clean
         return run_clean(args.logs, all_logs=args.all, yes=args.yes)
-    if args.cmd in ("analyze", "fit", "progress"):
-        cands = None
-        if args.osu is not None:
-            given = args.osu
-            args.osu = paths.osu_dir_from_choice(given)
-            if args.osu is None:
-                # repr: a stray backslash or quote from the shell (--osu ~/osu\!) shows up as typed
-                print(f"No osu!.db in the --osu folder {str(given)!r}: that isn't your osu! folder (the one with "
-                      "osu!.exe, Songs and Replays in it).")
-                cands = []
-        else:
-            cands = paths.osu_candidates()
-            args.osu, _ = paths.locate_osu(None, candidates=cands)
-        if args.osu is None and _interactive():
-            from . import picker
-            args.osu = picker.ask_osu_dir()
-        if args.osu is None:
-            print(paths.osu_not_found_message(cands) if cands else
-                  'Pass your osu! folder with --osu, for example: --osu "/path/to/osu!" (or run hoveraim set-osu)')
-            return 1
-
-    if args.cmd == "analyze":
-        from .report import write_report
-        if args.threads.note:
-            print(f"--threads {args.threads.note}.")
-        res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
-        _mark_unused(args.logs, res)
-        out = write_report(res, args.out)
-        if not res.good_plays:
-            from .analyze import explain_no_plays
-            print(explain_no_plays(res))
-        print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
-              f"{len(res.skipped)} skipped. Report: {out}")
-    elif args.cmd == "record":
+    if args.cmd == "completion":
+        from .completion import script
+        sys.stdout.write(script(args.shell, build_parser()))
+        return 0
+    if args.cmd == "apply":
+        if not args.undo and args.preset is None:
+            print("Name a preset: hoveraim apply balanced (or responsive, stable). To step back: hoveraim apply --undo")
+            return 2
+        return apply_preset(args.preset, undo=args.undo, fit_file=args.fit_file, settings=args.otd_settings,
+                            fits_dir=args.fits_dir)
+    if args.cmd == "presets":
+        return _presets(args)
+    if args.cmd == "record":
         from . import recorder
         return recorder.run_record(args.url or recorder.DEFAULT_URL, args.out or recorder.DEFAULT_DIR,
                                    launch=not args.no_tosu, tosu=args.tosu)
-    elif args.cmd == "fit":
-        return _fit(args)
-    elif args.cmd == "presets":
-        return _presets(args)
-    elif args.cmd == "progress":
-        return _progress(args)
-    return 0
+    # report, tune and progress read your plays: find the osu! folder first
+    cands = None
+    if args.osu is not None:
+        given = args.osu
+        args.osu = paths.osu_dir_from_choice(given)
+        if args.osu is None:
+            # repr: a stray backslash or quote from the shell (--osu ~/osu\!) shows up as typed
+            print(f"No osu!.db in the --osu folder {str(given)!r}: that isn't your osu! folder (the one with "
+                  "osu!.exe, Songs and Replays in it).")
+            cands = []
+    else:
+        cands = paths.osu_candidates()
+        args.osu, _ = paths.locate_osu(None, candidates=cands)
+    if args.osu is None and _interactive():
+        from . import picker
+        args.osu = picker.ask_osu_dir()
+    if args.osu is None:
+        print(paths.osu_not_found_message(cands) if cands else
+              'Pass your osu! folder with --osu, for example: --osu "/path/to/osu!" (or run hoveraim set-osu)')
+        return 1
+    if args.cmd == "report":
+        return _report(args)
+    if args.cmd == "tune":
+        return _tune(args)
+    return _progress(args)
 
 
 def _mark_unused(logs_dir: Path, res) -> None:
@@ -228,24 +332,6 @@ def _preset_values(params: dict | None) -> str:
                     for k, _, fmt in PRESET_ROWS)
 
 
-def _presets(args) -> int:
-    from .history import DEFAULT_FITS, as_presets, load_fits, play_entries, when_label
-
-    fits = load_fits(args.fits_dir or DEFAULT_FITS)
-    if not fits:
-        print("No fits yet: run hoveraim fit first.")
-        return 0
-    if args.all:
-        for f in fits:
-            cells = "  ".join(f"{name} {_preset_values(p)}" for name, (p, _) in as_presets(f).items())
-            print(f"{when_label(f)}  {len(play_entries(f))} plays  {cells}")
-        return 0
-    f = fits[-1]
-    print(f"Fit from {when_label(f)} on {len(play_entries(f))} plays:\n")
-    print(format_presets(as_presets(f)))
-    return 0
-
-
 def _progress(args) -> int:
     from .playrecord import PlayCache
     from .progress import collect, write_progress
@@ -265,14 +351,96 @@ def _progress(args) -> int:
     return 0
 
 
-def _fit(args) -> int:
-    from .fit import DEFAULT_SIM, fit_presets, make_evaluator, sim_defaults
-    from .progress_line import Progress, format_timings
-    from .report import presets_section, write_report
 
+
+def _latest_presets_section(fits_dir: Path | None) -> str:
+    """The report's preset cards from the saved tunes (each preset from the newest tune that has it); "" if none."""
+    from . import history
+    latest = history.latest_presets(history.load_fits(fits_dir or history.DEFAULT_FITS))
+    if not latest:
+        return ""
+    from .fit import BASE_DEFAULTS
+    from .report import presets_section
+    return presets_section(BASE_DEFAULTS, {n: (p, m) for n, (p, m, _, _) in latest.items()}, None,
+                           {n: ns for n, (_, _, ns, _) in latest.items()})
+
+
+def _report(args) -> int:
+    from .report import write_report
+    if args.threads.note:
+        print(f"--threads {args.threads.note}.")
+    res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
+    _mark_unused(args.logs, res)
+    out = write_report(res, args.out, _latest_presets_section(args.fits_dir))
+    if not res.good_plays:
+        from .analyze import explain_no_plays
+        print(explain_no_plays(res))
+    print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
+          f"{len(res.skipped)} skipped. Report: {out}")
+    return 0
+
+
+def _notes_text(notes: dict[str, list[str]]) -> str:
+    lines = [f"  {name}: {n}" for name, ns in notes.items() for n in ns]
+    return ("Notes:\n" + "\n".join(lines)) if lines else ""
+
+
+def _apply_hint(names: list[str]) -> str:
+    """"To use one: hoveraim apply balanced (or responsive, stable)" for the presets that have a setting."""
+    if not names:
+        return "No preset met its lag budget, so there is nothing to apply."
+    first = "balanced" if "balanced" in names else names[0]
+    others = [n for n in names if n != first]
+    return f"To use one: hoveraim apply {first}" + (f" (or {', '.join(others)})" if others else "")
+
+
+def _presets(args) -> int:
+    from . import history
+    from .history import as_presets, latest_presets, load_fits, play_entries, when_label
+
+    fits = load_fits(args.fits_dir or history.DEFAULT_FITS)
+    if not fits:
+        print("No tunes yet: run hoveraim tune first.")
+        return 0
+    if args.all:
+        for f in fits:
+            cells = "  ".join(f"{name} {_preset_values(p)}" for name, (p, _) in as_presets(f).items())
+            print(f"{when_label(f)}  {len(play_entries(f))} plays  {cells}")
+        return 0
+    latest = latest_presets(fits)
+    if not latest:
+        f = fits[-1]
+        print(f"Tune from {when_label(f)} on {len(play_entries(f))} plays:\n")
+        print(format_presets(as_presets(f)))
+        return 0
+    sources = {f["path"]: f for _, _, _, f in latest.values()}
+    if len(sources) == 1:
+        (f,) = sources.values()
+        print(f"Tune from {when_label(f)} on {len(play_entries(f))} plays:\n")
+    else:
+        print("Each preset comes from the newest tune that has it:")
+        for name, (_, _, _, f) in latest.items():
+            print(f"  {name}: tune from {when_label(f)} on {len(play_entries(f))} plays")
+        print()
+    print(format_presets({n: (p, m) for n, (p, m, _, _) in latest.items()}))
+    notes = _notes_text({n: ns for n, (_, _, ns, _) in latest.items()})
+    if notes:
+        print("\n" + notes)
+    print("\n" + _apply_hint(list(latest)))
+    return 0
+
+
+def _play_entries(plays) -> list[dict]:
+    from .playrecord import play_key
+    return [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in plays]
+
+
+def _tune(args) -> int:
     import subprocess
 
-    from .fit import DOTNET_HINT, sim_start_error
+    from .fit import DEFAULT_SIM, DOTNET_HINT, fit_presets, make_evaluator, sim_defaults, sim_start_error
+    from .progress_line import Progress, format_timings
+    from .report import presets_section, write_report
 
     sim = args.sim or DEFAULT_SIM
     if not sim.exists():
@@ -300,11 +468,13 @@ def _fit(args) -> int:
         write_report(res, args.out)
         return 1
     progress.phase("loading plays", plays=len(res.good_plays))
-    # one set of simulators for all three presets
+    notes: dict[str, list[str]] = {}
+    # one set of simulators for every preset
     ev = make_evaluator(res.good_plays, sim, args.threads, progress=progress)
     try:
         presets = fit_presets(res.good_plays, base, evaluate=ev, sim_path=sim, threads=args.threads,
-                              progress=progress)
+                              progress=progress, no_braking=args.no_braking, no_stream=args.no_stream,
+                              only=args.preset, notes=notes)
     except KeyboardInterrupt:
         ev.terminate()
         progress.finish()
@@ -318,18 +488,106 @@ def _fit(args) -> int:
         ev.close()
     progress.finish()
     timings = progress.timings()
-    out = write_report(res, args.out, presets_section(base, presets, timings))
-    print(f"Fitted on {len(res.good_plays)} plays. Pick a preset and type its values into OTD (HoverAim Filter):\n")
+    notes = {n: notes.get(n, []) for n in presets}
+    out = write_report(res, args.out, presets_section(base, presets, timings, notes))
+    print(f"Tuned on {len(res.good_plays)} plays:\n")
     print(format_presets(presets))
+    if _notes_text(notes):
+        print("\n" + _notes_text(notes))
     print(f"\nReport: {out}")
     print("\nTime per phase:\n" + format_timings(timings))
     from datetime import datetime
 
-    from .history import DEFAULT_FITS, save_fit
-    from .playrecord import play_key
-    saved = save_fit(args.fits_dir or DEFAULT_FITS, presets, [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in res.good_plays], out,
-                     datetime.now(), timings=timings)
-    print(f"Fit saved to {saved} (see it again any time with: hoveraim presets)")
+    from . import history
+    saved = history.save_fit(args.fits_dir or history.DEFAULT_FITS, presets, _play_entries(res.good_plays), out,
+                             datetime.now(), timings=timings, notes=notes)
+    print(f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n")
+    print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
+    return 0
+
+
+APPLY_ROWS = [("ShakeSmoothingHz", "Shake smoothing", "{:.2f} Hz"), ("SpeedRelease", "Speed release", "{:.2f}"),
+              ("BrakingWeight", "Braking weight", "{:.2f}"), ("StreamSteadiness", "Stream steadiness", "{:.2f}")]
+APPLIED = {
+    "applied live": "OpenTabletDriver is using them now (applied live).",
+    "restarted the OTD service": "OpenTabletDriver is using them now (restarted the OTD service).",
+    "restarted the OTD daemon": "OpenTabletDriver is using them now (restarted the OTD daemon).",
+    "not running": "OpenTabletDriver isn't running; it will use these when it starts.",
+}
+UX_STALE = "OpenTabletDriver's window still shows the old values: reopen it before pressing Save there."
+
+
+def _pick_preset(name: str, fit_file: Path | None, fits_dir: Path | None, say) -> tuple[dict, dict] | None:
+    """(params, the saved tune it comes from) for `name`, or None after saying why."""
+    import json
+
+    from . import history
+    if fit_file is not None:
+        try:
+            fit = json.loads(Path(fit_file).read_text(encoding="utf-8"))
+            params = history.as_presets(fit).get(name, (None, {}))[0]
+            history.when_label(fit)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            say(f"Can't read the saved tune {fit_file}.")
+            return None
+        if params is None:
+            say(f"The tune {fit_file} has no {name} preset.")
+            return None
+        fit["path"] = str(fit_file)
+        return params, fit
+    latest = history.latest_presets(history.load_fits(fits_dir or history.DEFAULT_FITS))
+    if name not in latest:
+        say(f"No saved tune has the {name} preset. Run: hoveraim tune")
+        return None
+    params, _, _, fit = latest[name]
+    return params, fit
+
+
+def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None = None,
+                 settings: Path | None = None, runner=None, out=None, fits_dir: Path | None = None) -> int:
+    """Puts a tuned preset into OpenTabletDriver's settings (after a backup) and makes OTD use it; undo=True steps
+    back one apply instead. Prints what it did to `out`. Returns the exit code."""
+    from datetime import datetime
+
+    from . import history, otd_apply, otd_process
+    out = out if out is not None else sys.stdout
+
+    def say(*a):
+        print(*a, file=out)
+    settings = Path(settings) if settings is not None else paths.otd_settings()
+    now = datetime.now()
+    backup = None
+    try:
+        if undo:
+            restored = otd_apply.undo(settings, now)
+            if restored is None:
+                say("Nothing to undo: hoveraim hasn't changed OpenTabletDriver's settings since the last undo.")
+                return 0
+            say("Put back OpenTabletDriver's settings from before the last apply.")
+            paths.update_settings(last_apply=None)
+        else:
+            picked = _pick_preset(name, fit_file, fits_dir, say)
+            if picked is None:
+                return 1
+            params, fit = picked
+            say(f"{name.capitalize()} preset from the tune of {history.when_label(fit)}.")
+            backup, _ = otd_apply.write_preset(settings, params, now)
+            paths.update_settings(last_apply={"preset": name, "when": now.isoformat(timespec="seconds"),
+                                              "fit": str(fit.get("path", ""))})
+        say(f"Written to {settings}:")
+        for tablet, vals in otd_apply.read_back(settings):
+            cells = ", ".join(f"{label} {fmt.format(vals[k]) if isinstance(vals.get(k), (int, float)) else '–'}"
+                              for k, label, fmt in APPLY_ROWS)
+            say(f"  {tablet}: {cells}")
+        how = otd_process.apply_live(settings, runner)
+    except otd_apply.ApplyError as e:
+        say(str(e))
+        return 1
+    say(APPLIED[how])
+    if how != "not running" and otd_process.ux_running(runner):
+        say(UX_STALE)
+    if backup is not None:
+        say(f"Your old settings are kept in {backup.name}. To step back: hoveraim apply --undo")
     return 0
 
 

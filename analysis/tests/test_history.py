@@ -57,7 +57,7 @@ def test_presets_prints_latest(tmp_path, capsys):
     _save(d, datetime(2026, 12, 25, 10, 30, 0), pr)
     assert cli.main(["presets", "--fits-dir", str(d)]) == 0
     out = capsys.readouterr().out
-    assert out.splitlines()[0] == "Fit from 2026-12-25 10:30 on 2 plays:"
+    assert out.splitlines()[0] == "Tune from 2026-12-25 10:30 on 2 plays:"
     assert "4.5" in out and "Shake smoothing" in out
 
 
@@ -77,9 +77,9 @@ def test_presets_all_one_line_per_fit(tmp_path, capsys):
 
 def test_presets_without_fits(tmp_path, capsys):
     assert cli.main(["presets", "--fits-dir", str(tmp_path / "none")]) == 0
-    assert capsys.readouterr().out.strip() == "No fits yet: run hoveraim fit first."
+    assert capsys.readouterr().out.strip() == "No tunes yet: run hoveraim tune first."
     assert cli.main(["presets", "--all", "--fits-dir", str(tmp_path / "none")]) == 0
-    assert capsys.readouterr().out.strip() == "No fits yet: run hoveraim fit first."
+    assert capsys.readouterr().out.strip() == "No tunes yet: run hoveraim tune first."
 
 
 def test_plays_carry_their_log_names_and_old_files_still_load(tmp_path, capsys):

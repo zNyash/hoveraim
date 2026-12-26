@@ -221,6 +221,22 @@ def save_osu_dir(folder, env: Mapping[str, str] | None = None, platform: str | N
     return f
 
 
+def update_settings(env: Mapping[str, str] | None = None, platform: str | None = None, **values) -> Path:
+    """Sets keys in HoverAim's settings (a value of None removes the key), keeping the others. Returns the file."""
+    f = Path(str(settings_path(env, platform)))
+    data = load_settings(env, platform)
+    for k, v in values.items():
+        if v is None:
+            data.pop(k, None)
+        else:
+            data[k] = v
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
+    return f
+
+
 def remembered_osu_value(env: Mapping[str, str] | None = None, platform: str | None = None) -> str | None:
     v = load_settings(env, platform).get("osu_dir")
     return v if isinstance(v, str) and v.strip() else None

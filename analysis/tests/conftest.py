@@ -130,3 +130,22 @@ def _no_real_logs(_own_data_dir, monkeypatch):
     for name, rel in (("DEFAULT_LOGS", "logs"), ("DEFAULT_REPORT", "report.html"),
                       ("DEFAULT_PROGRESS", "progress.html"), ("DEFAULT_CACHE", "cache/plays")):
         monkeypatch.setattr(cli, name, _own_data_dir / "hoveraim" / rel)
+
+
+def _refuse(*a, **k):
+    raise AssertionError(f"a test tried a real system call: {a!r}")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_otd(tmp_path_factory, monkeypatch):
+    """No test reaches this PC's OpenTabletDriver settings, its saved tunes, its processes or systemd: OTD's
+    folder points at a temp folder, saved tunes default to the test's data folder, and the default process runner
+    sees no processes and refuses to run, kill or start anything."""
+    import hoveraim.history as history
+    import hoveraim.otd_process as otd_process
+    cfg = tmp_path_factory.mktemp("config")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(cfg))
+    monkeypatch.setattr(history, "DEFAULT_FITS", cfg.parent / (cfg.name + "-fits"))
+    monkeypatch.setattr(otd_process, "DEFAULT", otd_process.Runner(
+        run=_refuse, which=lambda name: None, processes=lambda: [], kill=_refuse, spawn=_refuse,
+        sleep=lambda s: None, exists=lambda p: False, env={}))

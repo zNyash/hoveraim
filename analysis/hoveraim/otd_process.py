@@ -158,29 +158,32 @@ def _win(r: Runner) -> bool:
     return r.platform.startswith("win")
 
 
-def find_daemons(r: Runner = DEFAULT) -> list[Proc]:
+def find_daemons(r: Runner | None = None) -> list[Proc]:
+    r = r or DEFAULT
     return [p for p in r.processes() if is_daemon(p)]
 
 
-def daemon_running(r: Runner = DEFAULT) -> bool:
+def daemon_running(r: Runner | None = None) -> bool:
     try:
         return bool(find_daemons(r))
     except Exception:  # noqa: BLE001  a status line, never worth a crash
         return False
 
 
-def ux_running(r: Runner = DEFAULT) -> bool:
+def ux_running(r: Runner | None = None) -> bool:
     """OpenTabletDriver's window (OpenTabletDriver.UX*, otd-gui) is open."""
+    r = r or DEFAULT
     try:
         return any(is_ux(p) for p in r.processes())
     except Exception:  # noqa: BLE001
         return False
 
 
-def console_client(r: Runner = DEFAULT, daemons: list[Proc] | None = None) -> list[str] | None:
+def console_client(r: Runner | None = None, daemons: list[Proc] | None = None) -> list[str] | None:
     """The command that runs OTD's console client, or None. Linux: `otd` on PATH, else the package's
     OpenTabletDriver.Console. Windows: OpenTabletDriver.Console.exe beside the running daemon, else in
     %LOCALAPPDATA%\\OpenTabletDriver or %ProgramFiles%\\OpenTabletDriver."""
+    r = r or DEFAULT
     if not _win(r):
         found = r.which("otd")
         if found:

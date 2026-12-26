@@ -17,8 +17,10 @@ class Progress:
     counts one finished job. out=None: silent, but still timed. tty: rewrite one line in place (default: whether
     out is a terminal); otherwise a plain line at most every `every_s` seconds."""
 
-    def __init__(self, out=sys.stdout, clock: Callable[[], float] = time.monotonic, tty: bool | None = None,
+    def __init__(self, out=..., clock: Callable[[], float] = time.monotonic, tty: bool | None = None,
                  every_s: float = 5.0):
+        if out is ...:
+            out = sys.stdout  # looked up now, not when this module was imported
         self.out = out
         self.clock = clock
         if tty is None:
