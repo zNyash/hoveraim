@@ -571,6 +571,12 @@ def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None 
                 return 1
             params, fit = picked
             say(f"{name.capitalize()} preset from the tune of {history.when_label(fit)}.")
+            entry = (fit.get("presets") or {}).get(name)
+            if isinstance(entry, dict) and "notes" not in entry and params.get("BrakingWeight", 0) > 0:
+                # a tune from before tunes tested braking never decided it earns its place
+                params = dict(params, BrakingWeight=0.0)
+                say("That tune was made before tunes tested braking, so Braking weight is set to 0. "
+                    "Run hoveraim tune to find out whether braking helps you.")
             backup, _ = otd_apply.write_preset(settings, params, now)
             paths.update_settings(last_apply={"preset": name, "when": now.isoformat(timespec="seconds"),
                                               "fit": str(fit.get("path", ""))})

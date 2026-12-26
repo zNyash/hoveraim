@@ -690,3 +690,37 @@ def test_no_old_command_names_in_messages():
             if re.search(r"hoveraim (fit|analyze)\b|first fit\b", line):
                 bad.append(f"{f.relative_to(root)}:{i}: {line.strip()}")
     assert bad == []
+
+
+def test_apply_from_a_tune_before_the_braking_test_sets_braking_off(tmp_path):
+    import io
+    import json
+    import hoveraim.cli as cli
+    from hoveraim.otd_apply import read_back
+    fits = tmp_path / "fits"
+    pr = _presets()
+    pr["balanced"] = (dict(pr["balanced"][0], BrakingWeight=4.0), pr["balanced"][1])
+    old = _saved_fit(fits, "2026-12-24T09:00:00", pr)
+    raw = json.loads(old.read_text())
+    for e in raw["presets"].values():
+        e.pop("notes", None)  # saved before tunes tested braking
+    old.write_text(json.dumps(raw))
+    otd = _otd_file(tmp_path)
+    out = io.StringIO()
+    assert cli.apply_preset("balanced", settings=otd, runner=_LiveRunner().runner, fits_dir=fits, out=out) == 0
+    assert read_back(otd)[0][1]["BrakingWeight"] == 0.0
+    assert "before tunes tested braking" in out.getvalue() and "hoveraim tune" in out.getvalue()
+
+
+def test_apply_keeps_braking_a_new_tune_kept(tmp_path):
+    import io
+    import hoveraim.cli as cli
+    from hoveraim.otd_apply import read_back
+    fits = tmp_path / "fits"
+    pr = _presets()
+    pr["balanced"] = (dict(pr["balanced"][0], BrakingWeight=1.5), pr["balanced"][1])
+    _saved_fit(fits, "2026-12-26T09:00:00", pr, notes={"balanced": ["Braking on: it brought stop distance down 3.0%."]})
+    otd = _otd_file(tmp_path)
+    assert cli.apply_preset("balanced", settings=otd, runner=_LiveRunner().runner, fits_dir=fits,
+                            out=io.StringIO()) == 0
+    assert read_back(otd)[0][1]["BrakingWeight"] == 1.5
