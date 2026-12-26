@@ -1,5 +1,5 @@
-HoverAim for OpenTabletDriver 0.6.x
-===================================
+HoverAim @VERSION@ for OpenTabletDriver 0.6.x
+=============================================
 
 Install
   Windows: double-click install.bat

@@ -39,8 +39,7 @@ def _setup(tmp_path, *, settings=None, dlls=True, osu=True, logs=True, tosu=True
     if dlls:
         plug = otd / "Plugins" / "HoverAim"
         plug.mkdir(parents=True)
-        for n in ("HoverAim.Plugin.dll", "HoverAim.Core.dll"):
-            (plug / n).write_bytes(b"MZ")
+        (plug / "HoverAim.dll").write_bytes(b"MZ")
     osu_dir = tmp_path / "osu!"
     osu_dir.mkdir()
     if osu:
@@ -78,7 +77,7 @@ def test_each_check_fails_on_its_own(tmp_path):
     assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is None
 
     c = _by_name(run_checks(**_setup(tmp_path / "b", settings=ALL_ON, dlls=False)))
-    assert c["Plugin installed"].ok is False and "HoverAim.Plugin.dll" in c["Plugin installed"].detail
+    assert c["Plugin installed"].ok is False and "HoverAim.dll" in c["Plugin installed"].detail
 
     c = _by_name(run_checks(**_setup(tmp_path / "c", settings=_settings([(LOGGER, False), (FILTER, True)]))))
     assert c["Logger enabled"].ok is False and c["Filter enabled"].ok is True
@@ -205,3 +204,33 @@ def test_tosu_warning_only_when_neither_running_nor_installed(tmp_path):
 def test_a_running_tosu_that_is_also_installed_says_where(tmp_path):
     c = _by_name(run_checks(**_setup(tmp_path, settings=ALL_ON, sim_body=False, tosu_running=True)))["tosu found"]
     assert c.ok is True and "running on 127.0.0.1:24050 (installed at " in c.detail and "osu-winello" not in c.detail
+
+
+def _plugin_dir(tmp_path, *names):
+    d = tmp_path / "Plugins" / "HoverAim"
+    d.mkdir(parents=True)
+    for n in names:
+        (d / n).write_bytes(b"MZ")
+    return d
+
+
+def test_doctor_finds_single_dll(tmp_path):
+    c = doctor._check_plugin(_plugin_dir(tmp_path, "HoverAim.dll"))
+    assert c.ok is True
+
+
+def test_doctor_flags_old_two_dll_install(tmp_path):
+    c = doctor._check_plugin(_plugin_dir(tmp_path, "HoverAim.Plugin.dll", "HoverAim.Core.dll"))
+    assert c.ok is False
+    assert "old install" in c.detail and "installer" in c.detail
+
+
+def test_doctor_flags_both_layouts_at_once(tmp_path):
+    # OTD would load the filter twice
+    c = doctor._check_plugin(_plugin_dir(tmp_path, "HoverAim.dll", "HoverAim.Plugin.dll", "HoverAim.Core.dll"))
+    assert c.ok is False and "HoverAim.Plugin.dll" in c.detail
+
+
+def test_doctor_missing_plugin_names_the_dll(tmp_path):
+    c = doctor._check_plugin(tmp_path / "nowhere")
+    assert c.ok is False and "HoverAim.dll" in c.detail

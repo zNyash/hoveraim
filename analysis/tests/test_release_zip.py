@@ -17,16 +17,15 @@ def _module():
 
 
 @pytest.mark.parametrize("os_name,files,executable", [
-    ("linux", ["HoverAim.Core.dll", "HoverAim.Plugin.dll", "INSTALL.txt", "hoveraim", "install.sh", "uninstall.sh"],
+    ("linux", ["HoverAim.dll", "INSTALL.txt", "hoveraim", "install.sh", "uninstall.sh"],
      {"hoveraim", "install.sh", "uninstall.sh"}),
-    ("windows", ["HoverAim.Core.dll", "HoverAim.Plugin.dll", "INSTALL.txt", "hoveraim.exe", "install.bat",
-                 "uninstall.bat"], {"hoveraim.exe"}),
+    ("windows", ["HoverAim.dll", "INSTALL.txt", "hoveraim.exe", "install.bat", "uninstall.bat"], {"hoveraim.exe"}),
 ])
-def test_zip_per_os(tmp_path, os_name, files, executable):
+def test_release_zip_has_one_plugin_dll(tmp_path, os_name, files, executable):
     m = _module()
     build = tmp_path / "bin"
     build.mkdir()
-    for n in ("HoverAim.Plugin.dll", "HoverAim.Core.dll", "HoverAim.Plugin.pdb"):
+    for n in ("HoverAim.dll", "HoverAim.pdb", "HoverAim.Plugin.dll", "HoverAim.Core.dll"):
         (build / n).write_bytes(b"MZ")
     exe = tmp_path / "hoveraim-build"
     exe.write_bytes(b"program")
@@ -34,7 +33,7 @@ def test_zip_per_os(tmp_path, os_name, files, executable):
     assert out.name == f"HoverAim-1.2.3-{os_name}.zip"
     with zipfile.ZipFile(out) as z:
         assert sorted(z.namelist()) == sorted(files)
-        assert z.read(files[3]) == b"program"
+        assert z.read(files[2]) == b"program"
         for info in z.infolist():
             is_x = bool((info.external_attr >> 16) & stat.S_IXUSR)
             assert is_x == (info.filename in executable), info.filename

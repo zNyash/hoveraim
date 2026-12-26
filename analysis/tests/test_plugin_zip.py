@@ -1,7 +1,9 @@
-"""packaging/plugin_zip.py: the plugin zip holds exactly the two DLLs and INSTALL.txt."""
+"""packaging/plugin_zip.py: the plugin zip, HoverAim.zip, holds exactly HoverAim.dll and INSTALL.txt."""
 import importlib.util
 import zipfile
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -13,17 +15,32 @@ def _module():
     return m
 
 
-def test_zip_holds_exactly_the_three_files(tmp_path):
+def test_plugin_zip_is_one_dll(tmp_path):
     m = _module()
     build = tmp_path / "bin"
     build.mkdir()
-    for n in ("HoverAim.Plugin.dll", "HoverAim.Core.dll", "HoverAim.Plugin.pdb", "OpenTabletDriver.Plugin.dll"):
+    for n in ("HoverAim.dll", "HoverAim.pdb", "OpenTabletDriver.Plugin.dll"):
         (build / n).write_bytes(b"MZ")
     out = m.make_zip(build, tmp_path / "dist", "1.2.3")
-    assert out.name == "HoverAim-OTD-plugin-1.2.3.zip"
+    assert out.name == "HoverAim.zip"  # no version: OTD's Plugin Manager reuses the same folder on every update
     with zipfile.ZipFile(out) as z:
-        assert sorted(z.namelist()) == ["HoverAim.Core.dll", "HoverAim.Plugin.dll", "INSTALL.txt"]
+        assert sorted(z.namelist()) == ["HoverAim.dll", "INSTALL.txt"]
         assert b"HoverAim Logger" in z.read("INSTALL.txt")
+
+
+def test_plugin_zip_names_its_version_in_install_txt(tmp_path):
+    m = _module()
+    build = tmp_path / "bin"
+    build.mkdir()
+    (build / "HoverAim.dll").write_bytes(b"MZ")
+    with zipfile.ZipFile(m.make_zip(build, tmp_path / "dist", "1.2.3")) as z:
+        assert b"1.2.3" in z.read("INSTALL.txt")
+
+
+def test_plugin_zip_without_the_dll_is_reported(tmp_path):
+    m = _module()
+    with pytest.raises(SystemExit, match="HoverAim.dll"):
+        m.make_zip(tmp_path, tmp_path / "dist", "1.2.3")
 
 
 def test_version_defaults_to_the_tool_version():

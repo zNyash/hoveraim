@@ -1,8 +1,8 @@
-"""Writes dist/HoverAim-<version>-<os>.zip: the plugin DLLs, the hoveraim program, the OS's install and uninstall
-scripts and INSTALL.txt. Exactly 6 files, at the top of the zip.
+"""Writes dist/HoverAim-<version>-<os>.zip: the plugin (HoverAim.dll), the hoveraim program, the OS's install scripts
+and INSTALL.txt, at the top of the zip.
 
 Usage:  python packaging/release_zip.py --os linux|windows [--version X.Y.Z] [--dlls DIR] [--exe FILE] [--out DIR]
---dlls defaults to the plugin's Release build, --exe to dist/hoveraim-linux-x64 or dist/hoveraim-windows-x64.exe
+--dlls (the folder holding HoverAim.dll) defaults to the plugin's Release build, --exe to dist/hoveraim-linux-x64 or dist/hoveraim-windows-x64.exe
 (packaging/build.py), --version to analysis/pyproject.toml's. Inside the zip the program is hoveraim / hoveraim.exe.
 """
 from __future__ import annotations
@@ -15,7 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_BUILD = ROOT / "src" / "HoverAim.Plugin" / "bin" / "Release" / "net8.0"
-DLLS = ("HoverAim.Plugin.dll", "HoverAim.Core.dll")
+DLLS = ("HoverAim.dll",)
+PLACEHOLDER = "@VERSION@"
+VERSIONED = {"INSTALL.txt"}  # text files that get the release version in place of @VERSION@
 SCRIPTS = ROOT / "packaging" / "scripts"
 OSES = {
     "linux": dict(exe="hoveraim-linux-x64", name="hoveraim", scripts=("install.sh", "uninstall.sh")),
@@ -30,12 +32,15 @@ def default_version() -> str:
     return m.group(1)
 
 
-def _add(z: zipfile.ZipFile, src: Path, name: str, executable: bool) -> None:
+def _add(z: zipfile.ZipFile, src: Path, name: str, executable: bool, version: str) -> None:
     info = zipfile.ZipInfo.from_file(src, name)
     mode = 0o755 if executable else 0o644
     info.external_attr = (stat.S_IFREG | mode) << 16
     info.compress_type = zipfile.ZIP_DEFLATED
-    z.writestr(info, Path(src).read_bytes())
+    data = Path(src).read_bytes()
+    if name in VERSIONED:
+        data = data.replace(PLACEHOLDER.encode(), version.encode())
+    z.writestr(info, data)
 
 
 def make_zip(os_name: str, version: str, dlls_dir: Path, exe: Path, dist: Path) -> Path:
@@ -51,7 +56,7 @@ def make_zip(os_name: str, version: str, dlls_dir: Path, exe: Path, dist: Path) 
     out = dist / f"HoverAim-{version}-{os_name}.zip"
     with zipfile.ZipFile(out, "w") as z:
         for src, name, executable in sources:
-            _add(z, src, name, executable)
+            _add(z, src, name, executable, version)
     return out
 
 

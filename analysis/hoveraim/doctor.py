@@ -16,7 +16,8 @@ from .fit import DOTNET_HINT
 
 FILTER_PATH = "HoverAim.Plugin.HoverAimFilter"
 LOGGER_PATH = "HoverAim.Plugin.HoverAimLogger"
-DLLS = ("HoverAim.Plugin.dll", "HoverAim.Core.dll")
+DLL = "HoverAim.dll"
+OLD_DLLS = ("HoverAim.Plugin.dll", "HoverAim.Core.dll")  # 0.1.9 and older: two files
 SIM_TIMEOUT_S = 10.0
 
 
@@ -46,11 +47,14 @@ def _check_settings(settings: Path, data, why: str) -> Check:
 
 
 def _check_plugin(plugin_dir: Path) -> Check:
-    missing = [n for n in DLLS if not (plugin_dir / n).is_file()]
-    if not missing:
+    old = [n for n in OLD_DLLS if (plugin_dir / n).is_file()]
+    if old:
+        return Check("Plugin installed", False,
+                     f"old install ({', '.join(old)} in {plugin_dir}): run the installer to update, then restart OTD")
+    if (plugin_dir / DLL).is_file():
         return Check("Plugin installed", True, str(plugin_dir))
     return Check("Plugin installed", False,
-                 f"{', '.join(missing)} missing in {plugin_dir}: unzip the HoverAim plugin zip there, then restart OTD")
+                 f"{DLL} missing in {plugin_dir}: run the installer (or unzip HoverAim.zip there), then restart OTD")
 
 
 def _enabled_in(data, path: str) -> tuple[list[str], bool]:

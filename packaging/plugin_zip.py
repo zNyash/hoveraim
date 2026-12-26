@@ -1,4 +1,6 @@
-"""Writes dist/HoverAim-OTD-plugin-<version>.zip: HoverAim.Plugin.dll, HoverAim.Core.dll and INSTALL.txt.
+"""Writes dist/HoverAim.zip: HoverAim.dll (the filter and the Logger) and INSTALL.txt with the version filled in.
+
+The zip's name has no version, so OTD's Plugin Manager reuses the same plugin folder on every update.
 
 Usage:  python packaging/plugin_zip.py [--version X.Y.Z] [--no-build]
 Builds the plugin (dotnet build -c Release) unless --no-build. The version defaults to analysis/pyproject.toml's.
@@ -13,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_BUILD = ROOT / "src" / "HoverAim.Plugin" / "bin" / "Release" / "net8.0"
-DLLS = ("HoverAim.Plugin.dll", "HoverAim.Core.dll")
+DLL = "HoverAim.dll"
+PLACEHOLDER = "@VERSION@"
 
 
 def default_version() -> str:
@@ -23,16 +26,20 @@ def default_version() -> str:
     return m.group(1)
 
 
+def install_txt(version: str) -> bytes:
+    """packaging/INSTALL.txt with the release version in place of @VERSION@."""
+    return (ROOT / "packaging" / "INSTALL.txt").read_text(encoding="utf-8").replace(PLACEHOLDER, version).encode()
+
+
 def make_zip(build_dir: Path, dist: Path, version: str) -> Path:
-    missing = [n for n in DLLS if not (Path(build_dir) / n).is_file()]
-    if missing:
-        raise SystemExit(f"missing in {build_dir}: {', '.join(missing)} (build the plugin first)")
+    dll = Path(build_dir) / DLL
+    if not dll.is_file():
+        raise SystemExit(f"missing in {build_dir}: {DLL} (build the plugin first)")
     dist.mkdir(parents=True, exist_ok=True)
-    out = dist / f"HoverAim-OTD-plugin-{version}.zip"
+    out = dist / "HoverAim.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for n in DLLS:
-            z.write(Path(build_dir) / n, n)
-        z.write(ROOT / "packaging" / "INSTALL.txt", "INSTALL.txt")
+        z.write(dll, DLL)
+        z.writestr("INSTALL.txt", install_txt(version))
     return out
 
 
