@@ -2,44 +2,48 @@
 
 ### Something doesn't work
 
-Run `hoveraim doctor`. Each ✗ line says what to do. See [hoveraim doctor](tool.md#doctor).
+Run `hoveraim doctor` first. It checks everything, and every ✗ line tells you what to do about it. More in
+[hoveraim doctor](tool.md#doctor).
 
 ### Does the Logger read osu!'s memory?
 
-No. Every 2 seconds it checks whether a process named `osu!` is running, by name only, the way Task Manager lists
-it. It never opens osu!'s process or reads its memory. tosu, which `hoveraim record` uses, is a separate program you
+No. Every 2 seconds it just checks if a program called `osu!` is running, by its name, the same way Task Manager
+lists it. It never opens osu! or reads its memory. tosu, the thing `hoveraim record` uses, is a separate program you
 choose to run. More in [the Logger](tool.md#the-logger).
 
 ### Is it allowed?
 
-It only smooths your own input, like other OTD smoothing filters, and reads nothing from the game. It never moves
-the cursor toward circles. Check your own community's rules.
+Well, it only smooths your own input, like any other OTD smoothing filter. It doesn't read anything from the game,
+and it never moves the cursor toward any circles or sliders or whatever the case. With that said, you're going to
+need to check for yourself, because I haven't asked osu! support yet. But I'm pretty sure it's okay to use, because
+it's just filtering like any other OTD smoothing filter, as I said before. Once I check with support, I'll update
+this.
 
 ### Does it work with osu!lazer?
 
-No, only osu! stable.
+Not yet, only osu! stable for now. Lazer support is coming.
 
-### "No synced plays yet"
+### It says "No synced plays yet"
 
-hoveraim lists what it found and gives the most likely reason on the `Why:` line.
+hoveraim lists what it found and tells you the most likely reason on the `Why:` line. Usually it's one of these:
 
-- _No pen logs:_ turn on HoverAim Logger in OTD, Save and Apply, and keep OTD running while you play.
-- _None of the plays happened while a pen log was being written:_ OTD or the Logger was off, or the PC clock is
+- **No pen logs:** turn on HoverAim Logger in OTD, Save and Apply, and keep OTD running while you play.
+- **None of your plays happened while a log was being written:** OTD or the Logger was off, or your PC clock is
   wrong.
-- _The cursor paths didn't line up:_ hoveraim reads osu!'s resolution from `osu!.<your name>.cfg` in your osu!
-  folder (`hoveraim doctor` shows it). Check that it's the resolution you played at, and that you didn't change the
-  tablet area in OTD between playing and running hoveraim.
+- **The cursor paths didn't line up:** hoveraim reads osu!'s resolution from `osu!.<your name>.cfg` in your osu!
+  folder (`hoveraim doctor` shows it). Make sure that's the resolution you actually played at, and that you didn't
+  change your tablet area in OTD between playing and running hoveraim.
 
-### osu! not found
+### It can't find osu!
 
-Run `hoveraim set-osu` and pick the folder with `osu!.db` in it, or pass it for one run with `--osu "<folder>"`.
-hoveraim looks on its own in `%LOCALAPPDATA%\osu!` and the registry on Windows, and in common Wine, Lutris and
+Run `hoveraim set-osu` and pick the folder with `osu!.db` in it. Or give it for one run with `--osu "<folder>"`.
+hoveraim looks on its own in `%LOCALAPPDATA%\osu!` and the registry on Windows, and in the usual Wine, Lutris and
 Bottles folders on Linux.
 
-### Recording without a terminal open (Linux)
+### Can I record without a terminal open? (Linux)
 
-Run `hoveraim record` as a systemd user service. Save this as `~/.config/systemd/user/hoveraim-record.service`,
-then run `systemctl --user enable --now hoveraim-record`:
+Yeah, you can just run `hoveraim record` as a systemd user service. Save this as
+`~/.config/systemd/user/hoveraim-record.service`:
 
 ```
 [Service]
@@ -50,24 +54,28 @@ Restart=on-failure
 WantedBy=default.target
 ```
 
-### Where is tosu looked for?
+Then run `systemctl --user enable --now hoveraim-record` and it'll keep running in the background.
 
-`--tosu PATH` first, then the `HOVERAIM_TOSU` variable, then `tosu` on PATH, then `/opt/tosu/tosu` (Linux) or
-`%LOCALAPPDATA%\tosu\tosu.exe` (Windows). A tosu that's already running, such as osu-winello's, works too.
-`--no-tosu` only records and never starts tosu.
+You can do this without any fear, because it only saves something while you're playing osu!. When osu! is closed it
+just waits there, so you don't need to worry about it.
 
-### Portable OTD
+### Where does it look for tosu?
 
-Give the installer its Plugins folder once: see [portable OpenTabletDriver](install.md#portable-opentabletdriver).
-With the zip, run `install.bat -Plugins "D:\OTD\userdata\Plugins"` or `sh install.sh --plugins "/path/to/Plugins"`.
-Later runs, updates and uninstalling remember the folder.
+In this order: `--tosu PATH`, then the `HOVERAIM_TOSU` variable, then `tosu` on your PATH, then `/opt/tosu/tosu`
+(Linux) or `%LOCALAPPDATA%\tosu\tosu.exe` (Windows). If tosu is already running, like osu-winello's, that works too.
+And `--no-tosu` just records and never starts tosu.
+
+### I use portable OTD
+
+Give the installer your Plugins folder: see [portable OpenTabletDriver](install.md#portable-opentabletdriver). It
+remembers it, so next time you just run the same line.
 
 ### How do I uninstall?
 
-Run the install line again (or `sh ~/.local/share/hoveraim/hoveraim-setup.sh` on Linux,
-`& "$env:LOCALAPPDATA\HoverAim\hoveraim-setup.bat"` in PowerShell on Windows) and choose `3  Uninstall…`: the
-hoveraim tool only, the plugin only, or both. It asks before deleting your logs, tunes and settings. See
-[uninstalling](install.md#uninstalling).
+Just run the install line again (or `sh ~/.local/share/hoveraim/hoveraim-setup.sh` on Linux,
+`& "$env:LOCALAPPDATA\HoverAim\hoveraim-setup.bat"` in PowerShell on Windows) and pick `3  Uninstall…`. Then you
+choose: just the hoveraim tool, just the plugin, or both. It asks before deleting your logs, tunes and settings, so
+nothing goes away by accident. More on that in [uninstalling](install.md#uninstalling).
 
 ### Windows says "Windows protected your PC"
 
@@ -75,17 +83,26 @@ That's SmartScreen, because the program isn't signed. Click "More info", then "R
 
 ### Tuning slows my PC down
 
-`tune`, `report` and `progress` use several worker processes at low priority. The default is `--threads half`.
-`--threads quarter` leaves more room if you play while it runs, `full` is fastest, and a number picks an exact
-count.
+Well, that's because `tune`, `report` and `progress` use a few worker processes, so they use some of your CPU threads
+at a low priority. By default it's half of them (`--threads half`). If you play while it runs, use `--threads quarter`
+instead, to leave more room so you can actually play decently without it getting in the way of your game. `full` is
+the fastest, and you can also give an exact number.
+
+But yeah, that's why it can lag your PC. So it's better to run it when you finish your session, and just leave it
+running in the background.
+
+### Will the logs fill up my disk?
+
+Nope. The Logger keeps 100 logs at most, around 300 MB, and deletes the oldest ones on its own. Logs with no play in
+them get deleted too. If you want more or less, change `max_logs` in HoverAim's `settings.json`.
 
 ### I applied a preset and want my old settings back
 
-`hoveraim apply --undo` puts back OTD's settings from before the last apply. Run it again to step back further. The
-backups are in OTD's folder, named `settings.hoveraim-backup-<date>_<time>.json`. See
+Run `hoveraim apply --undo`. It puts back OTD's settings from before the last apply, and you can run it again to go
+back further. The backups are in OTD's folder, named `settings.hoveraim-backup-<date>_<time>.json`. More in
 [hoveraim apply](tool.md#apply).
 
-### Where do files go?
+### Where do the files go?
 
 |                                       | Windows                            | Linux                                                     |
 | ------------------------------------- | ---------------------------------- | --------------------------------------------------------- |
@@ -94,11 +111,13 @@ backups are in OTD's folder, named `settings.hoveraim-backup-<date>_<time>.json`
 
 ### The filters don't show up in OTD
 
-Check that `HoverAim.dll` is in `Plugins/HoverAim`, then restart OTD completely. `hoveraim doctor` checks it too.
-Files from an older version next to it, or a second HoverAim folder under `Plugins`, make OTD load the filter
-twice: run the installer again, which cleans them up.
+First, check that `HoverAim.dll` is in OTD's `Plugins/HoverAim` folder. Then fully restart OTD. If it still doesn't
+show up, check that you have the .NET 8 runtime installed. That's why I told you before to update OpenTabletDriver,
+so it actually asks you to install .NET along with it. If it still doesn't show up after that, run the install line
+again.
 
-### "HoverAim needs the .NET 8 runtime"
+### The tool says "HoverAim needs the .NET 8 runtime"
 
-Update OpenTabletDriver to the latest 0.6.x release first: its installer asks for the .NET runtime it needs, which
-is the one HoverAim uses too. If the message stays, install the .NET 8 runtime from Microsoft.
+That's because the tool runs the actual filter code to test settings on your plays, and that code needs .NET 8, same
+as OpenTabletDriver. So update OpenTabletDriver first, it asks you to install .NET along with it. If the message is
+still there after that, install the .NET 8 runtime from Microsoft.

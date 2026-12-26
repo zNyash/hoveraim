@@ -111,7 +111,7 @@ lag, shake on circles, stream wobble, stop distance, overshoot), the notes, wher
 each step took, and a line like `To use one: hoveraim apply balanced (or responsive, stable)`. Every tune gets
 saved, so [presets](#presets) can show it again later. Ctrl+C stops it and nothing gets saved.
 
-If it can't find any plays to use, it tells you why on a `Why:` line (see the [FAQ](faq.md#no-synced-plays-yet)).
+If it can't find any plays to use, it tells you why on a `Why:` line (see the [FAQ](faq.md#it-says-no-synced-plays-yet)).
 
 ### apply
 
@@ -247,7 +247,7 @@ hoveraim record --no-tosu
 
 What you'll see: `starting tosu (...)` if it started one, `connected to ws://127.0.0.1:24050/websocket/v2`, and
 `recording to <folder> (Ctrl+C to stop)`. To record without keeping a terminal open on Linux, check the
-[FAQ](faq.md#recording-without-a-terminal-open-linux).
+[FAQ](faq.md#can-i-record-without-a-terminal-open-linux).
 
 ### doctor
 
