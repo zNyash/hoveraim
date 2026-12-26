@@ -78,8 +78,9 @@ def test_report_is_self_contained(tmp_path):
     out = tmp_path / "report.html"
     write_report(analyze(osu, logs), out)
     html = out.read_text()
-    assert '<img src="data:image/png;base64,' in html
-    assert "<script src=\"http" not in html and "<link" not in html
+    for bad in ('src="http', "src='http", 'href="http', "@import", "url(http", "<link"):
+        assert bad not in html
+    assert '<script type="application/json" id="hoveraim-data">' in html and "@font-face" in html
     assert "for information only" in html
 
 

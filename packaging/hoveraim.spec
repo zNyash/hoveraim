@@ -30,8 +30,9 @@ a = Analysis(
     [str(ROOT / "packaging" / "entry.py")],
     pathex=[str(ROOT / "analysis")],
     binaries=sim_files,
-    datas=copy_metadata("hoveraim"),
-    hiddenimports=["hoveraim.doctor", "hoveraim.recorder", "hoveraim.progress", "hoveraim.report", "hoveraim.fit"],
+    # the report's style, script and font, read with importlib.resources
+    datas=copy_metadata("hoveraim") + [(str(ROOT / "analysis" / "hoveraim" / "report_assets"), "hoveraim/report_assets")],
+    hiddenimports=["hoveraim.doctor", "hoveraim.recorder", "hoveraim.progress", "hoveraim.report", "hoveraim.report_data", "hoveraim.fit"],
     excludes=EXCLUDES,
     noarchive=False,
 )

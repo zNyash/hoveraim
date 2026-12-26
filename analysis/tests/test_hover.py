@@ -58,6 +58,5 @@ def test_report_has_hover_section(tmp_path):
     res.hover_profiles = hp(log, sync, bm)
     res.movements = movements(log, sync, bm)
     html = write_report(res, tmp_path / "r.html").read_text()
-    assert "Hover distance around notes" in html
-    i = html.index("Hover distance around notes")
-    assert '<img src="data:image/png;base64,' in html[i:i + 400]
+    assert 'id="pen"' in html and "How close to the tablet do you hold the pen?" in html
+    assert "Your tablet does not report pen height." not in html

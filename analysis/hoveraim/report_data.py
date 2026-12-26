@@ -332,7 +332,7 @@ def _sideways_answer(d: dict) -> str:
     s = {k: v for k, v in d["sideways"].items() if k != "radius"}
     if not s:
         return "No streams measured yet."
-    subj = next(k for k in CIRCLE_KINDS if k in s)
+    subj = next(k for k in ("stream", "spaced_stream", "jump") if k in s)
     w = s[subj]
     out = f"{KIND_LABELS[subj].capitalize()} wander about {_n((w['q3'] - w['q1']) / 2)} osu!px to either side of the path"
     widest = max(s, key=lambda k: s[k]["q3"] - s[k]["q1"])

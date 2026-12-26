@@ -196,3 +196,11 @@ def test_touch_share_counts_pressure_in_play_window():
 def test_tablet_answer_names_use_and_where():
     a = build(_res([], plays=[_synced_play()]))["answers"]["tablet"]
     assert a.startswith("You use about ") and "% of your play area; your hand sits most near the " in a
+
+
+def test_sideways_answer_talks_about_streams_when_jumps_are_there_too():
+    rng = np.random.default_rng(3)
+    movs = [_jump(0.0, across=float(a)) for a in rng.normal(0, 6, 300)] + \
+           [_mov("stream", 0.0, across=float(a), dist=40.0, gap=100.0) for a in rng.normal(0, 3, 300)]
+    a = answers(build(_res(movs)))["sideways"]
+    assert a.startswith("Streams wander about") and a.endswith("jumps the most.")

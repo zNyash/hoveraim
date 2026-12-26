@@ -1,9 +1,14 @@
-"""Self-contained HTML report (charts inlined as PNG)."""
+"""The self-contained HTML report: page shell, inlined style, font, data and the script that draws the charts.
+
+CSS and _png stay for progress.py (its report keeps the old look for now)."""
 from __future__ import annotations
 
 import base64
 import html
 import io
+import json
+from datetime import datetime
+from importlib.resources import files
 from pathlib import Path
 
 import matplotlib
@@ -13,6 +18,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from .analyze import AnalysisResult  # noqa: E402
+from .report_data import build  # noqa: E402
 
 CSS = """body{font:15px/1.5 system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}
 h1{font-size:1.6rem}h2{margin-top:2.2rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}
@@ -27,130 +33,149 @@ def _png(fig) -> str:
     return f'<img src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}">'
 
 
-def _binned(ax, x, y, bins=10, label=None):
-    x, y = np.asarray(x), np.asarray(y)
-    ax.scatter(x, y, s=4, alpha=0.25)
-    if len(x) >= bins:
-        edges = np.quantile(x, np.linspace(0, 1, bins + 1))
-        mids, meds = [], []
-        for a, b in zip(edges[:-1], edges[1:]):
-            m = (x >= a) & (x <= b)
-            if m.sum() >= 3:
-                mids.append(x[m].mean())
-                meds.append(np.median(y[m]))
-        ax.plot(mids, meds, "-o", color="C3", label=label or "median")
-    ax.axhline(0, color="#888", lw=0.8)
+ASSETS = "report_assets"
+FONT = "figtree-latin-wght-normal.woff2"
 
 
-def _aim_charts(res: AnalysisResult) -> str:
-    jumps = [m for m in res.movements if m.kind == "jump"]
-    if not jumps:
-        return "<p class=note>No jumps measured yet.</p>"
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
-    _binned(axes[0], [m.distance_osupx for m in jumps], [m.along for m in jumps])
-    axes[0].set(title="Jumps: over(+)/under(−)aim vs distance", xlabel="distance (osu!px)", ylabel="along error (osu!px)")
-    _binned(axes[1], [m.distance_mm_x for m in jumps], [m.err_x_mm for m in jumps])
-    axes[1].set(title="Screen X axis", xlabel="hand distance x (mm)", ylabel="overaim x (mm)")
-    _binned(axes[2], [m.distance_mm_y for m in jumps], [m.err_y_mm for m in jumps])
-    axes[2].set(title="Screen Y axis", xlabel="hand distance y (mm)", ylabel="overaim y (mm)")
-    out = _png(fig)
-    fig, ax = plt.subplots(figsize=(7, 4))
-    _binned(ax, [m.distance_osupx / m.gap_ms * 1000 for m in jumps], [m.along for m in jumps])
-    ax.set(title="Over/underaim vs jump speed", xlabel="speed (osu!px/s)", ylabel="along error (osu!px)")
-    return out + _png(fig)
+def _asset(name: str) -> bytes:
+    return files("hoveraim").joinpath(ASSETS, name).read_bytes()
 
 
-def _stream_chart(res: AnalysisResult) -> str:
-    groups = {k: [m.across for m in res.movements if m.kind == k] for k in ("stream", "spaced_stream", "jump")}
-    groups = {k: v for k, v in groups.items() if v}
-    if not groups:
-        return "<p class=note>No streams measured yet.</p>"
-    fig, ax = plt.subplots(figsize=(7, 4))
-    ax.boxplot(list(groups.values()), tick_labels=list(groups.keys()), showfliers=False)
-    ax.set(title="Sideways error at each note", ylabel="across error (osu!px)")
-    rows = "".join(f"<tr><td>{k}</td><td>{len(v)}</td><td>{np.std(v):.2f}</td><td>{np.mean(v):+.2f}</td></tr>"
-                   for k, v in groups.items())
-    return _png(fig) + f"<table><tr><th>kind</th><th>notes</th><th>sideways spread (osu!px)</th>" \
-                       f"<th>mean</th></tr>{rows}</table>"
+def _blob(data: dict) -> str:
+    """The data as JSON that cannot end its <script> element or open markup: <, > and & become \\u escapes."""
+    text = json.dumps(data, allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+    return (text.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
 
 
-KIND_LABELS = {"jump": "jumps", "stream": "streams", "spaced_stream": "spaced streams", "slider": "after sliders",
-               "other": "other"}
+def _style() -> str:
+    font = base64.b64encode(_asset(FONT)).decode()
+    return ('@font-face{font-family:"Figtree";font-style:normal;font-weight:300 900;font-display:swap;'
+            f'src:url(data:font/woff2;base64,{font}) format("woff2")}}\n' + _asset("report.css").decode())
 
 
-def _hover_section(res: AnalysisResult) -> str:
-    from .metrics import HOVER_BUCKET, OFFSETS_MS
-    if not res.hover_profiles:
-        return "<p class=note>No hover distance data yet (or the tablet does not report it).</p>"
-    fig, ax = plt.subplots(figsize=(8, 4.2))
-    for k in ("jump", "stream", "spaced_stream", "slider", "other"):
-        rows = res.hover_profiles.get(k)
-        if rows is None or len(rows) < 5:
-            continue
-        med = np.nanmedian(rows, axis=0)
-        ax.plot(OFFSETS_MS, med, "-o", ms=3, label=f"{KIND_LABELS[k]} ({len(rows)})")
-        if k == "jump":
-            ax.fill_between(OFFSETS_MS, np.nanpercentile(rows, 25, axis=0), np.nanpercentile(rows, 75, axis=0),
-                            alpha=0.15)
-    ax.axvline(0, color="#888", lw=0.8)
-    ax.set(title="Hover distance around notes (median; band = middle half of jumps)",
-           xlabel="ms from the note's hit time", ylabel="hover distance (tablet units)")
-    ax.legend()
-    out = _png(fig)
-    groups: dict[int, list[float]] = {}
-    for m in res.movements:
-        if m.kind in ("jump", "stream", "spaced_stream") and np.isfinite(m.hover):
-            groups.setdefault(int(m.hover) // HOVER_BUCKET * HOVER_BUCKET, []).append(m.landing_osupx)
-    groups = {k: v for k, v in sorted(groups.items()) if len(v) >= 10}
-    if groups:
-        fig, ax = plt.subplots(figsize=(8, 4))
-        ax.boxplot(list(groups.values()), tick_labels=[f"{k}–{k + HOVER_BUCKET - 1}" for k in groups], showfliers=False)
-        ax.set(title="Distance from circle centre at the hit, by hover distance at that moment",
-               xlabel="hover distance at the hit", ylabel="landing distance (osu!px)")
-        out += _png(fig)
-    return out + ("<p class=note>A dip at 0 ms means you get closer to the pad (or touch it) as you hit. "
-                  "Lower boxes on the right chart mean that distance is where you aim best.</p>")
+# (id, nav label, question, how to read it, charts)
+SECTIONS = [
+    ("aim", "Aim", "Do you overshoot or fall short?",
+     "Each faint dot is one jump. The bright line is the typical miss for jumps of that length or speed: above "
+     "the middle line you went past the circle centre, below it you stopped short. The dashed lines mark the "
+     "circle's edge.", ["aim"]),
+    ("circle", "Hit position", "Where in the circle do you hit?",
+     "Every dot is one hit, drawn inside a circle the size of the map's circles, so every circle size lines up. "
+     "Left: turned so the jump always goes up, so top means past the centre and bottom means short. Right: as "
+     "you see it on screen. The ring is the circle's edge; the dot with a ring around it is your average hit.",
+     ["circle-along", "circle-screen"]),
+    ("sideways", "Streams", "Do you drift sideways?",
+     "Each curve shows where notes land to the side of the line from the last note: the higher the curve, the "
+     "more notes land there. A narrow, tall curve means you stay on the path. The bar under each curve is where "
+     "the middle half of the notes land.", ["sideways"]),
+    ("pen", "Pen height", "How close to the tablet do you hold the pen?",
+     "Each line is your typical pen height around the moment you hit a note (0 ms), one line per kind of note. "
+     "Up is higher above the tablet. Your tablet can't tell heights below its limit apart, so time at the "
+     "bottom line means at or very near the surface.", ["pen", "pen-accuracy", "pen-shake"]),
+    ("hand", "Tablet", "Where does your hand go?",
+     "Brighter means the pen was there more often while you played. Left: your whole tablet to scale, with the "
+     "play area you set in OpenTabletDriver drawn on it. Right: the osu! playfield, with where your cursor "
+     "went (or where the circles were).", ["tablet", "playfield"]),
+]
+CHART_TITLES = {"circle-along": "Along your jump", "circle-screen": "On screen",
+                "pen-accuracy": "How close to the centre you hit at each height",
+                "pen-shake": "How much your hand shakes at each height",
+                "tablet": "Your tablet", "playfield": "The osu! playfield"}
+ANSWER_KEY = {"aim": "aim", "circle": "circle", "sideways": "sideways", "pen": "pen", "hand": "tablet"}
+PAIRS = {"circle", "hand"}
 
 
-def _fmt(v: float, unit="mm") -> str:
-    return "–" if v is None or not np.isfinite(v) else f"{v:.3f} {unit}"
+def _chart(cid: str) -> str:
+    title = CHART_TITLES.get(cid)
+    head = f'<h3 class="chart-title">{html.escape(title)}</h3>' if title else ""
+    return f'<figure class="chart-box">{head}<div class="chart" data-chart="{cid}"></div></figure>'
+
+
+def _section(sid: str, question: str, how: str, charts: list[str], answer: str, extra: str = "") -> str:
+    body = "".join(_chart(c) for c in charts)
+    if sid in PAIRS:
+        body = f'<div class="pair">{body}</div>'
+    elif len(charts) > 1:
+        body = _chart(charts[0]) + f'<div class="pair">{"".join(_chart(c) for c in charts[1:])}</div>'
+    return (f'<section class="card" id="{sid}" aria-labelledby="{sid}-h">'
+            f'<h2 id="{sid}-h">{html.escape(question)}</h2>'
+            f'<p class="answer">{html.escape(answer)}</p>'
+            f'<div class="controls" data-for="{sid}"></div>{body}{extra}'
+            f'<p class="how">{html.escape(how)}</p>'
+            f'<details class="numbers" data-for="{sid}"><summary>Show numbers</summary><div></div></details>'
+            f'</section>')
+
+
+def _pen_extra(data: dict) -> str:
+    p = data["pen"]
+    if not p["has_hover"]:
+        return ""
+    share = p.get("touch_share") or 0.0
+    pct = f"{share:.0%}" if share == 0 or share >= 0.01 else "under 1%"
+    return f'<p class="note">The pen touched the tablet {pct} of the time during your plays.</p>'
+
+
+def _details(res: AnalysisResult) -> str:
+    flagged = [p for p in res.plays if not p.sync.ok]
+    rows = "".join(f"<li>{html.escape(p.name)}: paths {p.sync.residual_osupx:.1f} osu!px apart"
+                   f"{(' (' + html.escape(p.sync.reason) + ')') if p.sync.reason else ''}</li>" for p in flagged)
+    bad = (f"<h3>Plays left out for bad sync ({len(flagged)})</h3><ul>{rows}</ul>" if flagged else
+           "<h3>Plays left out for bad sync</h3><p class=\"note\">None.</p>")
+    why = ", ".join(f"{html.escape(str(k).replace('_', ' '))}: {n}" for k, n in sorted(res.why.items()))
+    skipped = "".join(f"<li>{html.escape(s)}</li>" for s in res.skipped)
+    skipped = (f"<h3>Skipped replays ({len(res.skipped)})</h3><p class=\"note\">{why}</p><ul>{skipped}</ul>"
+               if res.skipped else "<h3>Skipped replays</h3><p class=\"note\">None.</p>")
+    ia = res.ideal_area
+    if ia:
+        played_on = ", ".join(f"{a['width_mm']:.1f} × {a['height_mm']:.1f} mm ({a['n']} jumps)" for a in ia.get("areas", []))
+        area = (f"<p>Fitted from {ia['n']} jumps. Overaim factor X {ia['k_x']:+.3f}, Y {ia['k_y']:+.3f}.</p>"
+                + (f"<p>Played on: {played_on}. Each jump is measured against its own area.</p>"
+                   if len(ia.get("areas", [])) > 1 else "")
+                + f"<p>Suggested area: <strong>{ia['width_mm']:.1f} × {ia['height_mm']:.1f} mm</strong>.</p>")
+    else:
+        area = '<p class="note">No data yet.</p>'
+    return (f'<details class="card details" id="details"><summary><h2>Details</h2>'
+            f'<span class="summary-note">Plays left out, skipped replays and how this was measured</span></summary>'
+            f'<div class="details-body">{bad}{skipped}'
+            f"<h3>Ideal area (for information only)</h3>{area}"
+            "<h3>How this was measured</h3><p>Each play's pen log is lined up with its replay (or tosu recording) "
+            "to the millisecond, then every note is measured from the raw pen: where the pen was when the note "
+            "was hit, against the circle centre. Misses along the jump are overshoot or short; misses across it "
+            "are sideways drift. Plays whose paths could not be lined up within 3 osu!px are left out. Pen height "
+            "is the tablet's own hover reading, in its steps.</p></div></details>")
 
 
 def report_html(res: AnalysisResult, extra_sections: str = "") -> str:
-    good, flagged = res.good_plays, [p for p in res.plays if not p.sync.ok]
-    sh, ia = res.shake, res.ideal_area
-    hover = "".join(f"<tr><td>{k}–{k + 1}</td><td>{_fmt(v)}</td></tr>" for k, v in sh.get("by_hover", {}).items()) \
-        or "<tr><td colspan=2 class=note>Tablet does not report hover height.</td></tr>"
-    flagged_rows = "".join(f"<li>{html.escape(p.name)}: sync residual {p.sync.residual_osupx:.1f} osu!px</li>"
-                           for p in flagged)
-    skipped = "".join(f"<li>{html.escape(s)}</li>" for s in res.skipped) or "<li>none</li>"
-    played_on = ", ".join(f"{a['width_mm']:.1f} × {a['height_mm']:.1f} mm ({a['n']} jumps)"
-                          for a in (ia or {}).get("areas", []))
-    area = (f"<p>Fitted from {ia['n']} jumps. Overaim factor X {ia['k_x']:+.3f}, Y {ia['k_y']:+.3f}.</p>"
-            + (f"<p>Played on: {played_on}. Each jump is measured against its own area.</p>"
-               if len(ia.get("areas", [])) > 1 else "")
-            + f"<p>Suggested area: <b>{ia['width_mm']:.1f} × {ia['height_mm']:.1f} mm</b>.</p>") if ia else \
-        "<p class=note>No data yet.</p>"
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>HoverAim report</title>
-<style>{CSS}</style></head><body>
-<h1>HoverAim report</h1>
-<h2>Summary</h2>
-<table><tr><td>Hours logged</td><td>{res.hours_logged:.2f}</td></tr>
-<tr><td>Plays used</td><td>{len(good)} ({sum(p.source == "tosu" for p in good)} from tosu, {sum(p.failed for p in good)} failed)</td></tr>
-<tr><td>Plays flagged (bad sync, left out)</td><td>{len(flagged)}</td></tr>
-<tr><td>Replays skipped</td><td>{len(res.skipped)}</td></tr>
-<tr><td>Movements measured</td><td>{len(res.movements)}</td></tr></table>
-{f"<ul>{flagged_rows}</ul>" if flagged_rows else ""}
-<h2>Over/underaim</h2>{_aim_charts(res)}
-<h2>Stream stability</h2>{_stream_chart(res)}
-<h2>Shake</h2>
-<table><tr><td>Hovering on circles</td><td>{_fmt(sh.get("hold"))}</td></tr>
-<tr><td>During streams</td><td>{_fmt(sh.get("stream"))}</td></tr></table>
-<h3>By hover height</h3><table>{hover}</table>
-<h2>Hover distance around notes</h2>{_hover_section(res)}
-<h2>Ideal area (for information only)</h2>{area}
-{extra_sections}
-<h2>Skipped</h2><ul>{skipped}</ul>
+    data = build(res)
+    now = datetime.now()
+    written = f"{now.day} {now:%B %Y}"
+    good = len(res.good_plays)
+    nav = [("presets", "Presets")] if extra_sections else []
+    nav += [(sid, label) for sid, label, *_ in SECTIONS] + [("details", "Details")]
+    links = "".join(f'<a class="chip" href="#{sid}">{html.escape(label)}</a>' for sid, label in nav)
+    sections = "".join(_section(sid, q, how, charts, data["answers"][ANSWER_KEY[sid]],
+                                _pen_extra(data) if sid == "pen" else "")
+                       for sid, _, q, how, charts in SECTIONS)
+    presets = f'<section class="card" id="presets">{extra_sections}</section>' if extra_sections else ""
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><title>HoverAim report</title>
+<style>{_style()}</style></head><body>
+<a class="skip" href="#main">Skip to the report</a>
+<div class="page">
+<header class="top"><h1>HoverAim report</h1>
+<p class="meta">Written {written} · {good} play{'s' if good != 1 else ''} · {res.hours_logged:.1f} hours logged</p></header>
+<nav class="sections" aria-label="Sections">{links}</nav>
+<main id="main">
+<div id="tiles" class="tiles"></div>
+{presets}
+{sections}
+{_details(res)}
+</main></div>
+<div class="tooltip" id="tooltip" role="status" aria-live="polite" hidden></div>
+<script type="application/json" id="hoveraim-data">{_blob(data)}</script>
+<script>{_asset("report.js").decode()}</script>
 </body></html>"""
 
 
@@ -172,11 +197,17 @@ METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm"
            ("jump_overshoot_mm", "Landing overshoot past where you stop (mm, shown only)")]
 
 
-PRESET_NOTE = {"responsive": "least lag", "balanced": "middle", "stable": "steadiest, most lag"}
+PRESET_NOTE = {"responsive": "Least lag", "balanced": "In the middle", "stable": "Steadiest, most lag"}
+LAG_KEYS = [("lag_fast_ms", "fast moves"), ("lag_slow_ms", "slow moves"), ("lag_decel_ms", "jump ends"),
+            ("lag_start_ms", "jump starts")]
 
 
 def _fmt(v) -> str:
     return "–" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.3f}"
+
+
+def _short(v, digits=2) -> str:
+    return "–" if v is None or (isinstance(v, float) and not np.isfinite(v)) else f"{v:.{digits}f}"
 
 
 def _timings_table(timings: list[dict] | None) -> str:
@@ -185,14 +216,29 @@ def _timings_table(timings: list[dict] | None) -> str:
     rows = "".join(f"<tr><td>{html.escape(r['phase'])}</td><td>{r['seconds']:.1f}</td><td>{r['sim_sets']}</td>"
                    f"<td>{r['plays']}</td></tr>" for r in timings)
     total = sum(r["seconds"] for r in timings)
-    return (f"<h3>Time per phase</h3><table><tr><th>Phase</th><th>Time (s)</th><th>sim sets</th><th>Plays</th></tr>"
-            f"{rows}<tr><td><b>total</b></td><td><b>{total:.1f}</b></td><td></td><td></td></tr></table>")
+    return (f"<h3>Time per phase</h3><div class=\"table-wrap\"><table><thead><tr><th>Phase</th><th>Time (s)</th>"
+            f"<th>sim sets</th><th>Plays</th></tr></thead><tbody>{rows}<tr><td><strong>total</strong></td>"
+            f"<td><strong>{total:.1f}</strong></td><td></td><td></td></tr></tbody></table></div>")
+
+
+def _preset_card(name: str, params: dict | None, metrics: dict) -> str:
+    note = PRESET_NOTE.get(name, "")
+    head = (f'<div class="preset-head"><h3>{html.escape(name.capitalize())}</h3>'
+            f'<span class="preset-note">{html.escape(note)}</span></div>')
+    if params is None:
+        return f'<article class="preset">{head}<p class="note">No setting met this budget.</p></article>'
+    sliders = "".join(f'<div class="slider"><dt>{html.escape(label)}</dt><dd>{_short(params.get(k))}</dd></div>'
+                      for k, label in SLIDERS)
+    lags = " · ".join(f"{label} {_short(metrics.get(k), 1)} ms" for k, label in LAG_KEYS if metrics.get(k) is not None)
+    return (f'<article class="preset">{head}<dl class="sliders">{sliders}</dl>'
+            f'<p class="preset-lag"><span>Added lag</span> {html.escape(lags) or "–"}</p></article>')
 
 
 def presets_section(base: dict, presets: dict, timings: list[dict] | None = None) -> str:
-    """Three presets side by side: slider values to type into OTD, and what each measured on these plays."""
+    """Three preset cards: slider values to type into OTD and their added lag; the full simulated numbers and the
+    time per phase sit in a "More numbers" disclosure."""
     names = list(presets)
-    head = "".join(f"<th>{html.escape(n)}<br><small>{PRESET_NOTE.get(n, '')}</small></th>" for n in names)
+    head = "".join(f"<th>{html.escape(n)}<br><small>{html.escape(PRESET_NOTE.get(n, ''))}</small></th>" for n in names)
 
     def row(label, key, src):
         cells = []
@@ -201,18 +247,22 @@ def presets_section(base: dict, presets: dict, timings: list[dict] | None = None
             if params is None:
                 cells.append("<td>no setting met this budget</td>")
             else:
-                cells.append(f"<td><b>{_fmt((params if src == 'p' else metrics).get(key))}</b></td>")
+                cells.append(f"<td>{_fmt((params if src == 'p' else metrics).get(key))}</td>")
         return f"<tr><td>{label}</td>{''.join(cells)}</tr>"
 
     sl = "".join(row(label, k, "p") for k, label in SLIDERS)
     mt = "".join(row(label, k, "m") for k, label in METRICS)
-    return f"""<h2>Presets</h2>
-<p>Pick one and type these into OTD: HoverAim Filter. Each preset is the steadiest setting whose added lag
-stays within its budget (lag on fast moves, slow moves, jump ends and jump starts). Steadiest means the least stream
-wobble, shake on circles and stop distance, each counted against what it is with smoothing off. Stop distance
-barely moves between settings, so in practice the choice comes down to wobble and shake. Prediction is yours
-to set; fitting never changes it.</p>
-<table><tr><th>Slider</th>{head}</tr>{sl}</table>
+    cards = "".join(_preset_card(n, *presets[n]) for n in names)
+    return f"""<h2 id="presets-h">Which settings should you type into OTD?</h2>
+<p class="answer">Pick one preset and type these into OTD: HoverAim Filter.</p>
+<p class="intro">A preset is a set of filter slider values fitted to your own plays. Each one is the steadiest
+setting whose added lag stays within its budget (lag on fast moves, slow moves, jump ends and jump starts).
+Steadiest means the least stream wobble, shake on circles and stop distance, each counted against what it is with
+smoothing off. Stop distance barely moves between settings, so in practice the choice comes down to wobble and
+shake. Prediction is yours to set; fitting never changes it.</p>
+<div class="presets">{cards}</div>
+<details class="numbers"><summary>More numbers</summary><div>
+<h3>Slider values</h3><div class="table-wrap"><table><thead><tr><th>Slider</th>{head}</tr></thead><tbody>{sl}</tbody></table></div>
 <h3>Simulated on your logged plays</h3>
-<table><tr><th>Measure</th>{head}</tr>{mt}</table>
-{_timings_table(timings)}"""
+<div class="table-wrap"><table><thead><tr><th>Measure</th>{head}</tr></thead><tbody>{mt}</tbody></table></div>
+{_timings_table(timings)}</div></details>"""
