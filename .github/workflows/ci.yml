@@ -160,6 +160,7 @@ jobs:
           Check (-not (Test-Path -LiteralPath $app)) 'everything removed'
           Check ((PathCount) -eq 0) 'no PATH entry left'
           & (Join-Path $v1 'install.bat') -Uninstall bogus; Check ($LASTEXITCODE -eq 1) 'a bad option fails'
+          exit 0   # the step's result would otherwise be that last (expected) exit code 1
       # The one-line installer under Windows PowerShell 5.1 (what `irm ... | iex` gets on a stock Windows), against
       # a fake release served on 127.0.0.1: the rendered install.ps1, HoverAim.zip, the tool and SHA256SUMS.txt.
       - name: One-line installer (Windows PowerShell 5.1)
