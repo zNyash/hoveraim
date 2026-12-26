@@ -101,6 +101,7 @@ HA.tooltip = {
 			if (r.label) row.appendChild(HA.el("span", { "class": "tt-label" }, r.label));
 			t.appendChild(row);
 		});
+		var first = t.hidden;
 		t.hidden = false;
 		var w = t.offsetWidth, h = t.offsetHeight, vw = document.documentElement.clientWidth, vh = window.innerHeight;
 		var left = x + 14, top = y + 14;
@@ -109,7 +110,8 @@ HA.tooltip = {
 		left = Math.max(8, Math.min(left, vw - w - 8));
 		top = Math.max(8, Math.min(top, vh - h - 8));
 		t.style.transform = "translate(" + Math.round(left) + "px," + Math.round(top) + "px)";
-		t.classList.add("on");
+		if (first) requestAnimationFrame(function () { t.classList.add("on"); });  // let the first fade start from 0
+		else t.classList.add("on");
 	},
 	hide: function () {
 		var t = this.get();
@@ -354,8 +356,11 @@ HA.aimChart = function (data) {
 		"Positive is past the circle centre (overshoot), negative is short. Middle half: half of the jumps in that group miss by an amount in this range."));
 
 	function draw() {
-		var f = HA.frame(node, function (w) { return Math.round(Math.max(280, Math.min(440, w * 0.5))); }, true);
-		var m = { l: 56, r: 92, t: 12, b: 48 }, W = f.w, H = f.h;
+		var f = HA.frame(node, function (w) { return Math.round(Math.max(w < 520 ? 320 : 280, Math.min(440, w * 0.5))); }, true);
+		var narrow = f.w < 520, m = { l: 56, r: narrow ? 8 : 92, t: 12, b: 48 }, W = f.w, H = f.h;
+		var edgeLabel = function (yy, text) {
+			return narrow ? HA.s("text", { "class": "halo", x: W - m.r - 4, y: yy - 5, "text-anchor": "end" }, text) : HA.s("text", { x: W - m.r + 6, y: yy + 4 }, text);
+		};
 		var xi = mode === "distance" ? 0 : 1, bands = a.bands[mode];
 		var pts = a.points.filter(function (p) { return p[xi] !== null && p[2] !== null; });
 		var xs = pts.map(function (p) { return p[xi]; });
@@ -378,12 +383,12 @@ HA.aimChart = function (data) {
 		g.appendChild(HA.s("text", { "class": "label-strong", x: x0 + 8, y: top + 16 }, "overshoot \u2191"));
 		g.appendChild(HA.s("text", { "class": "label-strong", x: x0 + 8, y: bot - 8 }, "short \u2193"));
 		g.appendChild(HA.s("line", { "class": "zero", x1: x0, x2: x1, y1: zero, y2: zero }));
-		g.appendChild(HA.s("text", { x: x1 + 6, y: zero + 4 }, "circle centre"));
+		g.appendChild(edgeLabel(zero, "circle centre"));
 		if (r && r < ylim * 1.2) {
 			[r, -r].forEach(function (v) {
 				if (y(v) < top || y(v) > bot) return;
 				g.appendChild(HA.s("line", { "class": "edge", x1: x0, x2: x1, y1: y(v), y2: y(v) }));
-				g.appendChild(HA.s("text", { x: x1 + 6, y: y(v) + 4 }, "circle edge"));
+				g.appendChild(edgeLabel(y(v), "circle edge"));
 			});
 		}
 		// faint dots, on the canvas
@@ -410,7 +415,8 @@ HA.aimChart = function (data) {
 			var last = bpts[bpts.length - 1];
 			var ly = Math.min(Math.max(last[1] - 10, top + 12), bot - 4);
 			if (Math.abs(ly - zero) < 12) ly = last[1] < zero ? zero - 14 : zero + 18;
-			line.appendChild(HA.s("text", { "class": "label-strong", x: Math.min(last[0] + 8, x1 + 6), y: ly }, "typical miss"));
+			line.appendChild(narrow ? HA.s("text", { "class": "label-strong halo", x: last[0], y: last[1] + 18, "text-anchor": "end" }, "typical miss")
+				: HA.s("text", { "class": "label-strong", x: Math.min(last[0] + 8, x1 + 6), y: ly }, "typical miss"));
 		}
 		g.appendChild(line);
 		f.svg.appendChild(g);
@@ -712,7 +718,7 @@ HA.penCharts = function (data) {
 		if (!kinds.length) { HA.empty(node, "Not enough pen height data around notes yet."); return; }
 		var shown = mode === "compare" ? series.filter(function (s) { return s.id === pick[0] || s.id === pick[1]; }) : series.filter(function (s) { return s.on; });
 		var f = HA.frame(node, function (w) { return Math.round(Math.max(260, Math.min(400, w * 0.42))); });
-		var m = { l: 56, r: 112, t: 16, b: 48 }, W = f.w, H = f.h, off = p.offsets;
+		var narrow = f.w < 560, m = { l: 56, r: narrow ? 12 : 112, t: 16, b: 48 }, W = f.w, H = f.h, off = p.offsets;
 		var lo = HA.penY(limitRaw, close), hi = lo + 2;
 		shown.forEach(function (s) { line(s.id).forEach(function (v) { var h = HA.penY(v, close); if (h !== null) hi = Math.max(hi, h); }); });
 		hi = Math.ceil(hi + 0.5);
@@ -725,7 +731,8 @@ HA.penCharts = function (data) {
 		g.appendChild(HA.s("text", { "class": "label-strong", x: x(0) + 6, y: m.t + 12 }, "hit"));
 		g.appendChild(HA.s("line", { x1: m.l, x2: W - m.r, y1: y(lo), y2: y(lo), stroke: "var(--layer-5)", "stroke-width": 1.5 }));
 		g.appendChild(HA.s("text", { x: m.l + 6, y: y(lo) - 6 }, "near the surface (the tablet's limit)"));
-		g.appendChild(HA.s("text", { x: W - m.r + 8, y: m.t + 4 }, "\u2191 higher"));
+		g.appendChild(narrow ? HA.s("text", { x: W - m.r - 4, y: m.t + 12, "text-anchor": "end" }, "\u2191 higher")
+			: HA.s("text", { x: W - m.r + 8, y: m.t + 4 }, "\u2191 higher"));
 		var lines = HA.s("g"), groups = {}, path = {};
 		var pointsOf = function (k) { return off.map(function (o, i) { var h = HA.penY(line(k)[i], close); return h === null ? null : [x(o), y(h)]; }); };
 		var dpath = function (pts) { var d = "", pen = false; pts.forEach(function (q) { if (!q) { pen = false; return; } d += (pen ? "L" : "M") + q[0].toFixed(1) + "," + q[1].toFixed(1); pen = true; }); return d; };
@@ -748,7 +755,9 @@ HA.penCharts = function (data) {
 			if (band) gs.appendChild(HA.s("path", { "class": "band", d: band, fill: s.color, opacity: 0 }));
 			path[s.id] = pointsOf(s.id);
 			gs.appendChild(HA.s("path", { d: dpath(path[s.id]), fill: "none", stroke: "var(--layer-1)", "stroke-width": 5, "stroke-linejoin": "round" }));
-			gs.appendChild(HA.s("path", { d: dpath(path[s.id]), fill: "none", stroke: s.color, "stroke-width": 2.25, "stroke-linejoin": "round" }));
+			// after sliders is dashed: orange and yellow sit close, so it never rests on colour alone
+			gs.appendChild(HA.s("path", { d: dpath(path[s.id]), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round",
+				"stroke-dasharray": s.id === "slider" ? "6 3" : null }));
 			lines.appendChild(gs);
 			groups[s.id] = gs;
 		});
@@ -758,6 +767,7 @@ HA.penCharts = function (data) {
 			var pts = path[s.id].filter(Boolean), last = pts[pts.length - 1];
 			return last ? { y: last[1] + 4, x: last[0], s: s } : null;
 		}).filter(Boolean);
+		if (narrow) labels = [];
 		HA.spread(labels, 14, m.t + 10, H - m.b);
 		labels.forEach(function (l) { g.appendChild(HA.s("text", { x: l.x + 8, y: l.y, fill: l.s.color, style: "fill:" + l.s.color + ";font-weight:600" }, l.s.label)); });
 		var cross = HA.s("line", { "class": "crosshair", y1: m.t, y2: H - m.b, x1: -10, x2: -10, opacity: 0 });
@@ -894,6 +904,19 @@ HA.heatImage = function (grid) {
 	return { canvas: c, max: max, total: grid.reduce(function (s, r) { return s + r.reduce(function (a, b) { return a + b; }, 0); }, 0) };
 };
 
+/* The heat scale in words: rarely -> often, drawn from the same ramp. */
+HA.heatKey = function (g, x, y) {
+	var id = "heat-ramp-" + (HA._keys = (HA._keys || 0) + 1), defs = HA.s("defs"), lg = HA.s("linearGradient", { id: id });
+	[["0%", "oklch(29% 0.035 355)"], ["55%", "oklch(60% 0.13 355)"], ["100%", "oklch(90% 0.08 355)"]].forEach(function (st) {
+		lg.appendChild(HA.s("stop", { offset: st[0], "stop-color": st[1] }));
+	});
+	defs.appendChild(lg);
+	g.appendChild(defs);
+	g.appendChild(HA.s("text", { x: x, y: y + 4, "text-anchor": "end" }, "rarely"));
+	g.appendChild(HA.s("rect", { x: x + 6, y: y - 4, width: 64, height: 8, rx: 2, fill: "url(#" + id + ")" }));
+	g.appendChild(HA.s("text", { x: x + 76, y: y + 4 }, "often"));
+};
+
 HA.handCharts = function (data) {
 	var sec = HA.section("hand");
 	if (!sec) return;
@@ -924,7 +947,7 @@ HA.handCharts = function (data) {
 		if (!t) { HA.empty(tNode, "No tablet data yet."); return; }
 		var main = t.areas[0], rot = main ? main.rotation : 0, q = ((Math.round(rot / 90) % 4) + 4) % 4;
 		var VW = q % 2 ? t.h_mm : t.w_mm, VH = q % 2 ? t.w_mm : t.h_mm;
-		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + (t.areas.length > 1 ? 56 : 40); }, true);
+		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + 48 + (q ? 16 : 0) + (t.areas.length > 1 ? 16 : 0); }, true);
 		var pad = 8, k = (f.w - 2 * pad) / VW, top = 8;
 		var th = -q * Math.PI / 2, ct = Math.cos(th), st = Math.sin(th);
 		var T = function (x, y) { var dx = x - t.w_mm / 2, dy = y - t.h_mm / 2; return [pad + (ct * dx - st * dy + VW / 2) * k, top + (st * dx + ct * dy + VH / 2) * k]; };
@@ -947,15 +970,17 @@ HA.handCharts = function (data) {
 				fill: "none", stroke: i === 0 ? "var(--text)" : "var(--text-muted)", "stroke-width": i === 0 ? 1.75 : 1.25, "stroke-dasharray": i === 0 ? null : "5 4" }));
 			if (i) return;  // other areas are named in the caption, so labels never pile up
 			var minX = Math.min.apply(null, corners.map(function (p) { return p[0]; })), minY = Math.min.apply(null, corners.map(function (p) { return p[1]; }));
-			g.appendChild(HA.s("text", { "class": "halo label-strong", x: minX + 6, y: minY + 16 },
+			g.appendChild(HA.s("text", { "class": "halo label-strong", x: minX + 2, y: minY - top >= 20 ? minY - 6 : minY + 16 },
 				"play area " + HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm" + (t.areas.length > 1 ? ", " + a.plays + " play" + (a.plays === 1 ? "" : "s") : "")));
 		});
-		g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 18 }, t.name + ", active surface " + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm" +
-			(q ? ", drawn as you hold it (turned " + (q * 90) + "\u00b0)" : "")));
+		g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 18 }, t.name + ", active surface " + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm"));
+		var below = top + VH * k + 18;
+		if (q) g.appendChild(HA.s("text", { x: pad, y: (below += 16) }, "Drawn as you hold it (turned " + (q * 90) + "\u00b0)"));
 		if (t.areas.length > 1) {
 			var others = t.areas.slice(1).map(function (a) { return HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm (" + a.plays + " play" + (a.plays === 1 ? "" : "s") + ")"; });
-			g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 34 }, "Dashed: other areas you used, " + others.join(", ")));
+			g.appendChild(HA.s("text", { x: pad, y: (below += 16) }, "Dashed: other areas, " + others.join(", ")));
 		}
+		HA.heatKey(g, pad + VW * k - 110, below + 16);
 		f.svg.appendChild(g);
 		f.svg.setAttribute("aria-label", "Heatmap of where the pen was on your tablet during plays, with your play area drawn on it.");
 		var rows = t.grid.length, cols = t.grid[0].length;
@@ -974,7 +999,7 @@ HA.handCharts = function (data) {
 	function drawPlayfield() {
 		if (!hasPf) { HA.empty(pNode, "No cursor data yet."); return; }
 		var grid = pf[pfMode];
-		var f = HA.frame(pNode, function (w) { return Math.round((w - 16) * 384 / 512) + 40; }, true);
+		var f = HA.frame(pNode, function (w) { return Math.round((w - 16) * 384 / 512) + 48; }, true);
 		var pad = 8, k = (f.w - 2 * pad) / 512, top = 8;
 		var heat = HA.heatImage(grid), ctx = f.ctx;
 		ctx.save(); ctx.imageSmoothingEnabled = false;
@@ -982,7 +1007,8 @@ HA.handCharts = function (data) {
 		ctx.restore();
 		var g = HA.s("g");
 		g.appendChild(HA.s("rect", { x: pad, y: top, width: 512 * k, height: 384 * k, rx: 4, fill: "none", stroke: "var(--layer-4)", "stroke-width": 1.5 }));
-		g.appendChild(HA.s("text", { x: pad, y: top + 384 * k + 18 }, "osu! playfield, 512 \u00d7 384 osu!px, " + (pfMode === "cursor" ? "where your cursor was" : "where the circles were")));
+		g.appendChild(HA.s("text", { x: pad, y: top + 384 * k + 18 }, "osu! playfield, 512 \u00d7 384 osu!px"));
+		HA.heatKey(g, pad + 512 * k - 110, top + 384 * k + 30);
 		f.svg.appendChild(g);
 		f.svg.setAttribute("aria-label", "Heatmap of " + (pfMode === "cursor" ? "where your cursor was" : "where the circles were") + " on the osu! playfield.");
 		HA.interact(f, function (X, Y) {
@@ -1026,17 +1052,28 @@ HA.boot = function () {
 		} catch (e) { if (typeof console !== "undefined") console.error(e); }
 	});
 	HA.navSpy();
-	var lastW = document.documentElement.clientWidth, timer = null;
-	window.addEventListener("resize", function () {
+	// redraw when a chart's box changes width (window resize, fonts arriving, the pane opening), so marks
+	// are always drawn at the size they are shown
+	var timer = null;
+	var redraw = function () {
 		clearTimeout(timer);
 		timer = setTimeout(function () {
-			var w = document.documentElement.clientWidth;
-			if (w === lastW) return;
-			lastW = w;
+			var stale = Array.prototype.some.call(document.querySelectorAll(".chart"), function (n) {
+				var svg = n.querySelector("svg");
+				return svg && Math.abs(svg.getAttribute("width") - Math.max(240, Math.floor(n.clientWidth))) > 1;
+			});
+			if (!stale) return;
 			HA.tooltip.hide();
 			HA.charts.forEach(function (d) { try { d(); } catch (e) { console.error(e); } });
-		}, 150);
-	});
+		}, 120);
+	};
+	if (typeof ResizeObserver !== "undefined") {
+		var ro = new ResizeObserver(redraw);
+		Array.prototype.forEach.call(document.querySelectorAll(".chart"), function (n) { ro.observe(n); });
+	}
+	window.addEventListener("resize", redraw);
+	// a tooltip is pinned to where it was opened: once the page scrolls it no longer points at anything
+	window.addEventListener("scroll", function () { HA.tooltip.hide(); }, { passive: true });
 };
 if (typeof document !== "undefined") {
 	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", HA.boot);
