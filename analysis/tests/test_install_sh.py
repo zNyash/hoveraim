@@ -36,9 +36,10 @@ def ok(r):
 def test_first_install_plugin_only_by_default(box):
     r = ok(box.run("0.2.0", answers=[""]))
     assert TOOL_Q in r.out and "[y/N]" in r.out and "(about 70 MB)" in r.out
-    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt"]
+    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt", "metadata.json"]
     assert (box.plugin_dir / "HoverAim.dll").read_text() == "MZ plugin 0.2.0"
     assert (box.plugin_dir / "hoveraim-version.txt").read_text().strip() == "0.2.0"
+    assert '"PluginVersion": "0.2.0.0"' in (box.plugin_dir / "metadata.json").read_text()  # OTD's Plugin Manager shows it
     assert not box.tool.exists()
     st = box.state()
     assert st["tool"] is False and st["version"] == "0.2.0" and st["plugins"] == str(box.plugins)
@@ -148,7 +149,7 @@ def test_old_two_dll_install_migrated(box):
     r = ok(box.run("0.2.0", answers=[""]))
     assert "Installed: plugin (an older version), hoveraim tool 0.1.9" in r.out
     assert UPDATE_Q in r.out
-    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt"]
+    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt", "metadata.json"]
     assert "hoveraim 0.2.0" in subprocess.run([str(box.tool), "--version"], capture_output=True, text=True).stdout
     assert box.state() == {"plugins": str(box.plugins), "tool": True, "version": "0.2.0"}
     assert not (box.data / "uninstall.sh").exists() and box.kept.is_file()
@@ -157,7 +158,7 @@ def test_old_two_dll_install_migrated(box):
 def test_old_install_migrated_without_a_terminal(box):
     box.old_install()
     ok(box.run("0.2.0"))
-    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt"]
+    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt", "metadata.json"]
     assert box.state()["tool"] is True
 
 
@@ -481,7 +482,7 @@ def test_manual_zip_updates_an_old_install(box):
     box.old_install()
     unz = box.manual_zip("0.2.0")
     ok(box.run_file(unz / "hoveraim-setup.sh", answers=["y"]))
-    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt"]
+    assert box.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt", "metadata.json"]
     assert not (box.data / "uninstall.sh").exists()
 
 

@@ -49,7 +49,7 @@ def test_install_doc_covers_the_installer():
               "-Tool", "-NoTool", "-Update", "-Uninstall", "-DeleteData", "-Plugins", "-Version", "-Yes",
               "HOVERAIM_TOOL", "HOVERAIM_UPDATE", "HOVERAIM_UNINSTALL", "HOVERAIM_DELETE_DATA", "HOVERAIM_YES",
               "HOVERAIM_VERSION", "HOVERAIM_PLUGINS", "[scriptblock]::Create", "hoveraim-setup.sh",
-              "hoveraim-setup.bat", "install.json", "HoverAim.zip", "HoverAim.dll", "install.bat", "being checked"):
+              "hoveraim-setup.bat", "install.json", "HoverAim.zip", "HoverAim.dll", "install.bat", "Plugin Manager"):
         assert s in t, s
     for s in ("uninstall.sh", "uninstall.bat"):
         assert s not in t, s

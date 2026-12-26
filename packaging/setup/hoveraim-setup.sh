@@ -312,7 +312,8 @@ remove_strays() {
   [ -n "$strays" ] || return 0
   printf '%s' "$strays" | while IFS= read -r d; do
     for f in HoverAim.dll HoverAim.pdb HoverAim.deps.json HoverAim.Plugin.dll HoverAim.Plugin.pdb \
-             HoverAim.Plugin.deps.json HoverAim.Core.dll HoverAim.Core.pdb hoveraim-version.txt INSTALL.txt; do
+             HoverAim.Plugin.deps.json HoverAim.Core.dll HoverAim.Core.pdb hoveraim-version.txt INSTALL.txt \
+             metadata.json; do
       rm -f -- "$d/$f"
     done
     if rmdir -- "$d" 2>/dev/null; then
@@ -331,6 +332,9 @@ install_plugin() {
   rm -f -- "$plugin_dir/HoverAim.Plugin.dll" "$plugin_dir/HoverAim.Core.dll"   # 0.1.9 and older: two files
   mv -f -- "$plugin_dir/.HoverAim.dll.new" "$plugin_dir/HoverAim.dll"
   say "$latest" > "$plugin_dir/hoveraim-version.txt"
+  # what OTD's Plugin Manager shows (owner, version, links); older releases have none
+  meta="$(dirname -- "$src_dll")/metadata.json"
+  if [ -f "$meta" ]; then cp -f -- "$meta" "$plugin_dir/metadata.json"; fi
   remove_strays
 }
 

@@ -17,9 +17,9 @@ def _module():
 
 
 @pytest.mark.parametrize("os_name,files,executable", [
-    ("linux", ["HoverAim.dll", "INSTALL.txt", "hoveraim", "hoveraim-setup.sh", "install.sh"],
+    ("linux", ["HoverAim.dll", "INSTALL.txt", "hoveraim", "hoveraim-setup.sh", "install.sh", "metadata.json"],
      {"hoveraim", "hoveraim-setup.sh", "install.sh"}),
-    ("windows", ["HoverAim.dll", "INSTALL.txt", "hoveraim.exe", "hoveraim-setup.ps1", "install.bat"],
+    ("windows", ["HoverAim.dll", "INSTALL.txt", "hoveraim.exe", "hoveraim-setup.ps1", "install.bat", "metadata.json"],
      {"hoveraim.exe"}),
 ])
 def test_release_zip_has_one_plugin_dll(tmp_path, os_name, files, executable):

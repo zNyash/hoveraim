@@ -98,6 +98,7 @@ class Box:
         d.mkdir(parents=True)
         with zipfile.ZipFile(d / "HoverAim.zip", "w") as z:
             z.writestr("HoverAim.dll", f"MZ plugin {ver}")
+            z.writestr("metadata.json", '{"Name": "HoverAim", "PluginVersion": "' + ver + '.0"}')
             z.writestr("INSTALL.txt", f"HoverAim {ver}")
         exe(d / "hoveraim-linux-x64", tool_body(ver))
         self.boot.render(ver, d)
@@ -198,6 +199,7 @@ class Box:
         dlls = self.tmp / f"dlls-{ver}"
         dlls.mkdir()
         (dlls / "HoverAim.dll").write_text(f"MZ plugin {ver} (zip)")
+        (dlls / "metadata.json").write_text('{"Name": "HoverAim", "PluginVersion": "' + ver + '.0"}')
         prog = exe(self.tmp / f"prog-{ver}", tool_body(ver))
         z = rz.make_zip("linux", ver, dlls, prog, self.tmp / "dist")
         out = self.tmp / "Downloads" / f"HoverAim {ver}"

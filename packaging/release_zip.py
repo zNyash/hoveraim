@@ -45,6 +45,15 @@ def _add(z: zipfile.ZipFile, src: Path, name: str, executable: bool, version: st
     z.writestr(info, data)
 
 
+def _plugin_zip():
+    """packaging/plugin_zip.py, for the metadata.json it renders (one template for both zips)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("plugin_zip", Path(__file__).resolve().parent / "plugin_zip.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def make_zip(os_name: str, version: str, dlls_dir: Path, exe: Path, dist: Path) -> Path:
     spec = OSES[os_name]
     sources = [(Path(dlls_dir) / n, n, False) for n in DLLS]
@@ -59,6 +68,7 @@ def make_zip(os_name: str, version: str, dlls_dir: Path, exe: Path, dist: Path) 
     with zipfile.ZipFile(out, "w") as z:
         for src, name, executable in sources:
             _add(z, src, name, executable, version)
+        z.writestr("metadata.json", _plugin_zip().metadata_json(version))  # next to HoverAim.dll, for OTD
     return out
 
 

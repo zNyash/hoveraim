@@ -346,7 +346,8 @@ param(
 
     function Remove-Strays {
         $names = 'HoverAim.dll', 'HoverAim.pdb', 'HoverAim.deps.json', 'HoverAim.Plugin.dll', 'HoverAim.Plugin.pdb',
-                 'HoverAim.Plugin.deps.json', 'HoverAim.Core.dll', 'HoverAim.Core.pdb', 'hoveraim-version.txt', 'INSTALL.txt'
+                 'HoverAim.Plugin.deps.json', 'HoverAim.Core.dll', 'HoverAim.Core.pdb', 'hoveraim-version.txt', 'INSTALL.txt',
+                 'metadata.json'
         foreach ($d in $S.strays) {
             foreach ($n in $names) { Remove-InUse (Join-Path $d $n) }
             Clear-OldCopies $d
@@ -376,6 +377,9 @@ param(
             throw "Could not write the plugin into $pd ($($_.Exception.Message)). Close OpenTabletDriver (also from the tray icon), then run this again."
         }
         [IO.File]::WriteAllText((Join-Path $pd 'hoveraim-version.txt'), "$($S.latest)`n")
+        # what OTD's Plugin Manager shows (owner, version, links); older releases have none
+        $meta = Join-Path (Split-Path -Parent $S.srcDll) 'metadata.json'
+        if (Test-Path -LiteralPath $meta) { Copy-Item -LiteralPath $meta -Destination (Join-Path $pd 'metadata.json') -Force }
         Remove-Strays
     }
 

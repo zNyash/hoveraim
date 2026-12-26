@@ -185,6 +185,7 @@ class WinBox(Box):
         dlls = self.tmp / f"dlls-{ver}"
         dlls.mkdir()
         (dlls / "HoverAim.dll").write_text(f"MZ plugin {ver} (zip)")
+        (dlls / "metadata.json").write_text('{"Name": "HoverAim", "PluginVersion": "' + ver + '.0"}')
         z = rz.make_zip("windows", ver, dlls, self.rel / f"v{ver}" / "hoveraim-windows-x64.exe", self.tmp / "dist")
         out = self.tmp / "Downloads" / f"Hover Aim {ver}"
         with zipfile.ZipFile(z) as zf:
@@ -224,7 +225,7 @@ def ok(r):
 def test_first_install_plugin_only_by_default(wbox):
     r = ok(wbox.run("0.2.0", answers=[""]))
     assert TOOL_Q in r.out
-    assert wbox.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt"]
+    assert wbox.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt", "metadata.json"]
     assert not wbox.tool.exists() and wbox.state()["tool"] is False
     assert wbox.kept.is_file() and (wbox.data / "hoveraim-setup.bat").is_file()
 
@@ -263,7 +264,7 @@ def test_old_two_dll_install_migrated(wbox):
     (wbox.data / "uninstall.bat").write_text("rem old")
     r = ok(wbox.run("0.2.0", answers=[""]))
     assert "Installed: plugin (an older version), hoveraim tool 0.1.9" in r.out
-    assert wbox.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt"]
+    assert wbox.plugin_files() == ["HoverAim.dll", "hoveraim-version.txt", "metadata.json"]
     assert wbox.tool_version() == "hoveraim 0.2.0"
     assert wbox.state() == {"plugins": str(wbox.plugins), "tool": True, "version": "0.2.0"}
     assert not (wbox.data / "uninstall.bat").exists() and wbox.kept.is_file()

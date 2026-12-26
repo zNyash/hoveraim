@@ -31,6 +31,19 @@ def install_txt(version: str) -> bytes:
     return (ROOT / "packaging" / "INSTALL.txt").read_text(encoding="utf-8").replace(PLACEHOLDER, version).encode()
 
 
+def plugin_version(version: str) -> str:
+    """OTD wants four numbers: 0.2.0 -> 0.2.0.0 (anything after a dash, like -rc1, is dropped)."""
+    parts = (version.split("-")[0].split(".") + ["0"] * 4)[:4]
+    return ".".join(p if p.isdigit() else "0" for p in parts)
+
+
+def metadata_json(version: str) -> bytes:
+    """packaging/metadata.json (what OTD's Plugin Manager shows) with the release version filled in. SHA256 stays
+    null: the file sits inside the zip it would describe."""
+    t = (ROOT / "packaging" / "metadata.json").read_text(encoding="utf-8")
+    return t.replace("@PLUGIN_VERSION@", plugin_version(version)).replace(PLACEHOLDER, version).encode()
+
+
 def make_zip(build_dir: Path, dist: Path, version: str) -> Path:
     dll = Path(build_dir) / DLL
     if not dll.is_file():
@@ -42,6 +55,7 @@ def make_zip(build_dir: Path, dist: Path, version: str) -> Path:
         z.writestr("INSTALL.txt", install_txt(version))
         # OTD's Plugin Manager empties the folder when it installs a zip: the version file has to come with it.
         z.writestr("hoveraim-version.txt", version + "\n")
+        z.writestr("metadata.json", metadata_json(version))
     return out
 
 
