@@ -5,6 +5,14 @@ namespace HoverAim.Core.Log;
 
 public static class LogReader
 {
+    /// <summary>Reads a HAIM file from disk, even while the Logger still has it open for writing: on Windows,
+    /// File.OpenRead refuses a file someone is writing, so this lets writers (and deleters) share it.</summary>
+    public static (LogHeader Header, IReadOnlyList<LogRecord> Records) ReadFile(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Read(fs);
+    }
+
     /// <summary>Reads a whole HAIM file. A partial record at the end (crash mid-write) is ignored.</summary>
     public static (LogHeader Header, IReadOnlyList<LogRecord> Records) Read(Stream s)
     {

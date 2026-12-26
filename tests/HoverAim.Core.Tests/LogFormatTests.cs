@@ -36,6 +36,26 @@ public class LogFormatTests
     }
 
     [Fact]
+    public void ReadsALogTheLoggerStillHasOpen()
+    {
+        // The Logger keeps today's log open for writing (FileShare.Read, like SessionLog). On Windows a reader that
+        // doesn't allow writers (File.OpenRead) can't open it at all: hoveraim tune crashed on the current log.
+        var path = Path.Combine(Path.GetTempPath(), $"hoveraim-open-{Guid.NewGuid():N}.haim");
+        try
+        {
+            using var writing = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            using (var w = new LogWriter(writing, Header(), leaveOpen: true))
+                foreach (var r in Records) w.Write(r);
+            writing.Flush();
+
+            var (header, records) = LogReader.ReadFile(path);
+            Assert.Equal(Header(), header);
+            Assert.Equal(Records, records);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void RoundTripsHeaderAndRecords()
     {
         var ms = WriteSample(out _);

@@ -68,7 +68,7 @@ int Simulate(string log, FilterParams p, double from, double to, double hz, stri
     {
         LogHeader header;
         IReadOnlyList<LogRecord> records;
-        using (var fs = File.OpenRead(log)) (header, records) = LogReader.Read(fs);
+        (header, records) = LogReader.ReadFile(log);   // the Logger may still be writing it
         var window = records.Where(r => { var s = Simulator.UnixSeconds(r.UtcTicks); return s >= from && s <= to; }).ToList();
         cache[(log, from, to)] = entry = (header, window);
     }

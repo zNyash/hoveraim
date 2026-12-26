@@ -65,7 +65,9 @@ Turn on **HoverAim Filter** in OTD's Filters tab, then Save and Apply. That's it
 
 Keep the Logger on, so later tunes learn from your new plays.
 
-On Windows you can also open **HoverAim** from the Start menu whenever you want, for a menu with the same commands.
+On Windows, open a new terminal after installing so `hoveraim` works. And if you don't want to type commands, just run
+`hoveraim` with nothing after it (or open **HoverAim** from the Start menu on Windows) for a menu with the same
+commands.
 
 ## Docs
 
