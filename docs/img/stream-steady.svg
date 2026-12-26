@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" width="720" height="370" role="img" aria-label="Stream steadiness: how steady your speed is over the last 0.15 seconds">
+<title>Stream steadiness: is your speed steady?</title>
+<style>
+  text { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; }
+  .mut { fill: #59636e; } .t { font-size: 17px; font-weight: 600; } .h { font-size: 14px; font-weight: 600; }
+  .s { font-size: 13px; } .xs { font-size: 12px; }
+  .line { stroke: #0969da; stroke-width: 2.4; fill: none; stroke-linejoin: round; } .avg { stroke: #8c959f; stroke-width: 1.2; stroke-dasharray: 4 3; }
+  .band { fill: #0969da; fill-opacity: 0.12; } .grid { stroke: #d8dee4; stroke-width: 1; }
+  .card { fill: #f6f8fa; stroke: #d8dee4; } .good { fill: #1a7f37; } .mid { fill: #9a6700; } .bad { fill: #cf222e; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e6edf3; } .mut { fill: #9198a1; } .line { stroke: #4493f8; } .band { fill: #4493f8; }
+    .avg { stroke: #6e7681; } .grid { stroke: #30363d; } .card { fill: #161b22; stroke: #30363d; }
+    .good { fill: #3fb950; } .mid { fill: #d29922; } .bad { fill: #ff7b72; }
+  }
+</style>
+<text class="t" x="20" y="30">Stream steadiness: is your speed steady?</text>
+<text class="s mut" x="20" y="50">How fast your pen moves (its speed, not its position) during the last 0.15 seconds.</text>
+<rect class="card" x="20" y="66" width="218" height="258" rx="8"/>
+<text class="h" x="34" y="90">A flowing stream</text><text class="xs mut" x="34" y="108">speed stays about the same</text>
+<text class="xs mut" x="80" y="140" text-anchor="end">speed</text>
+<text class="xs mut" x="224" y="260" text-anchor="end">time →</text>
+<line class="grid" x1="86" y1="246.0" x2="224" y2="246.0"/><text class="xs mut" x="80" y="250.0" text-anchor="end">0 mm/s</text>
+<line class="grid" x1="86" y1="206.0" x2="224" y2="206.0"/><text class="xs mut" x="80" y="210.0" text-anchor="end">100 mm/s</text>
+<line class="grid" x1="86" y1="166.0" x2="224" y2="166.0"/><text class="xs mut" x="80" y="170.0" text-anchor="end">200 mm/s</text>
+<rect class="band" x="86" y="184.3" width="138" height="3.3"/>
+<line class="avg" x1="86" y1="185.9" x2="224" y2="185.9"/>
+<path class="line" d="M86.0 186.0 L92.9 183.7 L99.8 184.8 L106.7 187.7 L113.6 188.1 L120.5 185.5 L127.4 183.6 L134.3 185.2 L141.2 188.0 L148.1 187.8 L155.0 185.0 L161.9 183.6 L168.8 185.7 L175.7 188.2 L182.6 187.5 L189.5 184.5 L196.4 183.8 L203.3 186.3 L210.2 188.4 L217.1 187.0 L224.0 184.2"/>
+<text class="xs mut" x="34" y="272">Wobbles by 3% of its average</text>
+<text class="h good" x="34" y="298">Stream score: 1 (counts fully)</text>
+<rect class="card" x="251" y="66" width="218" height="258" rx="8"/>
+<text class="h" x="265" y="90">A stream speeding up</text><text class="xs mut" x="265" y="108">100 to 150 mm/s</text>
+<text class="xs mut" x="311" y="140" text-anchor="end">speed</text>
+<text class="xs mut" x="455" y="260" text-anchor="end">time →</text>
+<line class="grid" x1="317" y1="246.0" x2="455" y2="246.0"/><text class="xs mut" x="311" y="250.0" text-anchor="end">0 mm/s</text>
+<line class="grid" x1="317" y1="206.0" x2="455" y2="206.0"/><text class="xs mut" x="311" y="210.0" text-anchor="end">100 mm/s</text>
+<line class="grid" x1="317" y1="166.0" x2="455" y2="166.0"/><text class="xs mut" x="311" y="170.0" text-anchor="end">200 mm/s</text>
+<rect class="band" x="317" y="189.9" width="138" height="12.1"/>
+<line class="avg" x1="317" y1="196.0" x2="455" y2="196.0"/>
+<path class="line" d="M317.0 206.0 L323.9 205.0 L330.8 204.0 L337.7 203.0 L344.6 202.0 L351.5 201.0 L358.4 200.0 L365.3 199.0 L372.2 198.0 L379.1 197.0 L386.0 196.0 L392.9 195.0 L399.8 194.0 L406.7 193.0 L413.6 192.0 L420.5 191.0 L427.4 190.0 L434.3 189.0 L441.2 188.0 L448.1 187.0 L455.0 186.0"/>
+<text class="xs mut" x="265" y="272">Wobbles by 12% of its average</text>
+<text class="h good" x="265" y="298">Stream score: 1 (counts fully)</text>
+<rect class="card" x="482" y="66" width="218" height="258" rx="8"/>
+<text class="h" x="496" y="90">Jumping around</text><text class="xs mut" x="496" y="108">speed shoots up and drops</text>
+<text class="xs mut" x="542" y="140" text-anchor="end">speed</text>
+<text class="xs mut" x="686" y="260" text-anchor="end">time →</text>
+<line class="grid" x1="548" y1="246.0" x2="686" y2="246.0"/><text class="xs mut" x="542" y="250.0" text-anchor="end">0 mm/s</text>
+<line class="grid" x1="548" y1="206.0" x2="686" y2="206.0"/><text class="xs mut" x="542" y="210.0" text-anchor="end">100 mm/s</text>
+<line class="grid" x1="548" y1="166.0" x2="686" y2="166.0"/><text class="xs mut" x="542" y="170.0" text-anchor="end">200 mm/s</text>
+<rect class="band" x="548" y="161.7" width="138" height="52.0"/>
+<line class="avg" x1="548" y1="187.7" x2="686" y2="187.7"/>
+<path class="line" d="M548.0 222.0 L554.9 215.1 L561.8 197.1 L568.7 174.9 L575.6 156.9 L582.5 150.0 L589.4 156.9 L596.3 174.9 L603.2 197.1 L610.1 215.1 L617.0 222.0 L623.9 215.1 L630.8 197.1 L637.7 174.9 L644.6 156.9 L651.5 150.0 L658.4 156.9 L665.3 174.9 L672.2 197.1 L679.1 215.1 L686.0 222.0"/>
+<text class="xs mut" x="496" y="272">Wobbles by 45% of its average</text>
+<text class="h bad" x="496" y="298">Stream score: 0 (not steady)</text>
+<line class="line" x1="20" y1="332" x2="44" y2="332"/><text class="xs" x="50" y="336">your pen speed</text>
+<line class="avg" x1="160" y1="332" x2="184" y2="332"/><text class="xs" x="190" y="336">average speed</text>
+<rect class="band" x="300" y="324" width="24" height="14"/><text class="xs" x="330" y="336">typical wobble around the average (thin = steady)</text>
+<text class="xs mut" x="20" y="362">Wobbling 15% or less counts fully. From 15% to 40% it counts less and less. 40% or more doesn't count.</text>
+</svg>

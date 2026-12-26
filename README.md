@@ -72,6 +72,7 @@ On Windows you can also open **HoverAim** from the Start menu whenever you want,
 - [Installing](docs/install.md): the installer, portable OTD, manual install, uninstalling, tab completion
 - [The hoveraim tool](docs/tool.md): every command, and what the Logger records
 - [What each field does](docs/fields.md)
+- [How it works](docs/how-it-works.md): the filter step by step, Prediction, the Logger and how to read a log yourself
 - [FAQ](docs/faq.md)
 - [Building from source](docs/building.md)
 

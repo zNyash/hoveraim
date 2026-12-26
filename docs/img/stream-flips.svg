@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 700" width="720" height="700" role="img" aria-label="How Stream steadiness notices back-and-forth movement: flips and the size of the movement">
+<title>How Stream steadiness notices back-and-forth movement</title>
+<style>
+  text { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; }
+  .mut { fill: #59636e; } .t { font-size: 17px; font-weight: 600; } .h { font-size: 14px; font-weight: 600; }
+  .s { font-size: 13px; } .xs { font-size: 12px; }
+  .pen { stroke: #0969da; stroke-width: 2.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .penf { fill: #0969da; }
+  .flip { fill: #bf8700; } .flipt { fill: #9a6700; }
+  .box { stroke: #8c959f; stroke-width: 1.2; fill: none; stroke-dasharray: 4 3; }
+  .note { stroke: #8c959f; stroke-width: 1.5; fill: none; }
+  .card { fill: #f6f8fa; stroke: #d8dee4; }
+  .good { fill: #1a7f37; } .mid { fill: #9a6700; } .bad { fill: #cf222e; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e6edf3; } .mut { fill: #9198a1; } .pen { stroke: #4493f8; } .penf { fill: #4493f8; }
+    .flip { fill: #d29922; } .flipt { fill: #d29922; } .box, .note { stroke: #6e7681; }
+    .card { fill: #161b22; stroke: #30363d; } .good { fill: #3fb950; } .mid { fill: #d29922; } .bad { fill: #ff7b72; }
+  }
+</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="penf" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t" x="20" y="30">Stream steadiness: is your pen going back and forth in a small area?</text>
+<text class="s mut" x="20" y="50">It looks at your last 0.3 seconds of movement, and checks two things: how many flips, and how big the movement is.</text>
+<rect class="card" x="20" y="66" width="335" height="150" rx="8"/>
+<rect class="card" x="365" y="66" width="335" height="150" rx="8"/>
+<text class="h" x="36" y="90">A flip: you turn around</text>
+<text class="xs mut" x="36" y="108">Your direction turns more than 120°.</text>
+<path class="pen" d="M60 140 L230 140 Q262 140 262 160 Q262 180 230 180 L80 180" marker-end="url(#ar)"/>
+<circle class="flip" cx="262" cy="160" r="6"/><text class="xs flipt" x="274" y="164">flip</text>
+<text class="xs mut" x="36" y="205">Going right, then coming back left: that's a flip.</text>
+<text class="h" x="381" y="90">Not a flip: a corner</text>
+<text class="xs mut" x="381" y="108">A 90° turn, like the corner of a square, is too small.</text>
+<path class="pen" d="M405 140 L560 140 L560 185" marker-end="url(#ar)"/>
+<text class="xs mut" x="572" y="144">90°, not counted</text>
+<text class="xs mut" x="381" y="205">Square-shaped streams don't get counted here.</text>
+<rect class="card" x="20" y="232" width="335" height="215" rx="8"/>
+<text class="h" x="36" y="256">Small back and forth</text>
+<text class="xs mut" x="36" y="274">Fits in 15 mm, 3 flips</text>
+<rect class="box" x="151.5" y="302.0" width="72.0" height="74.0" rx="4"/>
+<path class="pen" d="M157.5 312.0 L205.5 312.0 Q217.5 312.0 217.5 321.0 Q217.5 330.0 205.5 330.0 L169.5 330.0 Q157.5 330.0 157.5 339.0 Q157.5 348.0 169.5 348.0 L205.5 348.0 Q217.5 348.0 217.5 357.0 Q217.5 366.0 205.5 366.0 L169.5 366.0" marker-end="url(#ar)"/>
+<circle class="flip" cx="217.5" cy="321.0" r="5"/>
+<circle class="flip" cx="157.5" cy="339.0" r="5"/>
+<circle class="flip" cx="217.5" cy="357.0" r="5"/>
+<text class="xs mut" x="187.5" y="396.0" text-anchor="middle">10 mm wide</text>
+<text class="h good" x="36" y="432">Stream score: 1 (counts fully)</text>
+<rect class="card" x="365" y="232" width="335" height="215" rx="8"/>
+<text class="h" x="381" y="256">A bit wider</text>
+<text class="xs mut" x="381" y="274">22.5 mm, 3 flips</text>
+<rect class="box" x="459.0" y="302.0" width="147.0" height="74.0" rx="4"/>
+<path class="pen" d="M465.0 312.0 L588.0 312.0 Q600.0 312.0 600.0 321.0 Q600.0 330.0 588.0 330.0 L477.0 330.0 Q465.0 330.0 465.0 339.0 Q465.0 348.0 477.0 348.0 L588.0 348.0 Q600.0 348.0 600.0 357.0 Q600.0 366.0 588.0 366.0 L477.0 366.0" marker-end="url(#ar)"/>
+<circle class="flip" cx="600.0" cy="321.0" r="5"/>
+<circle class="flip" cx="465.0" cy="339.0" r="5"/>
+<circle class="flip" cx="600.0" cy="357.0" r="5"/>
+<text class="xs mut" x="532.5" y="396.0" text-anchor="middle">22.5 mm wide</text>
+<text class="h mid" x="381" y="432">Stream score: 0.5 (counts half)</text>
+<rect class="card" x="20" y="462" width="335" height="215" rx="8"/>
+<text class="h" x="36" y="486">Big back and forth (jumps)</text>
+<text class="xs mut" x="36" y="504">40 mm, 2 flips</text>
+<rect class="box" x="61.5" y="532.0" width="252.0" height="56.0" rx="4"/>
+<path class="pen" d="M67.5 542.0 L295.5 542.0 Q307.5 542.0 307.5 551.0 Q307.5 560.0 295.5 560.0 L79.5 560.0 Q67.5 560.0 67.5 569.0 Q67.5 578.0 79.5 578.0 L295.5 578.0" marker-end="url(#ar)"/>
+<circle class="flip" cx="307.5" cy="551.0" r="5"/>
+<circle class="flip" cx="67.5" cy="569.0" r="5"/>
+<text class="xs mut" x="187.5" y="608.0" text-anchor="middle">40 mm wide</text>
+<text class="h bad" x="36" y="662">Stream score: 0 (too big)</text>
+<rect class="card" x="365" y="462" width="335" height="215" rx="8"/>
+<text class="h" x="381" y="486">Only one flip</text>
+<text class="xs mut" x="381" y="504">Fits in 15 mm, 1 flip</text>
+<rect class="box" x="496.5" y="532.0" width="72.0" height="38.0" rx="4"/>
+<path class="pen" d="M502.5 542.0 L550.5 542.0 Q562.5 542.0 562.5 551.0 Q562.5 560.0 550.5 560.0 L514.5 560.0" marker-end="url(#ar)"/>
+<circle class="flip" cx="562.5" cy="551.0" r="5"/>
+<text class="xs mut" x="532.5" y="590.0" text-anchor="middle">10 mm wide</text>
+<text class="h mid" x="381" y="662">Stream score: 0.5 (needs 2 flips)</text>
+<text class="xs mut" x="20" y="690">Up to 15 mm counts fully. From 15 to 30 mm it counts less and less. Past 30 mm it doesn't count. (Dots are flips.)</text>
+</svg>

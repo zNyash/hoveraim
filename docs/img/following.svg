@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" width="720" height="360" role="img" aria-label="The cursor catching up to a 10 mm pen jump at 6 Hz, a little more each report">
+<title>The cursor catching up to a 10 mm pen jump at 6 Hz</title>
+<style>
+  text { font-family: system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #1f2328; }
+  .mut { fill: #59636e; } .t { font-size: 17px; font-weight: 600; } .s { font-size: 13px; } .xs { font-size: 12px; }
+  .axis { stroke: #8c959f; stroke-width: 1; fill: none; } .grid { stroke: #d8dee4; stroke-width: 1; fill: none; }
+  .raw { stroke: #cf222e; stroke-width: 2; fill: none; } .rawt { fill: #cf222e; }
+  .out { stroke: #0969da; stroke-width: 1.4; fill: none; stroke-dasharray: 3 3; } .outf { fill: #0969da; } .outt { fill: #0969da; }
+  .gap { stroke: #8c959f; stroke-width: 1.2; fill: none; }
+  @media (prefers-color-scheme: dark) {
+    text { fill: #e6edf3; } .mut { fill: #9198a1; } .axis { stroke: #6e7681; } .grid { stroke: #30363d; }
+    .raw { stroke: #ff7b72; } .rawt { fill: #ff7b72; } .out { stroke: #4493f8; } .outf, .outt { fill: #4493f8; } .gap { stroke: #6e7681; }
+  }
+</style>
+<text class="t" x="70" y="28">Your pen jumps 10 mm. The cursor catches up a bit each report (6 Hz).</text>
+<text class="s mut" x="70" y="48">Each dot is one report, 7.5 ms apart. Each time, the cursor closes 22% of the gap that's left.</text>
+<line class="grid" x1="70" y1="300.0" x2="690" y2="300.0"/>
+<text class="xs mut" x="62" y="304.0" text-anchor="end">0 mm</text>
+<line class="grid" x1="70" y1="252.0" x2="690" y2="252.0"/>
+<text class="xs mut" x="62" y="256.0" text-anchor="end">2 mm</text>
+<line class="grid" x1="70" y1="204.0" x2="690" y2="204.0"/>
+<text class="xs mut" x="62" y="208.0" text-anchor="end">4 mm</text>
+<line class="grid" x1="70" y1="156.0" x2="690" y2="156.0"/>
+<text class="xs mut" x="62" y="160.0" text-anchor="end">6 mm</text>
+<line class="grid" x1="70" y1="108.0" x2="690" y2="108.0"/>
+<text class="xs mut" x="62" y="112.0" text-anchor="end">8 mm</text>
+<line class="grid" x1="70" y1="60.0" x2="690" y2="60.0"/>
+<text class="xs mut" x="62" y="64.0" text-anchor="end">10 mm</text>
+<text class="xs mut" x="70.0" y="318" text-anchor="middle">0 ms</text>
+<text class="xs mut" x="165.4" y="318" text-anchor="middle">15 ms</text>
+<text class="xs mut" x="260.8" y="318" text-anchor="middle">30 ms</text>
+<text class="xs mut" x="356.2" y="318" text-anchor="middle">45 ms</text>
+<text class="xs mut" x="451.5" y="318" text-anchor="middle">60 ms</text>
+<text class="xs mut" x="546.9" y="318" text-anchor="middle">75 ms</text>
+<text class="xs mut" x="642.3" y="318" text-anchor="middle">90 ms</text>
+<line class="axis" x1="70" y1="300" x2="690" y2="300"/>
+<path class="raw" d="M70 300.0 L70.0 60.0 L690 60.0"/>
+<text class="s rawt" x="690" y="52.0" text-anchor="end">Your pen</text>
+<path class="out" d="M70.0 300.0 L117.7 247.1 L165.4 205.9 L213.1 173.7 L260.8 148.6 L308.5 129.1 L356.2 113.9 L403.8 102.0 L451.5 92.7 L499.2 85.5 L546.9 79.9 L594.6 75.5 L642.3 72.1 L690.0 69.4"/>
+<circle class="outf" cx="70.0" cy="300.0" r="4.5"/>
+<circle class="outf" cx="117.7" cy="247.1" r="4.5"/>
+<circle class="outf" cx="165.4" cy="205.9" r="4.5"/>
+<circle class="outf" cx="213.1" cy="173.7" r="4.5"/>
+<circle class="outf" cx="260.8" cy="148.6" r="4.5"/>
+<circle class="outf" cx="308.5" cy="129.1" r="4.5"/>
+<circle class="outf" cx="356.2" cy="113.9" r="4.5"/>
+<circle class="outf" cx="403.8" cy="102.0" r="4.5"/>
+<circle class="outf" cx="451.5" cy="92.7" r="4.5"/>
+<circle class="outf" cx="499.2" cy="85.5" r="4.5"/>
+<circle class="outf" cx="546.9" cy="79.9" r="4.5"/>
+<circle class="outf" cx="594.6" cy="75.5" r="4.5"/>
+<circle class="outf" cx="642.3" cy="72.1" r="4.5"/>
+<circle class="outf" cx="690.0" cy="69.4" r="4.5"/>
+<text class="xs outt" x="125.7" y="263.1">2.2 mm</text>
+<text class="xs outt" x="173.4" y="221.9">3.9 mm</text>
+<text class="xs outt" x="221.1" y="189.7">5.3 mm</text>
+<line class="gap" x1="546.9" y1="73.9" x2="546.9" y2="64.0"/>
+<text class="xs mut" x="690" y="107.9" text-anchor="end">After 10 reports (75 ms): 9.2 mm, almost there</text>
+<text class="s outt" x="197.2" y="271.2">Cursor</text>
+</svg>
