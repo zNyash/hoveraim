@@ -1,6 +1,6 @@
 [project]
 name = "hoveraim"
-version = "0.1.8"
+version = "0.1.9"
 description = "Sync HoverAim pen logs to osu! stable replays, measure aim, fit filter values"
 requires-python = ">=3.13,<3.14"
 dependencies = [
