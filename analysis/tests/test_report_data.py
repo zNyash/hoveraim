@@ -1,0 +1,133 @@
+import json
+
+import numpy as np
+import pytest
+
+from hoveraim.analyze import AnalysisResult
+from hoveraim.metrics import OFFSETS_MS, Movement
+from hoveraim.report_data import MAX_POINTS, aim, answers, build, circle, pen, sideways
+
+
+def _mov(kind, along, across=0.0, dist=200.0, gap=300.0, hover=31.0, play=0, screen=True):
+    m = Movement(1, kind, dist, dist * 0.1, 0.0, gap, along, across, 0.0, 0.0, hover=hover, play=play)
+    if screen:
+        m.err_osu_x, m.err_osu_y, m.radius_osupx = along, across, 30.0
+    return m
+
+
+def _jump(along, across=0.0, dist=200.0, gap=300.0, hover=31.0, play=0):
+    return _mov("jump", along, across, dist, gap, hover, play)
+
+
+def _res(movs, **kw):
+    res = AnalysisResult()
+    res.movements = list(movs)
+    for k, v in kw.items():
+        setattr(res, k, v)
+    return res
+
+
+def test_aim_answer_on_target():
+    res = _res(_jump(a) for a in np.linspace(-1, 1, 40))
+    assert answers(build(res))["aim"] == "You land on target on average."
+
+
+def test_aim_answer_short_and_more_on_long():
+    movs = [_jump(-3.0, dist=d) for d in np.linspace(100, 200, 60)] + \
+           [_jump(-9.0, dist=d) for d in np.linspace(500, 600, 60)]
+    a = answers(build(_res(movs)))["aim"]
+    assert a.startswith("You fall short by about") and a.endswith("It grows on long jumps.")
+
+
+def test_aim_answer_overshoot_without_growth():
+    a = answers(build(_res(_jump(5.0, dist=d) for d in np.linspace(100, 600, 60))))["aim"]
+    assert a == "You overshoot by about 5 osu!px on jumps."
+
+
+def test_points_capped():
+    rng = np.random.default_rng(1)
+    res = _res(_jump(float(a), dist=float(d)) for a, d in zip(rng.normal(0, 5, 10_000), rng.uniform(100, 500, 10_000)))
+    a = aim(res)
+    assert len(a["points"]) == MAX_POINTS and a["total"] == 10_000
+    assert aim(res) == a
+
+
+def test_circle_skips_movements_without_screen_error():
+    movs = [_jump(1.0) for _ in range(5)] + [_mov("jump", 1.0, screen=False) for _ in range(3)]
+    c = circle(_res(movs))
+    assert c["jump"]["total"] == 5
+    assert c["jump"]["points"][0] == pytest.approx([1 / 30, 0.0, 1 / 30, 0.0], abs=1e-3)
+
+
+def test_circle_answer_short_and_right():
+    # across > 0 is the right of the path (osu! y points down)
+    res = _res(_jump(-6.0, across=6.0) for _ in range(20))
+    assert answers(build(res))["circle"] == "On jumps you hit slightly short and to the right of your path."
+
+
+def test_sideways_needs_20_notes():
+    res = _res(_mov("stream", 0.0, across=float(a), dist=40.0, gap=100.0) for a in np.linspace(-3, 3, 19))
+    assert "stream" not in sideways(res)
+
+
+def test_sideways_curve_and_answer():
+    rng = np.random.default_rng(2)
+    movs = [_mov("stream", 0.0, across=float(a), dist=40.0, gap=100.0) for a in rng.normal(0, 4, 300)] + \
+           [_mov("spaced_stream", 0.0, across=float(a), dist=90.0, gap=100.0) for a in rng.normal(0, 8, 300)]
+    s = sideways(_res(movs))
+    assert len(s["stream"]["xs"]) == 101 and len(s["stream"]["density"]) == 101
+    assert s["stream"]["q1"] < 0 < s["stream"]["q3"]
+    a = answers(build(_res(movs)))["sideways"]
+    assert a.startswith("Streams wander about") and a.endswith("spaced streams the most.")
+
+
+def _profiles(jump_dip=29):
+    jump = np.full((20, len(OFFSETS_MS)), 31.0)
+    jump[:, (OFFSETS_MS >= -70) & (OFFSETS_MS <= -40)] = jump_dip
+    return {"jump": jump, "stream": np.full((20, len(OFFSETS_MS)), 31.0)}
+
+
+def test_pen_direction_lift():
+    res = _res([_jump(0.0)], hover_profiles=_profiles())
+    a = answers(build(res))["pen"]
+    assert "On jumps you lift the pen about 2 steps" in a and "in streams you keep it at the same height" in a
+
+
+def test_pen_direction_lower():
+    jump = np.full((20, len(OFFSETS_MS)), 20.0)
+    jump[:, (OFFSETS_MS >= -70) & (OFFSETS_MS <= -40)] = 31.0
+    res = _res([_jump(0.0)], hover_profiles={"jump": jump})
+    assert answers(build(res))["pen"].startswith("On jumps you lower the pen about 11 steps just before the hit")
+
+
+def test_pen_without_hover():
+    res = _res([_jump(0.0, hover=float("nan"))], hover_profiles={})
+    p = pen(res)
+    assert p["has_hover"] is False
+    assert answers(build(res))["pen"] == "Your tablet does not report pen height."
+
+
+def test_hover_unknown_ignored():
+    movs = [_jump(1.0, hover=255.0) for _ in range(30)] + [_jump(1.0, hover=30.0) for _ in range(30)]
+    profiles = {"jump": np.full((10, len(OFFSETS_MS)), 255.0)}
+    p = pen(_res(movs, hover_profiles=profiles))
+    assert [b[0] for b in p["accuracy"]] == [30]
+    assert all(v is None or v != 255 for v in p["kinds"].get("jump", {}).get("median", []))
+
+
+def test_empty_result():
+    b = build(AnalysisResult())
+    json.dumps(b, allow_nan=False)
+    assert b["answers"]["aim"] == "No jumps measured yet."
+    assert b["answers"]["sideways"] == "No streams measured yet."
+
+
+def test_build_is_json_safe():
+    res = _res([_jump(1.0)], shake={"hold": float("nan"), "stream": float("inf"), "by_hover": {30: float("nan")}})
+    json.dumps(build(res), allow_nan=False)
+
+
+def test_old_movements_without_new_fields_are_left_out_of_circle_only():
+    movs = [_mov("jump", 2.0, screen=False) for _ in range(10)]
+    b = build(_res(movs))
+    assert b["circle"]["jump"]["total"] == 0 and b["aim"]["total"] == 10
