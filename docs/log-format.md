@@ -7,7 +7,7 @@ All numbers little-endian.
 | 0 | 4 bytes ASCII | magic `HAIM` |
 | 4 | uint16 | version = 1 |
 | 6 | uint32 | header JSON length N |
-| 10 | N bytes UTF-8 | header JSON (PascalCase keys): `Version, TabletName, DigitizerWidthMm, DigitizerHeightMm, DigitizerMaxX, DigitizerMaxY, StartUtcTicks, OtdSettingsJson` |
+| 10 | N bytes UTF-8 | header JSON (PascalCase keys): `Version, TabletName, DigitizerWidthMm, DigitizerHeightMm, DigitizerMaxX, DigitizerMaxY, StartUtcTicks, OtdSettingsJson, FilterParamsJson` |
 | 10+N | 20-byte records | until end of file; a partial last record is ignored |
 
 Record (20 bytes):
