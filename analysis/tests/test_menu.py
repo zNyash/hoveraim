@@ -1,4 +1,5 @@
 """The numbered menu you get when hoveraim starts with no arguments (double-click on Windows)."""
+import os
 import re
 import sys
 from pathlib import Path
@@ -134,7 +135,11 @@ def test_tune_report_and_progress_open_the_new_report(tmp_path, monkeypatch, cap
 
     def writes(argv):
         n.append(1)
-        {"tune": report, "report": report, "progress": progress}[argv[0]].write_text(f"<html>{len(n)}")
+        out = {"tune": report, "report": report, "progress": progress}[argv[0]]
+        out.write_text(f"<html>{len(n)}")
+        # Windows can stamp two quick writes with the same time: move each one a second on, as real runs are
+        t = 1_000_000_000 * (1_700_000_000 + len(n))
+        os.utime(out, ns=(t, t))
         return 0
     opened = []
     _run("1", "", "3", "", "5", "", "q", dispatch=writes, opened=opened)  # no tune saved: no apply prompt

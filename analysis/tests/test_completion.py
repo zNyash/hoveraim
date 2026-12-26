@@ -1,6 +1,7 @@
 """Tab-completion scripts built from the argparse tree."""
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -23,6 +24,10 @@ def test_completion_contains_visible_commands_only(shell):
     assert not re.search(r"(?<![\w-])analyze(?![\w-])", s), shell
 
 
+# On Windows "bash" on PATH is usually the WSL launcher (no Linux inside), not a bash to check scripts with.
+WSL_BASH = "bash on Windows is the WSL launcher, not a real bash"
+
+
 def test_unknown_shell_is_refused():
     with pytest.raises(ValueError):
         completion.script("tcsh", cli.build_parser())
@@ -30,6 +35,8 @@ def test_unknown_shell_is_refused():
 
 @pytest.mark.parametrize("shell,check", [("bash", ["bash", "-n"]), ("fish", ["fish", "-n"]), ("zsh", ["zsh", "-n"])])
 def test_completion_scripts_parse(shell, check, tmp_path):
+    if shell == "bash" and sys.platform == "win32":
+        pytest.skip(WSL_BASH)
     if not shutil.which(check[0]):
         pytest.skip(f"{check[0]} not installed")
     f = tmp_path / f"hoveraim.{shell}"
@@ -39,6 +46,8 @@ def test_completion_scripts_parse(shell, check, tmp_path):
 
 
 def test_bash_completion_offers_commands_and_presets(tmp_path):
+    if sys.platform == "win32":
+        pytest.skip(WSL_BASH)
     if not shutil.which("bash"):
         pytest.skip("bash not installed")
     f = tmp_path / "c.bash"
