@@ -118,10 +118,11 @@ def _print_menu() -> None:
     print(f"\nHoverAim {__version__}")
     for line in _status():
         print(line)
+    print()
     group = None
     for g, key, label, _ in CHOICES:
         if g != group:
-            print(f"\n{g}")
+            print(g)
             group = g
         print(f"  {key}  {label}")
     print("  q  Quit")
