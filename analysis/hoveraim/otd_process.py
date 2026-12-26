@@ -46,8 +46,17 @@ def _base(s: str | None) -> str:
     return PureWindowsPath(s).name.lower() if "\\" in s else Path(s).name.lower()
 
 
+HOSTS = {"dotnet", "dotnet.exe", "sh", "bash", "dash"}  # programs that run OTD's .dll or its wrapper script
+
+
 def _names(p: Proc) -> list[str]:
-    return [_base(p.name), _base(p.exe)] + [_base(a) for a in (p.cmd or [])[:2]]
+    """The names that say what the process is: its own name, its program file, argv[0], and argv[1] only when
+    argv[0] is dotnet or a shell running it (never an editor or pager that merely names an OTD file)."""
+    cmd = p.cmd or []
+    names = [_base(p.name), _base(p.exe)] + ([_base(cmd[0])] if cmd else [])
+    if len(cmd) > 1 and (_base(cmd[0]) in HOSTS or _base(p.exe) in HOSTS):
+        names.append(_base(cmd[1]))
+    return names
 
 
 def is_daemon(p: Proc) -> bool:

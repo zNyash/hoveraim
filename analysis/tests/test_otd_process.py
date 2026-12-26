@@ -163,3 +163,21 @@ def test_daemon_found_by_name_exe_or_command():
     assert [p.pid for p in find_daemons(f.runner)] == [5, 6]
     assert ux_running(f.runner)
     assert not ux_running(Fake(procs=[[dotnet]]).runner)
+
+
+def test_programs_that_merely_name_otd_are_never_the_daemon():
+    decoys = [Proc(10, "vim", "/usr/bin/vim", ["vim", "/usr/bin/otd-daemon"]),
+              Proc(11, "man", "/usr/bin/man", ["man", "otd-daemon"]),
+              Proc(12, "less", "/usr/bin/less", ["less", "/usr/lib/opentabletdriver/OpenTabletDriver.Daemon.dll"]),
+              Proc(13, "code", "/usr/bin/code", ["code", "OpenTabletDriver.UX.Gtk"])]
+    f = Fake(procs=[decoys])
+    assert find_daemons(f.runner) == [] and not ux_running(f.runner)
+    assert apply_live(SETTINGS, f.runner) == "not running"
+    assert f.kills == [] and f.spawns == []
+
+
+def test_daemon_run_by_dotnet_or_a_wrapper_script_is_found():
+    f = Fake(procs=[[Proc(5, "dotnet", "/usr/share/dotnet/dotnet",
+                          ["/usr/bin/dotnet", "/usr/lib/opentabletdriver/OpenTabletDriver.Daemon.dll"]),
+                     Proc(6, "sh", "/usr/bin/dash", ["/bin/sh", "/usr/bin/otd-daemon"])]])
+    assert [p.pid for p in find_daemons(f.runner)] == [5, 6]
