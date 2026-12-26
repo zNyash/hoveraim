@@ -260,11 +260,12 @@ def presets_section(base: dict, presets: dict, timings: list[dict] | None = None
     return f"""<h2 id="presets-h">Which settings should you type into OTD?</h2>
 <p class="answer">Pick one preset and type these into OTD: HoverAim Filter (or let hoveraim do it:
 <code>hoveraim apply balanced</code>).</p>
-<p class="intro">A preset is a set of filter slider values fitted to your own plays. Each one is the steadiest
+<p class="intro">A preset is a set of filter slider values tuned to your own plays. Each one is the steadiest
 setting whose added lag stays within its budget (lag on fast moves, slow moves, jump ends and jump starts).
 Steadiest means the least stream wobble, shake on circles and stop distance, each counted against what it is with
 smoothing off. Stop distance barely moves between settings, so in practice the choice comes down to wobble and
-shake. Prediction is yours to set; fitting never changes it.</p>
+shake. Braking weight and Stream steadiness stay on only when they clearly help (the notes on each card say
+why). Prediction is yours to set; tuning never changes it.</p>
 <div class="presets">{cards}</div>
 <details class="numbers"><summary>More numbers</summary><div>
 <h3>Slider values</h3><div class="table-wrap"><table><thead><tr><th>Slider</th>{head}</tr></thead><tbody>{sl}</tbody></table></div>
