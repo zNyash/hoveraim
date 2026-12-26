@@ -17,13 +17,15 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
       - name: Build (plugin, simulator, tests)
         run: dotnet build -c Release --nologo
       - name: dotnet test
         run: dotnet test tests/HoverAim.Core.Tests -c Release --no-build --nologo
       - name: pytest
         working-directory: analysis
-        run: uv run --python 3.13 pytest -q
+        run: uv run --python 3.13 pytest -q -n auto   # tests spread over all the runner's cores (pytest-xdist)
 
   # The installers, run for real in a temp profile whose folder names have a space and non-ASCII letters (like many
   # Windows user names): from the manual zip (offline), from the kept copy, and (Windows PowerShell 5.1) the one-line
