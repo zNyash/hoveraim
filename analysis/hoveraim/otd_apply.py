@@ -165,7 +165,10 @@ def write_preset(settings: Path, params: dict, now: datetime) -> tuple[Path, lis
     except OSError as e:
         backup.unlink(missing_ok=True)
         raise ApplyError(f"Couldn't write {settings} ({e}); the old file is untouched.") from None
-    _prune(settings)
+    try:
+        _prune(settings)
+    except OSError:  # the new file is in place: an old backup left over is no reason to fail
+        pass
     return backup, [t for t, _ in entries]
 
 
@@ -205,6 +208,9 @@ def undo(settings: Path, now: datetime) -> Path | None:
     done = settings.parent / src.name.replace("hoveraim-backup-", "hoveraim-undone-", 1)
     if done.exists():
         done = _free(settings.parent, "undone", m.group(2))
-    os.replace(src, done)
-    _prune(settings)
+    try:
+        os.replace(src, done)
+        _prune(settings)
+    except OSError:  # the old settings are back in place: bookkeeping trouble is no reason to fail
+        pass
     return done

@@ -556,15 +556,17 @@ def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None 
         print(*a, file=out)
     settings = Path(settings) if settings is not None else paths.otd_settings()
     now = datetime.now()
-    backup = None
+
+    def failed(e: BaseException) -> str:
+        return str(e) if isinstance(e, otd_apply.ApplyError) else f"Something went wrong: {e}"
+    # 1. change the file; a failure here leaves the old file (and no backup) behind
     try:
         if undo:
             restored = otd_apply.undo(settings, now)
             if restored is None:
                 say("Nothing to undo: hoveraim hasn't changed OpenTabletDriver's settings since the last undo.")
                 return 0
-            say("Put back OpenTabletDriver's settings from before the last apply.")
-            paths.update_settings(last_apply=None)
+            backup = None
         else:
             picked = _pick_preset(name, fit_file, fits_dir, say)
             if picked is None:
@@ -578,6 +580,15 @@ def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None 
                 say("That tune was made before tunes tested braking, so Braking weight is set to 0. "
                     "Run hoveraim tune to find out whether braking helps you.")
             backup, _ = otd_apply.write_preset(settings, params, now)
+    except (otd_apply.ApplyError, OSError) as e:
+        say(failed(e))
+        return 1
+    # 2. the file is changed: say what is in it, then make OTD use it
+    try:
+        if undo:
+            say("Put back OpenTabletDriver's settings from before the last apply.")
+            paths.update_settings(last_apply=None)
+        else:
             paths.update_settings(last_apply={"preset": name, "when": now.isoformat(timespec="seconds"),
                                               "fit": str(fit.get("path", ""))})
         say(f"Written to {settings}:")
@@ -586,8 +597,14 @@ def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None 
                               for k, label, fmt in APPLY_ROWS)
             say(f"  {tablet}: {cells}")
         how = otd_process.apply_live(settings, runner)
-    except otd_apply.ApplyError as e:
-        say(str(e))
+    except (otd_apply.ApplyError, OSError) as e:
+        say(failed(e))
+        if backup is not None:
+            say(f"The new values are in {settings}. Your old settings are in {backup}.\n"
+                "To put them back: hoveraim apply --undo")
+        else:
+            say(f"Your settings from before the last apply are back in {settings}; restart OpenTabletDriver to "
+                "use them.")
         return 1
     say(APPLIED[how])
     if how != "not running" and otd_process.ux_running(runner):
@@ -595,7 +612,6 @@ def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None 
     if backup is not None:
         say(f"Your old settings are kept in {backup.name}. To step back: hoveraim apply --undo")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

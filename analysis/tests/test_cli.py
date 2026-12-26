@@ -724,3 +724,84 @@ def test_apply_keeps_braking_a_new_tune_kept(tmp_path):
     assert cli.apply_preset("balanced", settings=otd, runner=_LiveRunner().runner, fits_dir=fits,
                             out=io.StringIO()) == 0
     assert read_back(otd)[0][1]["BrakingWeight"] == 1.5
+
+
+class _BrokenServiceRunner:
+    """OTD runs under an active systemd unit, its console client fails and the restart fails too."""
+
+    def __init__(self):
+        import subprocess
+        from hoveraim.otd_process import Proc, Runner
+
+        def run(args, timeout=None):
+            ok = args[:3] == ["systemctl", "--user", "is-active"]
+            return subprocess.CompletedProcess(args, 0 if ok else 1, "active\n" if ok else "", "")
+
+        def refuse(*a):
+            raise AssertionError(a)
+        self.runner = Runner(run=run, which={"otd": "/usr/bin/otd", "systemctl": "/usr/bin/systemctl"}.get,
+                             processes=lambda: [Proc(1, "otd-daemon", "/usr/bin/otd-daemon", None)], kill=refuse,
+                             spawn=refuse, sleep=lambda s: None, platform="linux", exists=lambda p: False, env={})
+
+
+def _after_write_says_how_to_undo(text, otd):
+    from hoveraim.otd_apply import backups
+    (b,) = backups(otd)
+    assert str(b) in text and "hoveraim apply --undo" in text and "new values" in text
+    assert "Traceback" not in text
+
+
+def test_apply_live_failing_after_the_write_says_how_to_undo(tmp_path):
+    import io
+    import hoveraim.cli as cli
+    from hoveraim.otd_apply import read_back
+    fits = tmp_path / "fits"
+    _saved_fit(fits, "2026-12-26T21:05:00")
+    otd = _otd_file(tmp_path)
+    out = io.StringIO()
+    assert cli.apply_preset("balanced", settings=otd, runner=_BrokenServiceRunner().runner, fits_dir=fits,
+                            out=out) == 1
+    text = out.getvalue()
+    assert "Couldn't restart the OpenTabletDriver service" in text
+    _after_write_says_how_to_undo(text, otd)
+    assert read_back(otd)[0][1]["ShakeSmoothingHz"] == 7.0  # the new values are in the file
+
+
+def test_an_oserror_after_the_write_says_how_to_undo(tmp_path, monkeypatch):
+    import io
+    import hoveraim.cli as cli
+    from hoveraim import paths
+
+    def boom(**kw):
+        raise PermissionError(13, "Permission denied", "settings.json")
+    monkeypatch.setattr(paths, "update_settings", boom)
+    fits = tmp_path / "fits"
+    _saved_fit(fits, "2026-12-26T21:05:00")
+    otd = _otd_file(tmp_path)
+    out = io.StringIO()
+    assert cli.apply_preset("balanced", settings=otd, runner=_LiveRunner().runner, fits_dir=fits, out=out) == 1
+    assert "Permission denied" in out.getvalue()
+    _after_write_says_how_to_undo(out.getvalue(), otd)
+
+
+@pytest.mark.parametrize("where", ["mkstemp", "write_preset"])
+def test_an_oserror_while_writing_leaves_no_backup(tmp_path, monkeypatch, where):
+    import io
+    import hoveraim.cli as cli
+    from hoveraim import otd_apply
+
+    def boom(*a, **kw):
+        raise OSError(28, "No space left on device")
+    if where == "mkstemp":
+        monkeypatch.setattr(otd_apply.tempfile, "mkstemp", boom)
+    else:
+        monkeypatch.setattr(otd_apply, "write_preset", boom)
+    fits = tmp_path / "fits"
+    _saved_fit(fits, "2026-12-26T21:05:00")
+    otd = _otd_file(tmp_path)
+    before = otd.read_text()
+    out = io.StringIO()
+    assert cli.apply_preset("balanced", settings=otd, runner=_LiveRunner().runner, fits_dir=fits, out=out) == 1
+    assert "No space left on device" in out.getvalue()
+    assert otd.read_text() == before and otd_apply.backups(otd) == []
+    assert "hoveraim apply --undo" not in out.getvalue()
