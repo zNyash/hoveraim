@@ -4,7 +4,8 @@ Only the four HoverAim Filter sliders change, in every profile that has the filt
 other setting stay as they are. Each write is preceded by a backup next to settings.json
 (settings.hoveraim-backup-YYYY-MM-DD_HHMMSS.json) and goes through a temporary file moved into place, so a failed
 write leaves the old file intact. `undo` steps back one apply at a time: it restores the newest backup not yet
-undone and renames it settings.hoveraim-undone-….json. The 10 newest HoverAim backups of both kinds are kept.
+undone and renames it settings.hoveraim-undone-….json. At most 10 HoverAim backups of both kinds are kept: undone
+copies are deleted first, and the oldest restorable backup (from before the first apply) last.
 Pure file work: applying the file live is otd_process's job.
 """
 from __future__ import annotations
@@ -96,7 +97,17 @@ def backups(settings: Path) -> list[Path]:
 
 
 def _prune(settings: Path) -> None:
-    for old in backups(settings)[KEEP:]:
+    """Keeps at most KEEP HoverAim backups. Undone copies go first (oldest first), then restorable backups oldest
+    first, but the oldest restorable one (the settings from before the first apply) only if nothing else can go."""
+    allb = backups(settings)
+    excess = len(allb) - KEEP
+    if excess <= 0:
+        return
+    oldest_first = list(reversed(allb))
+    undone = [b for b in oldest_first if _NAME.match(b.name).group(1) == "undone"]
+    restorable = [b for b in oldest_first if _NAME.match(b.name).group(1) == "backup"]
+    order = undone + restorable[1:] + restorable[:1]
+    for old in order[:excess]:
         try:
             old.unlink()
         except OSError:

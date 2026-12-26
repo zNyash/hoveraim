@@ -180,3 +180,33 @@ def test_written_file_keeps_its_permissions(otd):
     otd.chmod(0o644)
     write_preset(otd, PRESET, T0)
     assert otd.stat().st_mode & 0o777 == 0o644
+
+
+def _undo_to_the_end(otd, start):
+    n = 0
+    while undo(otd, start + timedelta(seconds=n)) is not None:
+        n += 1
+        assert n < 50
+    return n
+
+
+@pytest.mark.parametrize("applies,undos", [(10, 1), (12, 3)])
+def test_the_original_settings_stay_restorable(otd, applies, undos):
+    original = json.loads(otd.read_text())
+    for i in range(applies):
+        write_preset(otd, dict(PRESET, ShakeSmoothingHz=1.0 + i), T0 + timedelta(seconds=i))
+    for k in range(undos):
+        assert undo(otd, T0 + timedelta(minutes=1, seconds=k)) is not None
+    assert len(backups(otd)) <= 10
+    _undo_to_the_end(otd, T0 + timedelta(minutes=5))
+    assert json.loads(otd.read_text()) == original
+
+
+def test_pruning_drops_undone_copies_before_backups(otd):
+    for i in range(9):
+        write_preset(otd, dict(PRESET, ShakeSmoothingHz=1.0 + i), T0 + timedelta(seconds=i))
+    undo(otd, T0 + timedelta(minutes=1))  # 8 backups + 2 undone copies = 10
+    write_preset(otd, PRESET, T0 + timedelta(minutes=2))  # one too many: an undone copy goes, not a backup
+    names = [b.name for b in backups(otd)]
+    assert len(names) == 10
+    assert sum("-backup-" in n for n in names) == 9
