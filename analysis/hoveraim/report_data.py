@@ -6,6 +6,7 @@ import warnings
 
 import numpy as np
 
+from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import HOVER_BUCKET, OFFSETS_MS
 
 HOVER_LARGER_IS_CLOSER = True  # a larger hover value means the pen is closer to the tablet (31 = CTL-472's limit)
@@ -202,12 +203,88 @@ def pen(res) -> dict:
             "kinds": kinds, "accuracy": accuracy, "shake": shake_rows, "touch_share": touch_share(res)}
 
 
+def _in_window(play) -> np.ndarray:
+    lo, hi = play_window(play)
+    t = play.log.raw["t"]
+    return (t >= lo) & (t <= hi)
+
+
 def tablet(res) -> list:
-    return []
+    """One entry per tablet in the history (name and digitizer size), most recently used first: where the pen was
+    during plays (1 mm cells, row 0 = digitizer y 0) and every play area used on it."""
+    groups: dict[tuple, dict] = {}
+    for p in res.good_plays:
+        if not p.beatmap.objects:
+            continue
+        h = p.log.header
+        try:
+            w_mm, h_mm = float(h["DigitizerWidthMm"]), float(h["DigitizerHeightMm"])
+            ux, uy = float(h["DigitizerMaxX"]) / w_mm, float(h["DigitizerMaxY"]) / h_mm
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+        key = (str(h.get("TabletName") or "Tablet"), w_mm, h_mm)
+        cols, rows = max(int(round(w_mm)), 1), max(int(round(h_mm)), 1)
+        g = groups.setdefault(key, {"grid": np.zeros((rows, cols), np.int64), "areas": {}, "last": -np.inf})
+        raw = p.log.raw[_in_window(p)]
+        x = np.clip(raw["x"] / ux, 0, w_mm * (1 - 1e-9))
+        y = np.clip(raw["y"] / uy, 0, h_mm * (1 - 1e-9))
+        hist, _, _ = np.histogram2d(y, x, bins=[rows, cols], range=[[0, h_mm], [0, w_mm]])
+        g["grid"] += hist.astype(np.int64)
+        g["last"] = max(g["last"], play_window(p)[1])
+        try:
+            am = area_from_header(h)
+        except (ValueError, KeyError, TypeError):
+            continue
+        ak = (am.tablet_w_mm, am.tablet_h_mm, am.tablet_cx_mm, am.tablet_cy_mm, am.rotation_deg)
+        g["areas"][ak] = g["areas"].get(ak, 0) + 1
+    out = []
+    for (name, w_mm, h_mm), g in sorted(groups.items(), key=lambda kv: -kv[1]["last"]):
+        areas = [{"w": a[0], "h": a[1], "x": a[2], "y": a[3], "rotation": a[4], "plays": n}
+                 for a, n in sorted(g["areas"].items(), key=lambda kv: -kv[1])]
+        entry = {"name": name, "w_mm": w_mm, "h_mm": h_mm, "grid": g["grid"], "areas": areas}
+        entry.update(_area_use(g["grid"], areas[0]) if areas else {"area_used": None, "hand_at": None})
+        out.append(entry)
+    return out
+
+
+def _area_use(grid: np.ndarray, area: dict) -> dict:
+    """Share of the area's 1 mm cells the pen visited, and the busiest third of the area (as the screen sees it)."""
+    rows, cols = grid.shape
+    yy, xx = np.mgrid[0:rows, 0:cols] + 0.5
+    dx, dy = xx - area["x"], yy - area["y"]
+    th = np.deg2rad(-area["rotation"])  # tablet_to_screen's turn: into the area's own (screen) axes
+    u = np.cos(th) * dx - np.sin(th) * dy
+    v = np.sin(th) * dx + np.cos(th) * dy
+    inside = (np.abs(u) <= area["w"] / 2) & (np.abs(v) <= area["h"] / 2)
+    if not inside.any() or grid[inside].sum() == 0:
+        return {"area_used": None, "hand_at": None}
+    used = float((grid[inside] > 0).sum() / inside.sum())
+    c = grid[inside].astype(float)
+    col3 = np.clip(((u[inside] / area["w"] + 0.5) * 3).astype(int), 0, 2)
+    row3 = np.clip(((v[inside] / area["h"] + 0.5) * 3).astype(int), 0, 2)
+    r = int(np.argmax([c[row3 == i].sum() for i in range(3)]))
+    k = int(np.argmax([c[col3 == i].sum() for i in range(3)]))
+    return {"area_used": used, "hand_at": [("top", "centre", "bottom")[r], ("left", "centre", "right")[k]]}
 
 
 def playfield(res) -> dict:
-    return {}
+    """Where the cursor (raw pen, through each play's sync) and the circles were on the 512 x 384 playfield."""
+    cursor = np.zeros((48, 64), np.int64)
+    circles = np.zeros((48, 64), np.int64)
+    rng_ = [[0, 384], [0, 512]]
+    for p in res.good_plays:
+        if not p.beatmap.objects:
+            continue
+        try:
+            am = area_from_header(p.log.header)
+        except (ValueError, KeyError, TypeError):
+            continue
+        raw = p.log.raw[_in_window(p)]
+        osu = screen_to_osu(p.sync.pf, tablet_to_screen(am, np.column_stack([raw["x"], raw["y"]])))
+        cursor += np.histogram2d(osu[:, 1], osu[:, 0], bins=[48, 64], range=rng_)[0].astype(np.int64)
+        ob = np.array([[o.x, o.y] for o in p.beatmap.objects], float)
+        circles += np.histogram2d(ob[:, 1], ob[:, 0], bins=[48, 64], range=rng_)[0].astype(np.int64)
+    return {"cursor": cursor, "circles": circles}
 
 
 # ---- answer sentences -------------------------------------------------------------------------------------------
@@ -306,7 +383,13 @@ def _pen_answer(d: dict) -> str:
 
 
 def _tablet_answer(d: dict) -> str:
-    return "No tablet data yet."
+    t = d["tablet"][0] if d["tablet"] else None
+    if t is None or t.get("area_used") is None:
+        return "No tablet data yet."
+    r, c = t["hand_at"]
+    where = "centre" if r == c == "centre" else f"{r}-{c}" if "centre" not in (r, c) else \
+        (r if c == "centre" else c) if r != c else r
+    return f"You use about {round(100 * t['area_used'])}% of your play area; your hand sits most near the {where}."
 
 
 def answers(data: dict) -> dict[str, str]:

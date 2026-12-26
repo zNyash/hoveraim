@@ -131,3 +131,68 @@ def test_old_movements_without_new_fields_are_left_out_of_circle_only():
     movs = [_mov("jump", 2.0, screen=False) for _ in range(10)]
     b = build(_res(movs))
     assert b["circle"]["jump"]["total"] == 0 and b["aim"]["total"] == 10
+
+
+# ---- tablet and playfield heatmaps -------------------------------------------------------------------------------
+
+def _synced_play(name="a", tablet_name=None, shift_s=0.0, pressure=0):
+    from dataclasses import replace as dc_replace
+
+    from hoveraim.analyze import Play
+    from hoveraim.beatmap import Beatmap, HitObject
+    from hoveraim.sync import coarse_start, fine_sync
+    from synth import make_play, osu_path
+    log, rep = make_play()
+    hits = np.arange(2000, 58000, 400.0)
+    bm = Beatmap([HitObject(t, x, y, "circle") for t, (x, y) in zip(hits, osu_path(hits))], 4.0)
+    sync = fine_sync(log, rep, coarse_start(rep))
+    log.raw["pressure"] = pressure
+    if tablet_name:
+        log.header = dict(log.header, TabletName=tablet_name)
+    if shift_s:
+        sync = dc_replace(sync, start_wall=sync.start_wall + shift_s)
+        log.raw["t"] += shift_s
+    return Play(None, rep, log, bm, sync, label=name)
+
+
+def test_tablet_grid_counts_samples_in_play_window():
+    from hoveraim.report_data import play_window, tablet
+    res = _res([], plays=[_synced_play()])
+    t = tablet(res)[0]
+    log = res.good_plays[0].log
+    lo, hi = play_window(res.good_plays[0])
+    inside = ((log.raw["t"] >= lo) & (log.raw["t"] <= hi)).sum()
+    assert sum(map(sum, t["grid"])) == inside
+    assert len(t["grid"]) == round(t["h_mm"]) and len(t["grid"][0]) == round(t["w_mm"])
+    assert t["name"] == "Wacom CTL-472" and t["w_mm"] == 152.0
+
+
+def test_two_tablets_listed_most_recent_first():
+    from hoveraim.report_data import tablet
+    res = _res([], plays=[_synced_play("old", "Old Tablet"), _synced_play("new", "New Tablet", shift_s=3600)])
+    assert [x["name"] for x in tablet(res)] == ["New Tablet", "Old Tablet"]
+
+
+def test_area_keeps_rotation():
+    from hoveraim.report_data import tablet
+    a = tablet(_res([], plays=[_synced_play()]))[0]["areas"][0]
+    assert a["rotation"] == 180.0 and a["plays"] == 1
+    assert (a["w"], a["h"]) == (85.0, 58.0) and a["x"] == pytest.approx(104.26364)
+
+
+def test_playfield_cursor_counts_inside_512x384():
+    from hoveraim.report_data import playfield
+    pf = playfield(_res([], plays=[_synced_play()]))
+    assert len(pf["cursor"]) == 48 and len(pf["cursor"][0]) == 64
+    assert sum(map(sum, pf["cursor"])) > 0 and sum(map(sum, pf["circles"])) == 140
+
+
+def test_touch_share_counts_pressure_in_play_window():
+    from hoveraim.report_data import pen
+    assert pen(_res([], plays=[_synced_play(pressure=0)]))["touch_share"] == 0.0
+    assert pen(_res([], plays=[_synced_play(pressure=5)]))["touch_share"] == 1.0
+
+
+def test_tablet_answer_names_use_and_where():
+    a = build(_res([], plays=[_synced_play()]))["answers"]["tablet"]
+    assert a.startswith("You use about ") and "% of your play area; your hand sits most near the " in a
