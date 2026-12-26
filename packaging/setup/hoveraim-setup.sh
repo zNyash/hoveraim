@@ -662,6 +662,8 @@ hoveraim_main() {
   plugins=$default_plugins
   [ -z "$st_plugins" ] || plugins=$st_plugins
   [ -z "$plugins_arg" ] || plugins=$plugins_arg
+  # absolute, so install.json holds a folder that later runs from anywhere find again
+  case $plugins in /*) ;; *) plugins="$(pwd)/$plugins" ;; esac
   plugins=${plugins%/}
   case ${plugins##*/} in
     HoverAim) plugin_dir=$plugins; plugins=${plugins%/*} ;;

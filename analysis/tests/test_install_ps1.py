@@ -280,6 +280,17 @@ def test_portable_plugins_remembered(wbox):
 
 
 @win_ci
+def test_relative_plugins_path_is_remembered_as_absolute(wbox):
+    portable = wbox.tmp / "portable" / "Plugins"
+    url = f"{wbox.url}/v0.2.0/install.ps1"
+    r = wbox._ps(["-Command", f"Set-Location -LiteralPath '{wbox.tmp}'; "
+                  f"& ([scriptblock]::Create((irm '{url}'))) -Plugins portable\\Plugins"], [""], None)
+    ok(r)
+    assert (portable / "HoverAim" / "HoverAim.dll").is_file()
+    assert wbox.state()["plugins"] == str(portable)
+
+
+@win_ci
 def test_stray_copy_removed(wbox):
     stray = wbox.plugins / "HoverAim-0.1.9"
     stray.mkdir(parents=True)

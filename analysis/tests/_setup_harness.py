@@ -175,18 +175,18 @@ class Box:
         f.write_text("".join(a + "\n" for a in answers), encoding="utf-8")
         return {"HOVERAIM_TTY": str(f)}
 
-    def run(self, ver="0.2.0", *args, answers=None, env=None, script: bytes | None = None):
+    def run(self, ver="0.2.0", *args, answers=None, env=None, script: bytes | None = None, cwd=None):
         """The one-line installer: the release's install.sh piped into sh, as `curl ... | sh -s -- ARGS`."""
         script = script if script is not None else (self.rel / f"v{ver}" / "install.sh").read_bytes()
-        return self._go(["sh", "-s", "--", *args], script, answers, env)
+        return self._go(["sh", "-s", "--", *args], script, answers, env, cwd)
 
     def run_file(self, path: Path, *args, answers=None, env=None):
         """A script file run as `sh FILE ARGS` (the kept copy, or the unzipped manual zip)."""
         return self._go(["sh", str(path), *args], b"", answers, env)
 
-    def _go(self, cmd, stdin, answers, env):
+    def _go(self, cmd, stdin, answers, env, cwd=None):
         e = self.env({**self._answers(answers), **(env or {})})
-        r = subprocess.run(cmd, input=stdin, capture_output=True, env=e, cwd=self.tmp, timeout=60,
+        r = subprocess.run(cmd, input=stdin, capture_output=True, env=e, cwd=cwd or self.tmp, timeout=60,
                            start_new_session=True)
         r.out = r.stdout.decode("utf-8", "replace")
         r.err = r.stderr.decode("utf-8", "replace")

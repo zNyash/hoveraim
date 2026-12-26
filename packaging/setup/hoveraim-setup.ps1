@@ -708,7 +708,10 @@ param(
     $p = $S.defaultPlugins
     if ($S.stPlugins) { $p = $S.stPlugins }
     if ($pluginsArg) { $p = $pluginsArg }
-    $p = [IO.Path]::GetFullPath($p.Trim().Trim('"')).TrimEnd('\', '/')
+    # absolute, against PowerShell's current folder (not the process's), so install.json holds a folder later runs
+    # from anywhere find again
+    $p = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p.Trim().Trim('"'))
+    $p = [IO.Path]::GetFullPath($p).TrimEnd('\', '/')
     if ((Split-Path -Leaf $p) -ieq 'HoverAim') { $S.pluginDir = $p; $p = Split-Path -Parent $p }
     else { $S.pluginDir = Join-Path $p 'HoverAim' }
     $S.plugins = $p

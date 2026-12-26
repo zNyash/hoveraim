@@ -174,6 +174,17 @@ def test_portable_plugins_remembered(box):
     assert not (portable / "HoverAim").exists() and portable.is_dir()
 
 
+def test_relative_plugins_path_is_remembered_as_absolute(box):
+    """A relative --plugins is resolved against where it was typed, so later runs from elsewhere use that folder."""
+    portable = box.tmp / "portable" / "Plugins"
+    ok(box.run("0.2.0", "--plugins", "portable/Plugins", answers=["n"], cwd=box.tmp))
+    assert (portable / "HoverAim" / "HoverAim.dll").is_file()
+    assert box.state()["plugins"] == str(portable)
+    ok(box.run("0.2.1", "--update", cwd=box.home))
+    assert (portable / "HoverAim" / "HoverAim.dll").read_text() == "MZ plugin 0.2.1"
+    assert not (box.home / "portable").exists()
+
+
 def test_plugins_argument_naming_the_hoveraim_folder(box):
     portable = box.tmp / "P"
     ok(box.run("0.2.0", "--plugins", str(portable / "HoverAim"), answers=["n"]))
