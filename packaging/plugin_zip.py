@@ -40,6 +40,8 @@ def make_zip(build_dir: Path, dist: Path, version: str) -> Path:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(dll, DLL)
         z.writestr("INSTALL.txt", install_txt(version))
+        # OTD's Plugin Manager empties the folder when it installs a zip: the version file has to come with it.
+        z.writestr("hoveraim-version.txt", version + "\n")
     return out
 
 

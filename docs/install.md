@@ -179,8 +179,8 @@ For a machine without internet, or if you'd rather not pipe a script into a shel
 folder above (create it), and start OTD. If that folder still holds `HoverAim.Plugin.dll` or `HoverAim.Core.dll`
 from an older version, delete them: OTD would load the filter twice.
 
-Dragging `HoverAim.dll` or `HoverAim.zip` into OTD's Plugin Manager window: being checked, not confirmed yet. Use
-the installer or the steps above until then.
+You can also drag `HoverAim.zip` into OTD's Plugin Manager window, and it installs the plugin for you. That only
+installs the plugin, not the hoveraim tool, so use the installer if you want the tool too.
 
 ## Tab completion
 
