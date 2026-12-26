@@ -132,7 +132,8 @@ def _details(res: AnalysisResult) -> str:
         area = (f"<p>Fitted from {ia['n']} jumps. Overaim factor X {ia['k_x']:+.3f}, Y {ia['k_y']:+.3f}.</p>"
                 + (f"<p>Played on: {played_on}. Each jump is measured against its own area.</p>"
                    if len(ia.get("areas", [])) > 1 else "")
-                + f"<p>Suggested area: <strong>{ia['width_mm']:.1f} × {ia['height_mm']:.1f} mm</strong>.</p>")
+                + '<p>The suggested area this gives is drawn on your tablet under '
+                  '<a href="#hand">Where does your hand go?</a></p>')
     else:
         area = '<p class="note">No data yet.</p>'
     return (f'<details class="card details" id="details"><summary><h2>Details</h2>'

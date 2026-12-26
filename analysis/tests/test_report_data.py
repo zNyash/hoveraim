@@ -198,6 +198,34 @@ def test_tablet_answer_names_use_and_where():
     assert a.startswith("You use about ") and "% of your play area; your hand sits most near the " in a
 
 
+def _with_suggestion(res, w=84.0, h=57.0, n=50):
+    res.ideal_area = {"k_x": 0.0, "k_y": 0.0, "width_mm": w, "height_mm": h, "n": n,
+                      "areas": [{"width_mm": 85.0, "height_mm": 58.0, "n": n}]}
+    return res
+
+
+def test_tablet_carries_the_suggested_area():
+    from hoveraim.report_data import tablet
+    t = tablet(_with_suggestion(_res([], plays=[_synced_play()])))[0]
+    assert t["suggested"] == {"w": 84.0, "h": 57.0, "jumps": 50}
+
+
+def test_only_the_tablet_in_use_gets_the_suggestion():
+    from hoveraim.report_data import tablet
+    res = _with_suggestion(_res([], plays=[_synced_play("old", "Old Tablet"), _synced_play("new", "New Tablet", shift_s=3600)]))
+    assert [x.get("suggested") is not None for x in tablet(res)] == [True, False]
+
+
+def test_no_suggestion_without_jumps():
+    from hoveraim.report_data import tablet
+    assert tablet(_res([], plays=[_synced_play()]))[0].get("suggested") is None
+
+
+def test_tablet_answer_gives_the_suggested_area():
+    a = build(_with_suggestion(_res([], plays=[_synced_play()])))["answers"]["tablet"]
+    assert a.endswith("Your jumps suggest an area of 84.0 × 57.0 mm (you play on 85.0 × 58.0 mm).")
+
+
 def test_sideways_answer_talks_about_streams_when_jumps_are_there_too():
     rng = np.random.default_rng(3)
     movs = [_jump(0.0, across=float(a)) for a in rng.normal(0, 6, 300)] + \

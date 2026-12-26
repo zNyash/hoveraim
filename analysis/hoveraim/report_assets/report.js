@@ -947,7 +947,7 @@ HA.handCharts = function (data) {
 		if (!t) { HA.empty(tNode, "No tablet data yet."); return; }
 		var main = t.areas[0], rot = main ? main.rotation : 0, q = ((Math.round(rot / 90) % 4) + 4) % 4;
 		var VW = q % 2 ? t.h_mm : t.w_mm, VH = q % 2 ? t.w_mm : t.h_mm;
-		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + 48 + (q ? 16 : 0) + (t.areas.length > 1 ? 16 : 0); }, true);
+		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + 48 + (q ? 16 : 0) + (t.areas.length > 1 ? 16 : 0) + (t.suggested ? 16 : 0); }, true);
 		var pad = 8, k = (f.w - 2 * pad) / VW, top = 8;
 		var th = -q * Math.PI / 2, ct = Math.cos(th), st = Math.sin(th);
 		var T = function (x, y) { var dx = x - t.w_mm / 2, dy = y - t.h_mm / 2; return [pad + (ct * dx - st * dy + VW / 2) * k, top + (st * dx + ct * dy + VH / 2) * k]; };
@@ -973,6 +973,16 @@ HA.handCharts = function (data) {
 			g.appendChild(HA.s("text", { "class": "halo label-strong", x: minX + 2, y: minY - top >= 20 ? minY - 6 : minY + 16 },
 				"play area " + HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm" + (t.areas.length > 1 ? ", " + a.plays + " play" + (a.plays === 1 ? "" : "s") : "")));
 		});
+		if (t.suggested && main) {
+			// the suggested area from your jumps, same centre and turn as your play area
+			var sw = t.suggested.w / 2, sh = t.suggested.h / 2, sr = main.rotation * Math.PI / 180, sc = Math.cos(sr), ss = Math.sin(sr);
+			var sp = [[-sw, -sh], [sw, -sh], [sw, sh], [-sw, sh]].map(function (p) { return T(main.x + sc * p[0] - ss * p[1], main.y + ss * p[0] + sc * p[1]); });
+			g.appendChild(HA.s("polygon", { points: sp.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "),
+				fill: "none", stroke: "var(--accent-color)", "stroke-width": 1.75, "stroke-dasharray": "6 4" }));
+			var sMinX = Math.min.apply(null, sp.map(function (p) { return p[0]; })), sMaxY = Math.max.apply(null, sp.map(function (p) { return p[1]; }));
+			g.appendChild(HA.s("text", { "class": "halo label-strong", x: sMinX + 2, y: Math.min(sMaxY + 16, top + VH * k - 6), fill: "var(--accent-color)" },
+				"suggested " + HA.fmt(t.suggested.w, 1) + " \u00d7 " + HA.fmt(t.suggested.h, 1) + " mm"));
+		}
 		g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 18 }, t.name + ", active surface " + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm"));
 		var below = top + VH * k + 18;
 		if (q) g.appendChild(HA.s("text", { x: pad, y: (below += 16) }, "Drawn as you hold it (turned " + (q * 90) + "\u00b0)"));
@@ -980,6 +990,8 @@ HA.handCharts = function (data) {
 			var others = t.areas.slice(1).map(function (a) { return HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm (" + a.plays + " play" + (a.plays === 1 ? "" : "s") + ")"; });
 			g.appendChild(HA.s("text", { x: pad, y: (below += 16) }, "Dashed: other areas, " + others.join(", ")));
 		}
+		if (t.suggested && main) g.appendChild(HA.s("text", { x: pad, y: (below += 16) },
+			"Pink dashed: the area your jumps suggest (from " + t.suggested.jumps + " jumps). Smaller if you stop short, bigger if you overshoot."));
 		HA.heatKey(g, pad + VW * k - 110, below + 16);
 		f.svg.appendChild(g);
 		f.svg.setAttribute("aria-label", "Heatmap of where the pen was on your tablet during plays, with your play area drawn on it.");

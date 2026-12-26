@@ -252,6 +252,11 @@ def tablet(res) -> list:
         entry = {"name": name, "w_mm": w_mm, "h_mm": h_mm, "grid": g["grid"], "areas": areas}
         entry.update(_area_use(g["grid"], areas[0]) if areas else {"area_used": None, "hand_at": None})
         out.append(entry)
+    ia = getattr(res, "ideal_area", None) or {}
+    if out and ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0:
+        # from how far you go on jumps (metrics.ideal_area); drawn on the tablet you play on now
+        out[0]["suggested"] = {"w": round(float(ia["width_mm"]), 1), "h": round(float(ia["height_mm"]), 1),
+                               "jumps": int(ia["n"])}
     return out
 
 
@@ -398,7 +403,13 @@ def _tablet_answer(d: dict) -> str:
     r, c = t["hand_at"]
     where = "centre" if r == c == "centre" else f"{r}-{c}" if "centre" not in (r, c) else \
         (r if c == "centre" else c) if r != c else r
-    return f"You use about {round(100 * t['area_used'])}% of your play area; your hand sits most near the {where}."
+    s = f"You use about {round(100 * t['area_used'])}% of your play area; your hand sits most near the {where}."
+    sg = t.get("suggested")
+    if sg and t["areas"]:
+        a = t["areas"][0]
+        s += (f" Your jumps suggest an area of {sg['w']:.1f} × {sg['h']:.1f} mm"
+              f" (you play on {a['w']:.1f} × {a['h']:.1f} mm).")
+    return s
 
 
 def answers(data: dict) -> dict[str, str]:

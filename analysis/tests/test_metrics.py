@@ -106,6 +106,7 @@ def test_report_says_which_areas_the_suggestion_came_from():
     html = report_html(res)
     assert "85.0 × 58.0 mm (30 jumps)" in html
     assert "83.1 × 55.9 mm (20 jumps)" in html
+    assert "Suggested area: <strong>" not in html  # shown under "Where does your hand go?" now
 
 
 def _line_with_sideways_sine(amp_mm, hz=30.0, speed=60.0, seconds=2.0):
