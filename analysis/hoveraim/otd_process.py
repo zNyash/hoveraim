@@ -273,8 +273,11 @@ def apply_live(settings: Path, r: Runner | None = None) -> str:
     client = console_client(r, daemons)
     if client and _ok(r, client + ["loadsettings", str(settings)], CLIENT_TIMEOUT_S):
         return "applied live"
-    if active and _ok(r, ["systemctl", "--user", "restart", UNIT], 30):
-        return "restarted the OTD service"
+    if active:  # the daemon belongs to the unit: never kill it and start one outside systemd
+        if _ok(r, ["systemctl", "--user", "restart", UNIT], 30):
+            return "restarted the OTD service"
+        raise ApplyError("Couldn't restart the OpenTabletDriver service. The new values are written to the settings "
+                         f"file; restart the service yourself to use them: systemctl --user restart {UNIT}")
     if daemons:
         _restart_daemon(r, daemons)
         return "restarted the OTD daemon"

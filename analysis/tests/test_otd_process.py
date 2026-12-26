@@ -181,3 +181,14 @@ def test_daemon_run_by_dotnet_or_a_wrapper_script_is_found():
                           ["/usr/bin/dotnet", "/usr/lib/opentabletdriver/OpenTabletDriver.Daemon.dll"]),
                      Proc(6, "sh", "/usr/bin/dash", ["/bin/sh", "/usr/bin/otd-daemon"])]])
     assert [p.pid for p in find_daemons(f.runner)] == [5, 6]
+
+
+def test_failed_service_restart_never_falls_back_to_killing_its_daemon():
+    f = Fake(procs=[[DAEMON]], which={"otd": "/usr/bin/otd", "systemctl": "/usr/bin/systemctl"},
+             results={("/usr/bin/otd",): (1, ""), IS_ACTIVE: (0, "active\n"), RESTART: (1, "")})
+    with pytest.raises(ApplyError) as e:
+        apply_live(SETTINGS, f.runner)
+    msg = str(e.value)
+    assert "systemctl --user restart opentabletdriver.service" in msg and "written" in msg
+    assert f.kills == [] and f.spawns == []
+    assert not any(c[0] == "taskkill" for c in f.calls)
