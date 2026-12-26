@@ -17,11 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_BUILD = ROOT / "src" / "HoverAim.Plugin" / "bin" / "Release" / "net8.0"
 DLLS = ("HoverAim.dll",)
 PLACEHOLDER = "@VERSION@"
-VERSIONED = {"INSTALL.txt"}  # text files that get the release version in place of @VERSION@
+VERSIONED = {"INSTALL.txt", "hoveraim-setup.sh"}  # text files that get the release version in place of @VERSION@
 SCRIPTS = ROOT / "packaging" / "scripts"
+SETUP = ROOT / "packaging" / "setup"
 OSES = {
-    "linux": dict(exe="hoveraim-linux-x64", name="hoveraim", scripts=("install.sh", "uninstall.sh")),
-    "windows": dict(exe="hoveraim-windows-x64.exe", name="hoveraim.exe", scripts=("install.bat", "uninstall.bat")),
+    "linux": dict(exe="hoveraim-linux-x64", name="hoveraim",
+                  scripts=(SETUP / "hoveraim-setup.sh", SETUP / "install.sh")),
+    "windows": dict(exe="hoveraim-windows-x64.exe", name="hoveraim.exe",
+                    scripts=(SCRIPTS / "install.bat", SCRIPTS / "uninstall.bat")),
 }
 
 
@@ -47,7 +50,7 @@ def make_zip(os_name: str, version: str, dlls_dir: Path, exe: Path, dist: Path) 
     spec = OSES[os_name]
     sources = [(Path(dlls_dir) / n, n, False) for n in DLLS]
     sources.append((Path(exe), spec["name"], True))
-    sources += [(SCRIPTS / s, s, s.endswith(".sh")) for s in spec["scripts"]]
+    sources += [(s, s.name, s.name.endswith(".sh")) for s in spec["scripts"]]
     sources.append((ROOT / "packaging" / "INSTALL.txt", "INSTALL.txt", False))
     missing = [str(src) for src, _, _ in sources if not src.is_file()]
     if missing:

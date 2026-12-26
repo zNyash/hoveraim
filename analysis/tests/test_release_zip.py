@@ -17,8 +17,8 @@ def _module():
 
 
 @pytest.mark.parametrize("os_name,files,executable", [
-    ("linux", ["HoverAim.dll", "INSTALL.txt", "hoveraim", "install.sh", "uninstall.sh"],
-     {"hoveraim", "install.sh", "uninstall.sh"}),
+    ("linux", ["HoverAim.dll", "INSTALL.txt", "hoveraim", "hoveraim-setup.sh", "install.sh"],
+     {"hoveraim", "hoveraim-setup.sh", "install.sh"}),
     ("windows", ["HoverAim.dll", "INSTALL.txt", "hoveraim.exe", "install.bat", "uninstall.bat"], {"hoveraim.exe"}),
 ])
 def test_release_zip_has_one_plugin_dll(tmp_path, os_name, files, executable):
@@ -43,3 +43,17 @@ def test_missing_program_is_reported(tmp_path):
     m = _module()
     with pytest.raises(SystemExit, match="hoveraim"):
         m.make_zip("linux", "1", tmp_path, tmp_path / "nope", tmp_path / "dist")
+
+
+def test_linux_zip_carries_the_setup_script_with_its_version(tmp_path):
+    m = _module()
+    build = tmp_path / "bin"
+    build.mkdir()
+    (build / "HoverAim.dll").write_bytes(b"MZ")
+    exe = tmp_path / "prog"
+    exe.write_bytes(b"program")
+    with zipfile.ZipFile(m.make_zip("linux", "1.2.3", build, exe, tmp_path / "dist")) as z:
+        setup = z.read("hoveraim-setup.sh").decode()
+        assert "version='1.2.3'" in setup and "@VERSION@" not in setup
+        assert b"hoveraim-setup.sh" in z.read("install.sh")
+        assert b"1.2.3" in z.read("INSTALL.txt")

@@ -1,5 +1,6 @@
-"""Builds a release's one-line installers: packaging/bootstrap/install.sh and install.ps1 with their release's
-version built in, then SHA256SUMS.txt over every file in the output folder (the zips included).
+"""Builds a release's one-line installers with their release's version built in: install.sh (from
+packaging/setup/hoveraim-setup.sh) and install.ps1, then SHA256SUMS.txt over every file in the output folder (the
+zips and the tool included).
 
 Usage:  python packaging/bootstrap.py --version X.Y.Z --out DIR
 The release workflow runs it after the zips are in DIR, so the sums file covers them too.
@@ -12,8 +13,11 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ROOT / "packaging" / "bootstrap"
-SCRIPTS = ("install.sh", "install.ps1")
+# release asset name -> source file
+SOURCES = {
+    "install.sh": ROOT / "packaging" / "setup" / "hoveraim-setup.sh",
+    "install.ps1": ROOT / "packaging" / "bootstrap" / "install.ps1",
+}
 PLACEHOLDER = "@VERSION@"
 SUMS = "SHA256SUMS.txt"
 VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z.-]*$")
@@ -27,8 +31,8 @@ def render(version: str, out: Path) -> list[Path]:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    for name in SCRIPTS:
-        text = (SOURCES / name).read_bytes().decode("utf-8")
+    for name, src in SOURCES.items():
+        text = src.read_bytes().decode("utf-8")
         if PLACEHOLDER not in text:
             raise ValueError(f"{name} has no {PLACEHOLDER}")
         dest = out / name
