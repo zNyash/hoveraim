@@ -204,3 +204,12 @@ def test_sideways_answer_talks_about_streams_when_jumps_are_there_too():
            [_mov("stream", 0.0, across=float(a), dist=40.0, gap=100.0) for a in rng.normal(0, 3, 300)]
     a = answers(build(_res(movs)))["sideways"]
     assert a.startswith("Streams wander about") and a.endswith("jumps the most.")
+
+
+def test_pen_line_is_the_mean_without_unknown_values():
+    rows = np.full((10, len(OFFSETS_MS)), 30.0)
+    rows[:3, 0] = 28.0
+    rows[3, 0] = 255.0
+    p = pen(_res([_jump(0.0)], hover_profiles={"jump": rows}))
+    assert p["kinds"]["jump"]["mean"][0] == pytest.approx((3 * 28 + 6 * 30) / 9, abs=1e-3)
+    assert p["kinds"]["jump"]["median"][0] == 30.0

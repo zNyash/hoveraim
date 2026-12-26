@@ -135,9 +135,9 @@ def sideways(res) -> dict:
     out: dict = {"radius": radius}
     if not groups:
         return out
-    lim = max(float(np.percentile(np.abs(v), 99)) for v in groups.values())
+    lim = max(float(np.percentile(np.abs(v), 97)) for v in groups.values())
     if np.isfinite(radius):
-        lim = max(lim, 3 * radius)
+        lim = max(lim, 1.5 * radius)
     lim = max(lim, 1.0)
     xs = np.linspace(-lim, lim, 101)
     for k, v in groups.items():
@@ -184,7 +184,10 @@ def pen(res) -> dict:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             q1, med, q3 = np.nanpercentile(rows, [25, 50, 75], axis=0)
-        kinds[k] = {"median": med, "q1": q1, "q3": q3, "n": len(rows)}
+            mean = np.nanmean(rows, axis=0)
+        # the tablet reports whole steps, so the median sits on one step for long stretches; the mean shows the
+        # drift between steps and is what the chart and the answer use
+        kinds[k] = {"mean": np.round(mean, 3), "median": med, "q1": q1, "q3": q3, "n": len(rows)}
     groups: dict[int, list[float]] = {}
     for m in res.movements:
         h = float(_known_hover([m.hover])[0])
@@ -343,9 +346,9 @@ def _sideways_answer(d: dict) -> str:
 
 
 def profile_change(p: dict, offsets) -> float | None:
-    """Extreme change of the median hover value from 100 ms before the hit to the hit, against its level
+    """Extreme change of the mean hover value from 100 ms before the hit to the hit, against its level
     120+ ms before (raw tablet steps; sign as the tablet reports it)."""
-    med = np.array([np.nan if v is None else v for v in p["median"]], float)
+    med = np.array([np.nan if v is None else v for v in p.get("mean", p["median"])], float)
     off = np.asarray(offsets, float)
     base = _med(med[off <= -120])
     win = med[(off >= -100) & (off <= 0)]

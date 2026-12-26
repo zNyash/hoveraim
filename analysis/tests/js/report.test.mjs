@@ -15,3 +15,8 @@ test("nearest finds the closest point within reach", () => {
 	assert.equal(HA.nearest([[0, 0]], 100, 100, 24), -1);
 });
 test("fmt shows a dash for missing values", () => { assert.equal(HA.fmt(null, 1), "–"); assert.equal(HA.fmt(3.14159, 2), "3.14"); });
+test("pen height puts closer lower", () => {
+	assert.ok(HA.penY(31, true) < HA.penY(12, true));
+	assert.ok(HA.penY(31, false) > HA.penY(12, false));
+});
+test("pen height keeps unknown out", () => { assert.equal(HA.penY(null, true), null); assert.equal(HA.penY(255, true), null); });

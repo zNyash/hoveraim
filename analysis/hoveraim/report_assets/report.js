@@ -196,6 +196,9 @@ HA.numbers = function (detailsEl, headers, rows, caption) {
 	box.appendChild(wrap);
 };
 
+/* A section with nothing to draw: its answer line already says so; the chart, guide and table are hidden. */
+HA.emptySection = function (sec) { sec.sec.classList.add("is-empty"); };
+
 HA.empty = function (node, text) {
 	node.textContent = "";
 	node.appendChild(HA.el("p", { "class": "empty" }, text));
@@ -305,7 +308,7 @@ HA.tiles = function (data) {
 	var pen = data.pen || {};
 	var hasPen = pen.has_hover && (s.pen_jump !== null || s.pen_stream !== null);
 	var tiles = [
-		["#details", "Plays used", HA.fmt(s.plays, 0), "", s.flagged ? s.flagged + " left out for bad sync" : "all synced"],
+		["#details", "Plays used", HA.fmt(s.plays, 0), "", s.flagged ? s.flagged + " left out for bad sync" : (s.plays ? "all synced" : "no synced plays yet")],
 		["#details", "Hours logged", HA.fmt(s.hours, 1), "h", HA.fmt(s.movements, 0) + " notes measured"],
 		["#aim", "Typical miss on jumps", HA.fmt(s.jump_centre_osupx, 1), "osu!px", "distance from circle centre"],
 		["#aim", s.jump_along_osupx === null ? "Overshoot or short" : (s.jump_along_osupx >= 0 ? "Overshoot" : "Short"),
@@ -333,7 +336,7 @@ HA.aimChart = function (data) {
 	var sec = HA.section("aim");
 	if (!sec) return;
 	var node = sec.chart("aim"), a = data.aim, maps = data.maps || [];
-	if (!a.total) { HA.empty(node, "No jumps measured yet."); return; }
+	if (!a.total) { HA.emptySection(sec); return; }
 	var mode = "distance";
 	HA.segmented(sec.controls, "Across", [{ id: "distance", label: "Jump length" }, { id: "speed", label: "Jump speed" }],
 		mode, function (m) { mode = m; draw(); });
@@ -445,7 +448,7 @@ HA.circleChart = function (data) {
 	if (!sec) return;
 	var c = data.circle, kinds = ["jump", "stream", "spaced_stream"].filter(function (k) { return c[k] && c[k].total; });
 	var nodes = [sec.chart("circle-along"), sec.chart("circle-screen")];
-	if (!kinds.length) { nodes.forEach(function (n) { if (n) HA.empty(n, "No hits measured yet."); }); return; }
+	if (!kinds.length) { HA.emptySection(sec); return; }
 	var series = kinds.map(function (k, i) { return { id: k, label: HA.LABELS[k], color: HA.color(k), on: k === "jump" || (i === 0) }; });
 	HA.legend(sec.controls, series, function () { draw(); }, "Show");
 	var pct = function (v) { return v === null ? "\u2013" : HA.signed(v * 100, 0) + "%"; };
@@ -533,18 +536,496 @@ HA.circleChart = function (data) {
 	return draw;
 };
 
+/* Pen height: a value plotted so that up = higher above the tablet. With larger_is_closer the tablet's number
+   grows as the pen gets closer, so it is turned around. 255 (unknown) and missing values give null. */
+HA.penY = function (value, largerIsCloser) {
+	if (value === null || value === undefined || !isFinite(value) || value === 255) return null;
+	return largerIsCloser ? -value : value;
+};
+
+/* Direct labels at line ends, pushed apart so they never overlap. items: [{y, ...}] */
+HA.spread = function (items, gap, lo, hi) {
+	items.sort(function (a, b) { return a.y - b.y; });
+	for (var i = 1; i < items.length; i++) if (items[i].y - items[i - 1].y < gap) items[i].y = items[i - 1].y + gap;
+	var over = items.length ? items[items.length - 1].y - hi : 0;
+	if (over > 0) for (var j = items.length - 1; j >= 0; j--) {
+		items[j].y -= over;
+		if (j > 0 && items[j].y - items[j - 1].y >= gap) break;
+		if (j > 0) over = items[j - 1].y - (items[j].y - gap); else break;
+		if (over <= 0) break;
+	}
+	items.forEach(function (it) { it.y = Math.max(lo, it.y); });
+	return items;
+};
+
+/* ---- Do you drift sideways? ------------------------------------------------------------------------- */
+HA.sidewaysChart = function (data) {
+	var sec = HA.section("sideways");
+	if (!sec) return;
+	var node = sec.chart("sideways"), sw = data.sideways;
+	var kinds = ["stream", "spaced_stream", "jump"].filter(function (k) { return sw[k]; });
+	if (!kinds.length) { HA.emptySection(sec); return; }
+	var series = kinds.map(function (k) { return { id: k, label: HA.LABELS[k], color: HA.color(k), on: true }; });
+	HA.legend(sec.controls, series, function () { draw(); }, "Show");
+	HA.numbers(sec.numbers, ["Kind", "Notes", "Typical drift (osu!px)", "Middle half of notes (osu!px)", "Width (osu!px)"],
+		kinds.map(function (k) {
+			var d = sw[k];
+			return [HA.LABELS[k], String(d.n), HA.signed(d.median, 1), HA.signed(d.q1, 1) + " to " + HA.signed(d.q3, 1), HA.fmt(d.q3 - d.q1, 1)];
+		}));
+	sec.numbers.querySelector("div").appendChild(HA.el("p", { "class": "note" }, "Negative is to the left of the line from the previous note, positive to the right."));
+
+	function draw() {
+		var on = series.filter(function (s) { return s.on; });
+		var f = HA.frame(node, function (w) { return Math.round(Math.max(260, Math.min(360, w * 0.36))) + on.length * 22; });
+		var m = { l: 16, r: 16, t: 24, b: 48 }, W = f.w, H = f.h;
+		var bandsH = on.length * 22, plotB = H - m.b - bandsH - 8;
+		var xs = sw[kinds[0]].xs, lim = Math.abs(xs[0]);
+		var xt = HA.ticks(-lim, lim, W < 500 ? 4 : 8);
+		var x = HA.scale(-lim, lim, m.l, W - m.r);
+		var ymax = 0;
+		on.forEach(function (s) { sw[s.id].density.forEach(function (v) { if (v > ymax) ymax = v; }); });
+		var y = HA.scale(0, ymax * 1.08 || 1, plotB, m.t);
+		var g = HA.s("g");
+		var grid = HA.s("g", { "class": "grid" });
+		xt.forEach(function (t) {
+			if (x(t) < m.l - 0.5 || x(t) > W - m.r + 0.5) return;
+			grid.appendChild(HA.s("line", { x1: x(t), x2: x(t), y1: m.t, y2: H - m.b }));
+			g.appendChild(HA.s("text", { x: x(t), y: H - m.b + 16, "text-anchor": "middle" }, HA.signed(t, 0)));
+		});
+		g.appendChild(grid);
+		g.appendChild(HA.s("text", { "class": "axis-title", x: W / 2, y: H - m.b + 34, "text-anchor": "middle" }, "osu!px to the side of the path"));
+		g.appendChild(HA.s("text", { "class": "label-strong", x: m.l, y: m.t - 8 }, "\u2190 left of the path"));
+		g.appendChild(HA.s("text", { "class": "label-strong", x: W - m.r, y: m.t - 8, "text-anchor": "end" }, "right of the path \u2192"));
+		g.appendChild(HA.s("line", { "class": "zero", x1: x(0), x2: x(0), y1: m.t, y2: H - m.b }));
+		g.appendChild(HA.s("text", { x: x(0), y: m.t - 8, "text-anchor": "middle" }, "on the path"));
+		var r = sw.radius;
+		if (r && r < lim) [r, -r].forEach(function (v) {
+			g.appendChild(HA.s("line", { "class": "edge", x1: x(v), x2: x(v), y1: m.t, y2: plotB }));
+			g.appendChild(HA.s("text", { x: x(v) + (v > 0 ? 6 : -6), y: m.t + 12, "text-anchor": v > 0 ? "start" : "end" }, "circle edge"));
+		});
+		g.appendChild(HA.s("line", { x1: m.l, x2: W - m.r, y1: plotB, y2: plotB, stroke: "var(--layer-4)" }));
+		var curves = HA.s("g"), groups = {};
+		on.forEach(function (s) {
+			var d = sw[s.id], gs = HA.s("g", { "class": "series", "data-kind": s.id });
+			var pts = d.xs.map(function (xv, i) { return x(xv).toFixed(1) + "," + y(d.density[i]).toFixed(1); });
+			gs.appendChild(HA.s("path", { d: "M" + x(d.xs[0]) + "," + plotB + "L" + pts.join("L") + "L" + x(d.xs[d.xs.length - 1]) + "," + plotB + "Z",
+				fill: s.color, opacity: 0.12 }));
+			gs.appendChild(HA.s("path", { d: "M" + pts.join("L"), fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round" }));
+			curves.appendChild(gs);
+			groups[s.id] = gs;
+		});
+		g.appendChild(curves);
+		// one "most notes land here" bar per kind, under the curves
+		on.forEach(function (s, i) {
+			var d = sw[s.id], yy = plotB + 14 + i * 22;
+			g.appendChild(HA.s("line", { x1: m.l, x2: W - m.r, y1: yy, y2: yy, stroke: "var(--layer-2)", "stroke-width": 1 }));
+			g.appendChild(HA.s("rect", { x: x(d.q1), y: yy - 4, width: Math.max(2, x(d.q3) - x(d.q1)), height: 8, rx: 2, fill: s.color }));
+			g.appendChild(HA.s("circle", { cx: x(d.median), cy: yy, r: 3.5, fill: "var(--text)", stroke: "var(--layer-1)", "stroke-width": 1 }));
+			var txt = (i === 0 ? "most notes land here, " : "") + HA.fmt(d.q3 - d.q1, 0) + " osu!px wide (" + s.label + ")";
+			var right = x(d.q3) + 8, anchor = "start", tx = right;
+			if (right + txt.length * 6 > W - m.r) { tx = x(d.q1) - 8; anchor = "end"; }
+			g.appendChild(HA.s("text", { x: tx, y: yy + 4, "text-anchor": anchor }, txt));
+		});
+		f.svg.appendChild(g);
+		f.svg.setAttribute("aria-label", "Where notes land to the side of the path, one curve per kind of note. Use the arrow keys to read each kind.");
+		function tip(k) {
+			var d = sw[k], s = series.filter(function (q) { return q.id === k; })[0];
+			return { title: HA.LABELS[k].charAt(0).toUpperCase() + HA.LABELS[k].slice(1), rows: [
+				{ value: HA.signed(d.median, 1) + " osu!px", label: "typical drift" + (Math.abs(d.median) < 0.5 ? " (on the path)" : d.median > 0 ? " (right)" : " (left)"), color: s.color },
+				{ value: HA.fmt((d.q3 - d.q1) / 2, 1) + " osu!px", label: "to either side for the middle half" },
+				{ value: String(d.n), label: "notes" }] };
+		}
+		HA.interact(f, function (px, py) {
+			if (px < m.l || px > W - m.r || py > H - m.b) { HA.front(f.svg, null); return null; }
+			var xv = x.invert(px), best = null, bd = 1e9;
+			on.forEach(function (s, i) {
+				var d = sw[s.id];
+				var yy = py > plotB + 4 ? Math.abs(py - (plotB + 14 + i * 22)) :
+					Math.abs(py - y(d.density[Math.max(0, Math.min(100, Math.round((xv + lim) / (2 * lim) * 100)))]));
+				if (yy < bd) { bd = yy; best = s.id; }
+			});
+			if (best === null || bd > 28) { HA.front(f.svg, null); return null; }
+			HA.front(f.svg, groups[best]);
+			return tip(best);
+		}, function () {
+			return on.map(function (s) {
+				var d = sw[s.id], i = d.density.indexOf(Math.max.apply(null, d.density)), t = tip(s.id);
+				t.x = x(d.xs[i]); t.y = y(d.density[i]);
+				t.onFocus = function () { HA.front(f.svg, groups[s.id]); };
+				return t;
+			});
+		}, function () { HA.front(f.svg, null); });
+	}
+	return draw;
+};
+
+/* ---- How close to the tablet do you hold the pen? ----------------------------------------------------- */
+HA.penCharts = function (data) {
+	var sec = HA.section("pen");
+	if (!sec) return;
+	var p = data.pen, close = p.larger_is_closer;
+	var nodes = { main: sec.chart("pen"), acc: sec.chart("pen-accuracy"), shake: sec.chart("pen-shake") };
+	if (!p.has_hover) {
+		HA.emptySection(sec);
+		return;
+	}
+	var kinds = HA.KINDS.filter(function (k) { return p.kinds[k]; });
+	var line = function (k) { return p.kinds[k].mean || p.kinds[k].median; };
+	var series = kinds.map(function (k) { return { id: k, label: HA.LABELS[k], color: HA.color(k), on: true }; });
+	var mode = "all", pick = [kinds[0], kinds[1] || kinds[0]];
+	if (kinds.length) {
+		HA.legend(sec.controls, series, function () { draw(); }, "Show");
+		if (kinds.length > 1) {
+			var cmp = HA.el("div", { "class": "ctl-group" });
+			HA.segmented(cmp, "View", [{ id: "all", label: "All lines" }, { id: "compare", label: "Compare two" }], mode, function (v) {
+				mode = v; selects.hidden = v !== "compare"; draw();
+			});
+			var selects = HA.el("div", { "class": "ctl-group compare-picks" });
+			selects.hidden = true;
+			[0, 1].forEach(function (i) {
+				var sel = HA.el("select", { "aria-label": i ? "Second line" : "First line" });
+				kinds.forEach(function (k) { var o = HA.el("option", { value: k }, HA.LABELS[k]); if (k === pick[i]) o.selected = true; sel.appendChild(o); });
+				sel.addEventListener("change", function () { pick[i] = sel.value; draw(); });
+				if (i) selects.appendChild(HA.el("span", { "class": "ctl-label" }, "vs"));
+				selects.appendChild(sel);
+			});
+			cmp.appendChild(selects);
+			sec.controls.appendChild(cmp);
+		}
+		HA.numbers(sec.numbers, ["ms from the hit"].concat(kinds.map(function (k) { return HA.LABELS[k]; })),
+			p.offsets.map(function (o, i) { return [String(o)].concat(kinds.map(function (k) { return HA.fmt(line(k)[i], 1); })); }),
+			"Average pen height (tablet steps" + (close ? ", higher number = closer to the tablet)" : ")"));
+	}
+	if (p.accuracy.length) HA.numbers(sec.numbers, ["Pen height (steps)", "Typical distance from centre (osu!px)", "Middle half of hits", "Hits"],
+		p.accuracy.map(function (b) { return [b[0] + "\u2013" + b[1], HA.fmt(b[2], 1), HA.fmt(b[3], 1) + " to " + HA.fmt(b[4], 1), String(b[5])]; }), "Accuracy by pen height");
+	if (p.shake.length) HA.numbers(sec.numbers, ["Pen height (steps)", "Hand shake (mm)"],
+		p.shake.map(function (b) { return [b[0] + "\u2013" + (b[0] + 1), HA.fmt(b[1], 4)]; }), "Hand shake by pen height");
+
+	var limitRaw = null; // the tablet's limit near the surface: the closest value seen
+	kinds.forEach(function (k) { p.kinds[k].q3.concat(line(k)).forEach(function (v) {
+		var h = HA.penY(v, close); if (h !== null && (limitRaw === null || HA.penY(limitRaw, close) > h)) limitRaw = v; }); });
+	p.accuracy.forEach(function (b) { if (limitRaw === null || HA.penY(limitRaw, close) > HA.penY(b[1], close)) limitRaw = b[1]; });
+	var steps = function (h) { return String(Math.abs(Math.round(h))); };
+
+	function drawMain() {
+		var node = nodes.main;
+		if (!kinds.length) { HA.empty(node, "Not enough pen height data around notes yet."); return; }
+		var shown = mode === "compare" ? series.filter(function (s) { return s.id === pick[0] || s.id === pick[1]; }) : series.filter(function (s) { return s.on; });
+		var f = HA.frame(node, function (w) { return Math.round(Math.max(260, Math.min(400, w * 0.42))); });
+		var m = { l: 56, r: 112, t: 16, b: 48 }, W = f.w, H = f.h, off = p.offsets;
+		var lo = HA.penY(limitRaw, close), hi = lo + 2;
+		shown.forEach(function (s) { line(s.id).forEach(function (v) { var h = HA.penY(v, close); if (h !== null) hi = Math.max(hi, h); }); });
+		hi = Math.ceil(hi + 0.5);
+		var x = HA.scale(off[0], off[off.length - 1], m.l, W - m.r), y = HA.scale(lo, hi, H - m.b, m.t);
+		var yt = HA.ticks(lo, hi, 5).filter(function (t) { return t >= lo - 1e-9 && t <= hi + 1e-9 && Math.round(t) === t; });
+		var g = HA.s("g");
+		HA.axisY(g, y, yt, m.l, W - m.r, steps, "pen height above the tablet (steps)");
+		HA.axisX(g, x, HA.ticks(off[0], off[off.length - 1], W < 500 ? 4 : 6), m.t, H - m.b, function (t) { return (t > 0 ? "+" : "") + t; }, "ms from the moment you hit the note");
+		g.appendChild(HA.s("line", { "class": "zero", x1: x(0), x2: x(0), y1: m.t, y2: H - m.b }));
+		g.appendChild(HA.s("text", { "class": "label-strong", x: x(0) + 6, y: m.t + 12 }, "hit"));
+		g.appendChild(HA.s("line", { x1: m.l, x2: W - m.r, y1: y(lo), y2: y(lo), stroke: "var(--layer-5)", "stroke-width": 1.5 }));
+		g.appendChild(HA.s("text", { x: m.l + 6, y: y(lo) - 6 }, "near the surface (the tablet's limit)"));
+		g.appendChild(HA.s("text", { x: W - m.r + 8, y: m.t + 4 }, "\u2191 higher"));
+		var lines = HA.s("g"), groups = {}, path = {};
+		var pointsOf = function (k) { return off.map(function (o, i) { var h = HA.penY(line(k)[i], close); return h === null ? null : [x(o), y(h)]; }); };
+		var dpath = function (pts) { var d = "", pen = false; pts.forEach(function (q) { if (!q) { pen = false; return; } d += (pen ? "L" : "M") + q[0].toFixed(1) + "," + q[1].toFixed(1); pen = true; }); return d; };
+		if (mode === "compare" && shown.length === 2) {
+			var a = pointsOf(shown[0].id), b = pointsOf(shown[1].id), d = "";
+			var both = a.map(function (q, i) { return q && b[i] ? [q, b[i]] : null; }).filter(Boolean);
+			if (both.length > 1) {
+				d = "M" + both.map(function (q) { return q[0][0].toFixed(1) + "," + q[0][1].toFixed(1); }).join("L") + "L" +
+					both.slice().reverse().map(function (q) { return q[1][0].toFixed(1) + "," + q[1][1].toFixed(1); }).join("L") + "Z";
+				lines.appendChild(HA.s("path", { d: d, fill: "var(--text)", opacity: 0.12 }));
+			}
+		}
+		shown.forEach(function (s) {
+			var gs = HA.s("g", { "class": "series", "data-kind": s.id });
+			var q1 = off.map(function (o, i) { var h = HA.penY(p.kinds[s.id].q1[i], close); return h === null ? null : [x(o), y(Math.max(lo, Math.min(hi, h)))]; });
+			var q3 = off.map(function (o, i) { var h = HA.penY(p.kinds[s.id].q3[i], close); return h === null ? null : [x(o), y(Math.max(lo, Math.min(hi, h)))]; });
+			var band = q1.filter(Boolean).length > 1 && q3.filter(Boolean).length > 1 ?
+				"M" + q1.filter(Boolean).map(function (q) { return q[0].toFixed(1) + "," + q[1].toFixed(1); }).join("L") + "L" +
+				q3.filter(Boolean).reverse().map(function (q) { return q[0].toFixed(1) + "," + q[1].toFixed(1); }).join("L") + "Z" : "";
+			if (band) gs.appendChild(HA.s("path", { "class": "band", d: band, fill: s.color, opacity: 0 }));
+			path[s.id] = pointsOf(s.id);
+			gs.appendChild(HA.s("path", { d: dpath(path[s.id]), fill: "none", stroke: "var(--layer-1)", "stroke-width": 5, "stroke-linejoin": "round" }));
+			gs.appendChild(HA.s("path", { d: dpath(path[s.id]), fill: "none", stroke: s.color, "stroke-width": 2.25, "stroke-linejoin": "round" }));
+			lines.appendChild(gs);
+			groups[s.id] = gs;
+		});
+		g.appendChild(lines);
+		// direct labels at the right end, spread so none overlap
+		var labels = shown.map(function (s) {
+			var pts = path[s.id].filter(Boolean), last = pts[pts.length - 1];
+			return last ? { y: last[1] + 4, x: last[0], s: s } : null;
+		}).filter(Boolean);
+		HA.spread(labels, 14, m.t + 10, H - m.b);
+		labels.forEach(function (l) { g.appendChild(HA.s("text", { x: l.x + 8, y: l.y, fill: l.s.color, style: "fill:" + l.s.color + ";font-weight:600" }, l.s.label)); });
+		var cross = HA.s("line", { "class": "crosshair", y1: m.t, y2: H - m.b, x1: -10, x2: -10, opacity: 0 });
+		g.appendChild(cross);
+		f.svg.appendChild(g);
+		f.svg.setAttribute("aria-label", "Pen height from 150 ms before to 150 ms after each hit, one line per kind of note. Use the arrow keys to move along the time axis.");
+		function at(i, front) {
+			cross.setAttribute("x1", x(off[i])); cross.setAttribute("x2", x(off[i])); cross.setAttribute("opacity", 0.6);
+			var rows = shown.map(function (s) {
+				var v = line(s.id)[i];
+				return { value: v === null ? "\u2013" : HA.fmt(v, 1) + " steps", label: s.label + " (average)", color: s.color, h: HA.penY(v, close) };
+			}).sort(function (a, b) { return (b.h === null ? -1e9 : b.h) - (a.h === null ? -1e9 : a.h); });
+			if (front) {
+				var k = p.kinds[front];
+				rows.push({ value: HA.fmt(k.q1[i], 0) + "\u2013" + HA.fmt(k.q3[i], 0), label: "middle half, " + HA.LABELS[front] });
+			}
+			return { title: (off[i] === 0 ? "At the hit" : (off[i] < 0 ? -off[i] + " ms before the hit" : off[i] + " ms after the hit")), rows: rows };
+		}
+		function setFront(k) {
+			Array.prototype.forEach.call(f.svg.querySelectorAll(".band"), function (b) { b.setAttribute("opacity", 0); });
+			if (!k) { HA.front(f.svg, null); return; }
+			HA.front(f.svg, groups[k]);
+			var b = groups[k].querySelector(".band");
+			if (b) b.setAttribute("opacity", 0.14);
+		}
+		HA.interact(f, function (px, py) {
+			if (px < m.l - 4 || px > W - m.r + 4) { cross.setAttribute("opacity", 0); setFront(null); return null; }
+			var i = Math.max(0, Math.min(off.length - 1, Math.round((x.invert(px) - off[0]) / (off[1] - off[0]))));
+			var near = null, bd = 12;
+			shown.forEach(function (s) { var q = path[s.id][i]; if (q && Math.abs(q[1] - py) < bd) { bd = Math.abs(q[1] - py); near = s.id; } });
+			setFront(near);
+			return at(i, near);
+		}, function () {
+			return off.map(function (o, i) { var t = at(i, null); t.x = x(o); t.y = m.t + 20; t.onFocus = function () { at(i, null); }; return t; });
+		}, function () { cross.setAttribute("opacity", 0); setFront(null); });
+	}
+
+	function bandChart(node, rows, valueOf, rangeOf, yTitle, digits, tipOf, empty) {
+		if (!rows.length) { HA.empty(node, empty); return; }
+		var f = HA.frame(node, function (w) { return Math.round(Math.max(220, Math.min(300, w * 0.55))); });
+		var m = { l: 56, r: 16, t: 28, b: 48 }, W = f.w, H = f.h;
+		var hs = rows.map(function (b) { return HA.penY(b[0], close); });
+		var lo = Math.min.apply(null, hs) - 1, hi = Math.max.apply(null, hs) + 1;
+		var x = HA.scale(lo, hi, m.l, W - m.r);
+		var top = 0;
+		rows.forEach(function (b) { var r = rangeOf ? rangeOf(b) : [valueOf(b), valueOf(b)]; top = Math.max(top, r[1] || 0, valueOf(b) || 0); });
+		var vals = rows.map(valueOf), cap = 4 * (HA.quantile(vals, 0.5) || 0);
+		if (cap > 0 && top > cap) top = Math.max(cap, HA.quantile(vals, 0.75) * 1.5);
+		var yt = HA.ticks(0, top * 1.1 || 1, 4);
+		var y = HA.scale(0, yt[yt.length - 1], H - m.b, m.t);
+		var g = HA.s("g");
+		HA.axisY(g, y, yt, m.l, W - m.r, function (v) { return HA.fmt(v, digits); }, yTitle);
+		var xt = rows.map(function (b) { return HA.penY(b[0], close); });
+		var every = Math.ceil(xt.length / Math.max(2, Math.floor((W - m.l - m.r) / 44)));
+		rows.forEach(function (b, i) { if (i % every === 0) g.appendChild(HA.s("text", { x: x(xt[i]), y: H - m.b + 16, "text-anchor": "middle" }, b[0] + (b[1] !== undefined && rangeOf ? "\u2013" + b[1] : ""))); });
+		g.appendChild(HA.s("text", { "class": "axis-title", x: (m.l + W - m.r) / 2, y: H - m.b + 34, "text-anchor": "middle" }, "pen height (steps), higher \u2192"));
+		var pts = [];
+		rows.forEach(function (b, i) {
+			var px = x(xt[i]);
+			if (rangeOf) { var r = rangeOf(b); g.appendChild(HA.s("line", { x1: px, x2: px, y1: y(r[0]), y2: y(r[1]), stroke: HA.color("jump"), "stroke-width": 3, "stroke-linecap": "round", opacity: 0.45 })); }
+			var v = valueOf(b), off = v > yt[yt.length - 1], py = y(Math.min(v, yt[yt.length - 1]));
+			if (rangeOf) {
+				var rr = rangeOf(b);
+				if (rr[1] > yt[yt.length - 1]) g.lastChild.setAttribute("y2", y(yt[yt.length - 1]));
+			}
+			if (off) {
+				g.appendChild(HA.s("path", { d: "M" + (px - 5) + "," + (py + 4) + "L" + px + "," + (py - 4) + "L" + (px + 5) + "," + (py + 4) + "Z", fill: "var(--text)" }));
+				var nearRight = px > (m.l + W - m.r) / 2;
+				g.appendChild(HA.s("text", { x: nearRight ? px - 8 : px + 8, y: py + 4, "text-anchor": nearRight ? "end" : "start" }, HA.fmt(v, digits + 1) + " (off the scale)"));
+			} else g.appendChild(HA.s("circle", { cx: px, cy: py, r: 4.5, fill: "var(--text)", stroke: "var(--layer-1)", "stroke-width": 1.5 }));
+			pts.push([px, py]);
+		});
+		// a small key in words
+		var kx = m.l + 4;
+		g.appendChild(HA.s("circle", { cx: kx + 4, cy: 10, r: 4, fill: "var(--text)" }));
+		g.appendChild(HA.s("text", { x: kx + 12, y: 14 }, "typical"));
+		if (rangeOf) {
+			g.appendChild(HA.s("line", { x1: kx + 70, x2: kx + 70, y1: 4, y2: 16, stroke: HA.color("jump"), "stroke-width": 3, "stroke-linecap": "round", opacity: 0.6 }));
+			g.appendChild(HA.s("text", { x: kx + 78, y: 14 }, "most hits (middle half)"));
+		}
+		f.svg.appendChild(g);
+		f.svg.setAttribute("aria-label", yTitle + " at each pen height. Use the arrow keys to read each height.");
+		HA.interact(f, function (px, py) {
+			var i = HA.nearest(pts.map(function (q) { return [q[0], py]; }), px, py, 18);
+			return i < 0 ? null : tipOf(rows[i]);
+		}, function () { return rows.map(function (b, i) { var t = tipOf(b); t.x = pts[i][0]; t.y = pts[i][1]; return t; }); });
+	}
+
+	function draw() {
+		drawMain();
+		if (nodes.acc) bandChart(nodes.acc, p.accuracy, function (b) { return b[2]; }, function (b) { return [b[3], b[4]]; },
+			"distance from centre (osu!px)", 0, function (b) {
+				return { title: "Pen at " + b[0] + "\u2013" + b[1] + " steps", rows: [
+					{ value: HA.fmt(b[2], 1) + " osu!px", label: "typical distance from centre" },
+					{ value: HA.fmt(b[3], 1) + " to " + HA.fmt(b[4], 1), label: "most hits (middle half)" },
+					{ value: String(b[5]), label: "hits" }] };
+			}, "Not enough hits at any one height yet.");
+		if (nodes.shake) bandChart(nodes.shake, p.shake.filter(function (b) { return b[1] !== null; }), function (b) { return b[1]; }, null,
+			"hand shake (mm)", 3, function (b) {
+				return { title: "Pen at " + b[0] + "\u2013" + (b[0] + 1) + " steps", rows: [{ value: HA.fmt(b[1], 4) + " mm", label: "hand shake" }] };
+			}, "Not enough shake data at any one height yet.");
+	}
+	return draw;
+};
+
+/* ---- Heatmaps ------------------------------------------------------------------------------------------- */
+HA.ramp = function () {
+	if (HA._ramp) return HA._ramp;
+	var c = document.createElement("canvas");
+	c.width = 256; c.height = 1;
+	var ctx = c.getContext("2d"), gr = ctx.createLinearGradient(0, 0, 256, 0);
+	gr.addColorStop(0, "oklch(29% 0.035 355)");
+	gr.addColorStop(0.55, "oklch(60% 0.13 355)");
+	gr.addColorStop(1, "oklch(90% 0.08 355)");
+	ctx.fillStyle = gr; ctx.fillRect(0, 0, 256, 1);
+	HA._ramp = ctx.getImageData(0, 0, 256, 1).data;
+	return HA._ramp;
+};
+
+/* A grid of counts painted into a cols x rows image (zero cells left clear). */
+HA.heatImage = function (grid) {
+	var rows = grid.length, cols = rows ? grid[0].length : 0, max = 0;
+	grid.forEach(function (r) { r.forEach(function (v) { if (v > max) max = v; }); });
+	var c = document.createElement("canvas");
+	c.width = cols; c.height = rows;
+	var ctx = c.getContext("2d"), img = ctx.createImageData(cols, rows), ramp = HA.ramp();
+	for (var j = 0; j < rows; j++) for (var i = 0; i < cols; i++) {
+		var v = grid[j][i], o = (j * cols + i) * 4;
+		if (!v) continue;
+		var t = Math.round(255 * Math.sqrt(v / max)) * 4;
+		img.data[o] = ramp[t]; img.data[o + 1] = ramp[t + 1]; img.data[o + 2] = ramp[t + 2]; img.data[o + 3] = 255;
+	}
+	ctx.putImageData(img, 0, 0);
+	return { canvas: c, max: max, total: grid.reduce(function (s, r) { return s + r.reduce(function (a, b) { return a + b; }, 0); }, 0) };
+};
+
+HA.handCharts = function (data) {
+	var sec = HA.section("hand");
+	if (!sec) return;
+	var tabs = data.tablet || [], pf = data.playfield || {}, cur = 0, pfMode = "cursor";
+	var tNode = sec.chart("tablet"), pNode = sec.chart("playfield");
+	if (!tabs.length && !(pf.cursor && pf.cursor.some(function (r) { return r.some(function (v) { return v > 0; }); }))) { HA.emptySection(sec); return; }
+	if (tabs.length > 1) HA.segmented(sec.controls, "Tablet", tabs.map(function (t, i) { return { id: i, label: t.name }; }), 0,
+		function (i) { cur = i; drawTablet(); });
+	var hasPf = pf.cursor && pf.cursor.some(function (r) { return r.some(function (v) { return v > 0; }); });
+	if (hasPf) HA.segmented(sec.controls, "Playfield shows", [{ id: "cursor", label: "Your cursor" }, { id: "circles", label: "The circles" }],
+		pfMode, function (v) { pfMode = v; drawPlayfield(); });
+	tabs.forEach(function (t) {
+		HA.numbers(sec.numbers, ["Play area", "Centre (mm)", "Turned", "Plays"], t.areas.map(function (a) {
+			return [HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm", HA.fmt(a.x, 1) + ", " + HA.fmt(a.y, 1), HA.fmt(a.rotation, 0) + "\u00b0", String(a.plays)];
+		}), t.name + " (" + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm)" +
+			(t.area_used !== null ? ", " + Math.round(t.area_used * 100) + "% of the play area used" : ""));
+	});
+	if (hasPf) {
+		var thirds = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], tot = 0;
+		pf.cursor.forEach(function (r, j) { r.forEach(function (v, i) { thirds[Math.min(2, Math.floor(j / 16))][Math.min(2, Math.floor(i / 21.34))] += v; tot += v; }); });
+		HA.numbers(sec.numbers, ["Playfield", "Left", "Centre", "Right"], ["Top", "Middle", "Bottom"].map(function (n, j) {
+			return [n].concat(thirds[j].map(function (v) { return tot ? (100 * v / tot).toFixed(1) + "%" : "\u2013"; }));
+		}), "Share of cursor time in each third of the playfield");
+	}
+
+	function drawTablet() {
+		var t = tabs[cur];
+		if (!t) { HA.empty(tNode, "No tablet data yet."); return; }
+		var main = t.areas[0], rot = main ? main.rotation : 0, q = ((Math.round(rot / 90) % 4) + 4) % 4;
+		var VW = q % 2 ? t.h_mm : t.w_mm, VH = q % 2 ? t.w_mm : t.h_mm;
+		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + (t.areas.length > 1 ? 56 : 40); }, true);
+		var pad = 8, k = (f.w - 2 * pad) / VW, top = 8;
+		var th = -q * Math.PI / 2, ct = Math.cos(th), st = Math.sin(th);
+		var T = function (x, y) { var dx = x - t.w_mm / 2, dy = y - t.h_mm / 2; return [pad + (ct * dx - st * dy + VW / 2) * k, top + (st * dx + ct * dy + VH / 2) * k]; };
+		var Tinv = function (X, Y) { var u = (X - pad) / k - VW / 2, v = (Y - top) / k - VH / 2; return [ct * u + st * v + t.w_mm / 2, -st * u + ct * v + t.h_mm / 2]; };
+		var heat = HA.heatImage(t.grid), ctx = f.ctx;
+		ctx.save();
+		ctx.imageSmoothingEnabled = false;
+		var o = T(0, 0);
+		ctx.translate(o[0], o[1]);
+		ctx.rotate(th);
+		ctx.scale(k * t.w_mm / t.grid[0].length, k * t.h_mm / t.grid.length);
+		ctx.drawImage(heat.canvas, 0, 0);
+		ctx.restore();
+		var g = HA.s("g");
+		g.appendChild(HA.s("rect", { x: pad, y: top, width: VW * k, height: VH * k, rx: 4, fill: "none", stroke: "var(--layer-4)", "stroke-width": 1.5 }));
+		t.areas.forEach(function (a, i) {
+			var hw = a.w / 2, hh = a.h / 2, r = a.rotation * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+			var corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(function (p) { return T(a.x + c * p[0] - s * p[1], a.y + s * p[0] + c * p[1]); });
+			g.appendChild(HA.s("polygon", { points: corners.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "),
+				fill: "none", stroke: i === 0 ? "var(--text)" : "var(--text-muted)", "stroke-width": i === 0 ? 1.75 : 1.25, "stroke-dasharray": i === 0 ? null : "5 4" }));
+			if (i) return;  // other areas are named in the caption, so labels never pile up
+			var minX = Math.min.apply(null, corners.map(function (p) { return p[0]; })), minY = Math.min.apply(null, corners.map(function (p) { return p[1]; }));
+			g.appendChild(HA.s("text", { "class": "halo label-strong", x: minX + 6, y: minY + 16 },
+				"play area " + HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm" + (t.areas.length > 1 ? ", " + a.plays + " play" + (a.plays === 1 ? "" : "s") : "")));
+		});
+		g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 18 }, t.name + ", active surface " + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm" +
+			(q ? ", drawn as you hold it (turned " + (q * 90) + "\u00b0)" : "")));
+		if (t.areas.length > 1) {
+			var others = t.areas.slice(1).map(function (a) { return HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm (" + a.plays + " play" + (a.plays === 1 ? "" : "s") + ")"; });
+			g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 34 }, "Dashed: other areas you used, " + others.join(", ")));
+		}
+		f.svg.appendChild(g);
+		f.svg.setAttribute("aria-label", "Heatmap of where the pen was on your tablet during plays, with your play area drawn on it.");
+		var rows = t.grid.length, cols = t.grid[0].length;
+		HA.interact(f, function (X, Y) {
+			var p = Tinv(X, Y), i = Math.floor(p[0] / t.w_mm * cols), j = Math.floor(p[1] / t.h_mm * rows);
+			if (i < 0 || j < 0 || i >= cols || j >= rows) return null;
+			var v = t.grid[j][i];
+			return { title: "Tablet at " + i + ", " + j + " mm", rows: [
+				{ value: heat.total ? (100 * v / heat.total).toFixed(2) + "%" : "\u2013", label: "of the time (1 mm square)" },
+				{ value: String(v), label: "pen reports" }] };
+		}, main ? [{ x: T(main.x, main.y)[0], y: T(main.x, main.y)[1], title: "Play area", rows: [
+			{ value: HA.fmt(main.w, 1) + " \u00d7 " + HA.fmt(main.h, 1) + " mm", label: "size" },
+			{ value: t.area_used !== null ? Math.round(t.area_used * 100) + "%" : "\u2013", label: "of it used" }] }] : []);
+	}
+
+	function drawPlayfield() {
+		if (!hasPf) { HA.empty(pNode, "No cursor data yet."); return; }
+		var grid = pf[pfMode];
+		var f = HA.frame(pNode, function (w) { return Math.round((w - 16) * 384 / 512) + 40; }, true);
+		var pad = 8, k = (f.w - 2 * pad) / 512, top = 8;
+		var heat = HA.heatImage(grid), ctx = f.ctx;
+		ctx.save(); ctx.imageSmoothingEnabled = false;
+		ctx.drawImage(heat.canvas, pad, top, 512 * k, 384 * k);
+		ctx.restore();
+		var g = HA.s("g");
+		g.appendChild(HA.s("rect", { x: pad, y: top, width: 512 * k, height: 384 * k, rx: 4, fill: "none", stroke: "var(--layer-4)", "stroke-width": 1.5 }));
+		g.appendChild(HA.s("text", { x: pad, y: top + 384 * k + 18 }, "osu! playfield, 512 \u00d7 384 osu!px, " + (pfMode === "cursor" ? "where your cursor was" : "where the circles were")));
+		f.svg.appendChild(g);
+		f.svg.setAttribute("aria-label", "Heatmap of " + (pfMode === "cursor" ? "where your cursor was" : "where the circles were") + " on the osu! playfield.");
+		HA.interact(f, function (X, Y) {
+			var i = Math.floor((X - pad) / (512 * k) * 64), j = Math.floor((Y - top) / (384 * k) * 48);
+			if (i < 0 || j < 0 || i >= 64 || j >= 48) return null;
+			var v = grid[j][i];
+			return { title: "Playfield " + (i * 8) + "\u2013" + (i * 8 + 8) + ", " + (j * 8) + "\u2013" + (j * 8 + 8) + " osu!px", rows: [
+				{ value: heat.total ? (100 * v / heat.total).toFixed(2) + "%" : "\u2013", label: pfMode === "cursor" ? "of the cursor time" : "of the circles" }] };
+		}, []);
+	}
+	return function () { drawTablet(); drawPlayfield(); };
+};
+
+/* Section links: mark the one whose section is on screen. */
+HA.navSpy = function () {
+	var links = Array.prototype.slice.call(document.querySelectorAll(".sections a"));
+	if (!links.length || typeof IntersectionObserver === "undefined") return;
+	var byId = {};
+	links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
+	var io = new IntersectionObserver(function (entries) {
+		entries.forEach(function (e) {
+			if (!e.isIntersecting) return;
+			links.forEach(function (a) { a.classList.remove("current"); a.removeAttribute("aria-current"); });
+			var a = byId[e.target.id];
+			if (a) { a.classList.add("current"); a.setAttribute("aria-current", "true"); }
+		});
+	}, { rootMargin: "-30% 0px -60% 0px" });
+	Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
+};
+
 HA.boot = function () {
 	var blob = document.getElementById("hoveraim-data");
 	if (!blob) return;
 	var data = JSON.parse(blob.textContent);
 	HA.data = data;
 	HA.tiles(data);
-	[HA.aimChart, HA.circleChart].forEach(function (make) {
+	[HA.aimChart, HA.circleChart, HA.sidewaysChart, HA.penCharts, HA.handCharts].forEach(function (make) {
 		try {
 			var draw = make(data);
 			if (draw) { HA.register(draw); draw(); }
 		} catch (e) { if (typeof console !== "undefined") console.error(e); }
 	});
+	HA.navSpy();
 	var lastW = document.documentElement.clientWidth, timer = null;
 	window.addEventListener("resize", function () {
 		clearTimeout(timer);
