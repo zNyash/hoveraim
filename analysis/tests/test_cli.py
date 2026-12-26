@@ -682,7 +682,7 @@ def test_no_old_command_names_in_messages():
     import re
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
-    files = list((root / "analysis" / "hoveraim").glob("*.py")) + list((root / "packaging" / "scripts").glob("*")) \
+    files = list((root / "analysis" / "hoveraim").glob("*.py")) + list((root / "packaging" / "setup").glob("*")) \
         + [root / "README.md", root / "packaging" / "INSTALL.txt"]
     bad = []
     for f in files:

@@ -1,23 +1,34 @@
 # HoverAim
 
-An OpenTabletDriver smoothing filter for osu! stable, tuned from your own play.
+An OpenTabletDriver smoothing filter for osu! stable, tuned for your own play.
 
-The plugin has two parts: **HoverAim Filter**, which smooths your pen, and **HoverAim Logger**, which records your
-pen while osu! runs. The optional `hoveraim` tool lines those recordings up with your replays, tests the filter on
-your own movement, and suggests three presets: responsive, balanced and stable. As you keep playing, it tunes them
-again and shows how your aim changes.
+## What's inside
 
-## What it is not
+HoverAim has two parts:
 
-It's not an aim assist. The filter only smooths your own pen movement. It never reads the game, doesn't know where
-circles are, and never moves the cursor toward anything. All the analysis happens after you play, from the raw
-tablet input the Logger recorded.
+- **HoverAim Filter** smooths your pen. It's what you use to smooth your input.
+- **HoverAim Logger** records your pen input while osu! is running.
+
+There's also an optional tool, **hoveraim**, a command-line program. It checks that everything is set up fine, and
+it helps you make filter settings custom for your needs: it grabs the Logger's recordings, syncs them up with your
+replays, and simulates different filter settings until it finds the ones that fit your plays best. Then it suggests
+3 presets: responsive, balanced and stable, and you pick whichever you want. As you keep playing, you can run the
+tuning again and again until it's perfect for you.
+
+## What it's not
+
+It's not an aim assist. The filter only smooths your own pen movement. It doesn't read the game, it doesn't know
+where the circles are, and it never moves the cursor toward anything, like some other plugins did (that's literally
+a cheat). This isn't that.
+
+All the analysis happens after you finish playing and run the tool, which is when the tuning actually happens. It
+all comes from the raw tablet input the Logger recorded.
 
 ## Install
 
-You need osu! stable (not lazer) on Windows or Linux x64. Update
-[OpenTabletDriver](https://github.com/OpenTabletDriver/OpenTabletDriver/releases) to the latest 0.6.x first,
-and let it install .NET if it asks. Then paste one line in a terminal.
+You'll need osu! stable, on Windows or Linux (64-bit). Update
+[OpenTabletDriver](https://github.com/OpenTabletDriver/OpenTabletDriver/releases) to the latest version first, and
+let it install .NET if it asks. Then paste this one line in a terminal:
 
 Linux:
 
@@ -25,35 +36,44 @@ Linux:
 curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh
 ```
 
-Windows (in PowerShell):
+Windows (PowerShell):
 
 ```powershell
 irm https://github.com/zNyash/hoveraim/releases/latest/download/install.ps1 | iex
 ```
 
-This installs the plugin and the `hoveraim` tool. Run the same line again to update. Manual install, portable OTD,
-a given version and uninstalling are in [docs/install.md](docs/install.md).
+The installer asks if you want the hoveraim tool too. Run the same line again to update, add the tool, or
+uninstall.
 
 ## First setup
 
-1. **Install**, then turn on the Logger: in OTD's Filters tab, add **HoverAim Logger**, enable it, then Save and
-   Apply. Run `hoveraim doctor` to check everything, and keep `hoveraim record` running while you play so failed
-   plays count too.
-2. **Play** as you normally would. More plays give better presets.
-3. **Tune and apply.** Add **HoverAim Filter** in OTD, enable it and Save. Then run `hoveraim tune`, and
-   `hoveraim apply balanced` to put that preset into OTD (after a backup; `hoveraim apply --undo` steps back). Keep
-   the Logger on, so later tunes learn from your new plays.
+### Just the filter
 
-On Windows you can also open **HoverAim** from the Start menu for a numbered menu with the same commands.
+Turn on **HoverAim Filter** in OTD's Filters tab, then Save and Apply. That's it. Check
+[what each field does](docs/fields.md) if you want to tweak it.
+
+### With the hoveraim tool
+
+1. **Turn on the Logger.** Only the Logger for now: enable **HoverAim Logger** in OTD, then Save and Apply. Run
+   `hoveraim doctor` to check everything is working. Keep `hoveraim record` running in the background while you
+   play, so failed plays count too. This one's really important, so leave it running.
+2. **Play.** However you want, as much as you want. About 5 plays is enough for a first impression, but the more you
+   play, the better the presets get.
+3. **Tune and apply.** Enable **HoverAim Filter** in OTD and Save. Then run `hoveraim tune`, and
+   `hoveraim apply balanced` to put the balanced preset into OTD. Want another one? `hoveraim apply responsive` or
+   `hoveraim apply stable`. Don't like it? `hoveraim apply --undo` steps back.
+
+Keep the Logger on, so later tunes learn from your new plays.
+
+On Windows you can also open **HoverAim** from the Start menu whenever you want, for a menu with the same commands.
 
 ## Docs
 
-- [Installing](docs/install.md): one-line and manual install, portable OTD, versions, updating, uninstalling,
-  [tab completion](docs/install.md#tab-completion)
-- [The hoveraim tool](docs/tool.md): every command, the everyday flow, and what the Logger records
-- [What each field does](docs/fields.md): the filter's settings in OTD
-- [FAQ](docs/faq.md): problems, where files go, whether it's allowed
-- [Building from source](docs/building.md) and the [log format](docs/log-format.md)
+- [Installing](docs/install.md): the installer, portable OTD, manual install, uninstalling, tab completion
+- [The hoveraim tool](docs/tool.md): every command, and what the Logger records
+- [What each field does](docs/fields.md)
+- [FAQ](docs/faq.md)
+- [Building from source](docs/building.md)
 
 ## License
 

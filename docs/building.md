@@ -8,7 +8,7 @@ dotnet test tests/HoverAim.Core.Tests                  # plugin and filter tests
 cd analysis && uv run pytest -q                        # tool tests
 uv run hoveraim doctor                                 # run the tool from source
 uv run python ../packaging/build.py                    # dist/hoveraim-<os>-x64
-uv run python ../packaging/plugin_zip.py               # dist/HoverAim-OTD-plugin-<version>.zip
+uv run python ../packaging/plugin_zip.py               # dist/HoverAim.zip (HoverAim.dll + INSTALL.txt)
 uv run python ../packaging/release_zip.py --os linux   # dist/HoverAim-<version>-linux.zip (or --os windows)
 ```
 

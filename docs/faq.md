@@ -58,9 +58,16 @@ WantedBy=default.target
 
 ### Portable OTD
 
-Give the installer its Plugins folder: see [portable OpenTabletDriver](install.md#portable-opentabletdriver). With
-the zip, run `install.bat "D:\OTD\userdata\Plugins"` or `sh install.sh "/path/to/Plugins"`. The same works for the
-uninstall script.
+Give the installer its Plugins folder once: see [portable OpenTabletDriver](install.md#portable-opentabletdriver).
+With the zip, run `install.bat -Plugins "D:\OTD\userdata\Plugins"` or `sh install.sh --plugins "/path/to/Plugins"`.
+Later runs, updates and uninstalling remember the folder.
+
+### How do I uninstall?
+
+Run the install line again (or `sh ~/.local/share/hoveraim/hoveraim-setup.sh` on Linux,
+`& "$env:LOCALAPPDATA\HoverAim\hoveraim-setup.bat"` in PowerShell on Windows) and choose `3  Uninstall…`: the
+hoveraim tool only, the plugin only, or both. It asks before deleting your logs, tunes and settings. See
+[uninstalling](install.md#uninstalling).
 
 ### Windows says "Windows protected your PC"
 
@@ -87,8 +94,9 @@ backups are in OTD's folder, named `settings.hoveraim-backup-<date>_<time>.json`
 
 ### The filters don't show up in OTD
 
-Check that both DLLs (`HoverAim.Plugin.dll` and `HoverAim.Core.dll`) are in `Plugins/HoverAim`, then restart OTD
-completely.
+Check that `HoverAim.dll` is in `Plugins/HoverAim`, then restart OTD completely. `hoveraim doctor` checks it too.
+Files from an older version next to it, or a second HoverAim folder under `Plugins`, make OTD load the filter
+twice: run the installer again, which cleans them up.
 
 ### "HoverAim needs the .NET 8 runtime"
 

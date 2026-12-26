@@ -10,6 +10,15 @@ Every command has its own help: `hoveraim -h` lists them all, and `hoveraim tune
 The old command names still work: `hoveraim fit` is `hoveraim tune`, and `hoveraim analyze` is `hoveraim report`.
 They're just no longer listed.
 
+## Adding or removing the tool
+
+The tool is optional and installed separately from the plugin. To add it, run the
+[installer](install.md#the-installer) again and choose `2  Add the hoveraim tool` (or answer `y` on a first
+install). To remove it, run the installer and choose `3  Uninstall…`, then `1  The hoveraim tool only`: the plugin
+stays, and you're asked whether to keep your logs, tunes and settings. Once installed, every update keeps the tool
+and updates it with the plugin. Options for doing this without questions are in
+[install.md](install.md#without-questions-options).
+
 ## The everyday flow
 
 1. **Record while you play.** Keep HoverAim Logger enabled in OTD, and run `hoveraim record` in a terminal while
