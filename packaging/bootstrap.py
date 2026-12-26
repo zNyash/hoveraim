@@ -1,5 +1,5 @@
-"""Builds a release's one-line installers with their release's version built in: install.sh (from
-packaging/setup/hoveraim-setup.sh) and install.ps1, then SHA256SUMS.txt over every file in the output folder (the
+"""Builds a release's one-line installers with their release's version built in: install.sh and install.ps1
+(packaging/setup/hoveraim-setup.sh and .ps1), then SHA256SUMS.txt over every file in the output folder (the
 zips and the tool included).
 
 Usage:  python packaging/bootstrap.py --version X.Y.Z --out DIR
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # release asset name -> source file
 SOURCES = {
     "install.sh": ROOT / "packaging" / "setup" / "hoveraim-setup.sh",
-    "install.ps1": ROOT / "packaging" / "bootstrap" / "install.ps1",
+    "install.ps1": ROOT / "packaging" / "setup" / "hoveraim-setup.ps1",
 }
 PLACEHOLDER = "@VERSION@"
 SUMS = "SHA256SUMS.txt"

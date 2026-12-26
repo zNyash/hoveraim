@@ -17,14 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_BUILD = ROOT / "src" / "HoverAim.Plugin" / "bin" / "Release" / "net8.0"
 DLLS = ("HoverAim.dll",)
 PLACEHOLDER = "@VERSION@"
-VERSIONED = {"INSTALL.txt", "hoveraim-setup.sh"}  # text files that get the release version in place of @VERSION@
-SCRIPTS = ROOT / "packaging" / "scripts"
+VERSIONED = {"INSTALL.txt", "hoveraim-setup.sh", "hoveraim-setup.ps1"}  # text files that get the release version in place of @VERSION@
 SETUP = ROOT / "packaging" / "setup"
 OSES = {
     "linux": dict(exe="hoveraim-linux-x64", name="hoveraim",
                   scripts=(SETUP / "hoveraim-setup.sh", SETUP / "install.sh")),
     "windows": dict(exe="hoveraim-windows-x64.exe", name="hoveraim.exe",
-                    scripts=(SCRIPTS / "install.bat", SCRIPTS / "uninstall.bat")),
+                    scripts=(SETUP / "hoveraim-setup.ps1", SETUP / "install.bat")),
 }
 
 
