@@ -88,7 +88,7 @@ try {
     Write-Host '  2. Open HoverAim from the Start menu and choose "Check setup (doctor)",'
     Write-Host '     or in a new terminal run:  hoveraim doctor'
     Write-Host '  3. After some plays: choose "Tune the filter to your plays (tune)", or run:  hoveraim tune'
-    Write-Host '  Tab completion in PowerShell: see the README (hoveraim completion powershell).'
+    Write-Host '  Tab completion in PowerShell: see docs/install.md on GitHub (hoveraim completion powershell).'
     exit 0
 } catch {
     Write-Host ''

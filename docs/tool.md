@@ -39,7 +39,7 @@ a log file. Nothing here moves your cursor.
   `$XDG_DATA_HOME/hoveraim/logs`). Each file is named after the time it started, like `2026-12-26_201502.haim`.
   The format is described in [log-format.md](log-format.md).
 - **Cleanup:** when `tune`, `report` or `progress` checks a log and finds no play in it, it lists the log for
-  deletion. The Logger deletes those when OTD starts it and each time it starts a new file. It also keeps at most
+  deletion. The Logger deletes those when it opens its first log after OTD starts, and each time it starts a new file. It also keeps at most
   100 logs, deleting the oldest first. The file being written is never touched, and neither is the `logs/old/` folder.
 - **Disk use:** each log is about 2 MB, so 100 logs take roughly 200 MB. To keep more or fewer, set `"max_logs"`
   in `settings.json` in your HoverAim folder (the folder above `logs`). `hoveraim doctor` shows how much space your
