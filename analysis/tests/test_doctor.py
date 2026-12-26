@@ -86,7 +86,7 @@ def test_each_check_fails_on_its_own(tmp_path):
     c = _by_name(run_checks(**_setup(tmp_path / "d", settings=_settings([(LOGGER, True)]))))
     # the Filter is optional until the first fit: a warning, not a failure
     assert c["Logger enabled"].ok is True and c["Filter enabled"].ok is None
-    assert "first hoveraim fit" in c["Filter enabled"].detail
+    assert "first hoveraim tune" in c["Filter enabled"].detail
 
     c = _by_name(run_checks(**_setup(tmp_path / "e", settings=ALL_ON, osu=False)))
     assert c["osu! folder"].ok is False and "--osu" in c["osu! folder"].detail

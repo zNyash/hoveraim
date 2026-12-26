@@ -34,6 +34,12 @@ case $data in
   /*) ;;
   *) data="$HOME/.local/share" ;;
 esac
+for f in "$cfg/fish/completions/hoveraim.fish" "$data/bash-completion/completions/hoveraim"; do
+  if [ -e "$f" ]; then
+    rm -f -- "$f"
+    echo "Tab completion removed: $f"
+  fi
+done
 data="$data/hoveraim"
 
 if [ -d "$data" ]; then

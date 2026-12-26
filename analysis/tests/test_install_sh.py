@@ -194,3 +194,44 @@ def test_uninstall_from_the_data_folder_removes_everything_on_yes(box):
     assert r.returncode == 0, r.stderr
     assert not data.exists() and not (box["home"] / ".local" / "bin" / "hoveraim").exists()
     assert not _plugin_dir(box).exists()
+
+
+def _fake_hoveraim(box):
+    """A hoveraim that answers `completion SHELL` the way the real one does."""
+    _exe(box["unz"] / "hoveraim", 'if [ "$1" = completion ]; then echo "# completion for $2"; exit 0; fi\nexit 1')
+
+
+def test_install_writes_completions(box):
+    _fake_hoveraim(box)
+    r = _run(box, "install.sh")
+    assert r.returncode == 0, r.stderr
+    fish = box["home"] / ".config" / "fish" / "completions" / "hoveraim.fish"
+    bash = box["home"] / ".local" / "share" / "bash-completion" / "completions" / "hoveraim"
+    assert fish.read_text() == "# completion for fish\n"
+    assert bash.read_text() == "# completion for bash\n"
+    assert 'eval "$(hoveraim completion zsh)"' in r.stdout
+    assert "hoveraim tune" in r.stdout
+
+
+def test_install_completion_honours_xdg_folders(box):
+    _fake_hoveraim(box)
+    cfg, data = box["tmp"] / "xdg cfg", box["tmp"] / "xdg data"
+    assert _run(box, "install.sh", env_extra={"XDG_CONFIG_HOME": str(cfg), "XDG_DATA_HOME": str(data)}).returncode == 0
+    assert (cfg / "fish" / "completions" / "hoveraim.fish").is_file()
+    assert (data / "bash-completion" / "completions" / "hoveraim").is_file()
+
+
+def test_install_survives_a_completion_that_fails(box):
+    r = _run(box, "install.sh")  # the fake program in the box can't run: completion only warns
+    assert r.returncode == 0, r.stderr
+    assert not (box["home"] / ".config" / "fish" / "completions" / "hoveraim.fish").exists()
+    assert not list((box["home"] / ".local" / "share").rglob("bash-completion/completions/hoveraim*"))
+
+
+def test_uninstall_removes_completions(box):
+    _fake_hoveraim(box)
+    assert _run(box, "install.sh").returncode == 0
+    r = _run(box, "uninstall.sh", stdin="n\n")
+    assert r.returncode == 0, r.stderr
+    assert not (box["home"] / ".config" / "fish" / "completions" / "hoveraim.fish").exists()
+    assert not (box["home"] / ".local" / "share" / "bash-completion" / "completions" / "hoveraim").exists()

@@ -54,6 +54,21 @@ if [ -f "$here/uninstall.sh" ]; then
   chmod 644 "$data/uninstall.sh"
 fi
 
+# tab completion: fish and bash load these on their own; zsh gets a line to add
+completion() {  # completion SHELL FILE
+  mkdir -p -- "$(dirname -- "$2")" 2>/dev/null || true
+  if "$bin/hoveraim" completion "$1" > "$2.new" 2>/dev/null && [ -s "$2.new" ]; then
+    mv -f -- "$2.new" "$2"
+    echo "Tab completion:    $2"
+  else
+    rm -f -- "$2.new"
+    echo "Note: couldn't set up $1 tab completion (run: hoveraim completion $1)."
+  fi
+}
+completion fish "$cfg/fish/completions/hoveraim.fish"
+completion bash "${data%/hoveraim}/bash-completion/completions/hoveraim"
+echo 'For zsh, add to ~/.zshrc:  eval "$(hoveraim completion zsh)"'
+
 case ":${PATH:-}:" in
   *":$bin:"*|*":$bin/:"*) ;;
   *)
@@ -80,6 +95,7 @@ cat <<'NEXT'
 
 Next:
   1. In OpenTabletDriver, Filters: add HoverAim Logger, enable it, then Save and Apply.
-     (HoverAim Filter can stay off until your first hoveraim fit.)
+     (HoverAim Filter can stay off until your first tune.)
   2. Run:  hoveraim doctor
+  3. After some plays:  hoveraim tune   then put a preset into OTD with:  hoveraim apply balanced
 NEXT

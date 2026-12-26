@@ -25,8 +25,9 @@ Install
 Then
   1. Restart OpenTabletDriver (if the script didn't).
   2. In OTD, Filters: add HoverAim Logger, enable it, then Save and Apply.
-     HoverAim Filter can stay off until your first hoveraim fit.
+     HoverAim Filter can stay off until your first tune.
   3. Run:  hoveraim doctor   (Windows: or open HoverAim from the Start menu)
+  4. After some plays:  hoveraim tune   then:  hoveraim apply balanced
 
 Uninstall
   Windows: double-click uninstall.bat      Linux: sh uninstall.sh

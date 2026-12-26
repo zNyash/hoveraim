@@ -75,7 +75,7 @@ try {
     $s = $shell.CreateShortcut($lnk)
     $s.TargetPath = $exe
     $s.WorkingDirectory = $app
-    $s.Description = 'HoverAim: check setup, fit presets, progress'
+    $s.Description = 'HoverAim: check setup, tune presets, progress'
     $s.Save()
     Write-Host "Start menu shortcut: $lnk"
 
@@ -84,9 +84,11 @@ try {
     Write-Host ''
     Write-Host 'Next:'
     Write-Host '  1. In OpenTabletDriver, Filters: add HoverAim Logger, enable it, then Save and Apply.'
-    Write-Host '     (HoverAim Filter can stay off until your first hoveraim fit.)'
+    Write-Host '     (HoverAim Filter can stay off until your first tune.)'
     Write-Host '  2. Open HoverAim from the Start menu and choose "Check setup (doctor)",'
     Write-Host '     or in a new terminal run:  hoveraim doctor'
+    Write-Host '  3. After some plays: choose "Tune the filter to your plays (tune)", or run:  hoveraim tune'
+    Write-Host '  Tab completion in PowerShell: see the README (hoveraim completion powershell).'
     exit 0
 } catch {
     Write-Host ''

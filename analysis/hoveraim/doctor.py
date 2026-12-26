@@ -66,14 +66,14 @@ def _enabled_in(data, path: str) -> tuple[list[str], bool]:
 
 
 def _check_filter(data) -> Check:
-    """HoverAim Filter is optional until the first fit: off is a warning, not a failure."""
+    """HoverAim Filter is optional until the first tune: off is a warning, not a failure."""
     c = _check_enabled(data, FILTER_PATH, "Filter enabled", "HoverAim Filter", "")
     if c.ok:
         return c
     on, present = _enabled_in(data, FILTER_PATH) if data is not None else ([], False)
     what = "is off" if present else "is not added"
-    return Check("Filter enabled", None, f"HoverAim Filter {what}: fine until your first hoveraim fit, then enable it "
-                                         "in OTD (Filters), type a preset's values, Save and Apply")
+    return Check("Filter enabled", None, f"HoverAim Filter {what}: fine until your first hoveraim tune, then enable it "
+                                         "in OTD (Filters), Save, and run hoveraim apply")
 
 
 def _check_enabled(data, path: str, label: str, plugin_name: str, extra: str) -> Check:

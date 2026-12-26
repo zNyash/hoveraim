@@ -1,7 +1,7 @@
 """Log housekeeping: which logs hold no play (unused.txt, read by the plugin), and hoveraim clean.
 
 The plugin (HoverAim Logger) deletes the logs listed in logs/unused.txt and keeps at most max_logs (settings.json,
-default 100) on its own. This side only marks logs that analyze/fit/progress fully checked and found no play in,
+default 100) on its own. This side only marks logs that report/tune/progress fully checked and found no play in,
 and lets the player delete unused logs, or every log, after asking. A log OTD may still be writing is never touched.
 """
 from __future__ import annotations
@@ -112,13 +112,13 @@ def run_clean(logs_dir, all_logs: bool, yes: bool, input_fn: Callable[[str], str
         if all_logs:
             print(f"No logs to delete in {logs_dir}.")
         else:
-            print("No unused logs. A log is marked unused when hoveraim analyze, fit or progress finds no play in it.")
+            print("No unused logs. A log is marked unused when hoveraim report, tune or progress finds no play in it.")
         return 0
     what = "logs" if all_logs else "unused logs"
     n = len(plan)
     print(f"{n} {what if n != 1 else what[:-1]}, {mb(_size(plan))}, in {logs_dir}.")
     if all_logs:
-        print("Every play in them leaves fit. progress keeps the plays it has already measured "
+        print("Every play in them leaves tune and report. progress keeps the plays it has already measured "
               "(logs/old/ is not touched).")
     if not yes:
         try:

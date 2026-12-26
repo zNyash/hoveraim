@@ -162,7 +162,7 @@ def test_clean_command_line(tmp_path, monkeypatch):
 
 
 def test_menu_has_clean():
-    assert any(argv == ["clean"] for _, _, argv in menu.CHOICES)
+    assert any(argv == ["clean"] for _, _, _, argv in menu.CHOICES)
 
 
 def test_doctor_shows_count_mb_and_limit(tmp_path):

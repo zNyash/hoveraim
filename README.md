@@ -4,7 +4,7 @@ An OpenTabletDriver filter for osu! stable that is tuned from your own play.
 
 It records your pen while you play, lines the recording up with your replays, and tests the filter on your own
 movement. Then it suggests three presets: responsive, balanced and stable. You type one into OTD and play.
-As you keep playing, `hoveraim fit` tunes it again and `hoveraim progress` shows how your aim changes.
+As you keep playing, `hoveraim tune` tunes it again and `hoveraim progress` shows how your aim changes.
 
 ## What it is not
 
@@ -15,7 +15,7 @@ tablet input the Logger recorded.
 ## Requirements
 
 - The latest [OpenTabletDriver](https://opentabletdriver.net/) 0.6.x. Update OTD before installing HoverAim. The
-  OTD installer sets up the .NET runtime HoverAim also uses, and with an older one `hoveraim fit` can't start its
+  OTD installer sets up the .NET runtime HoverAim also uses, and with an older one `hoveraim tune` can't start its
   simulator or the filters don't show up in OTD.
 - osu! stable. osu!lazer is not supported.
 - Windows or Linux, x64.
@@ -101,12 +101,15 @@ HoverAim.
 3. **Run `hoveraim doctor` before you play.** It checks OTD, the plugin, the Logger, your osu! folder, tosu and
    your logs. Anything marked ✗ comes with what to do.
 4. **Play** as you normally would. More plays give better presets.
-5. **Run `hoveraim fit`.** It prints three presets: **responsive** (least lag), **balanced** and **stable**
+5. **Run `hoveraim tune`.** It prints three presets: **responsive** (least lag), **balanced** and **stable**
    (steadiest). Each one also keeps the start of a jump from lagging more than
-   4, 7 or 10 ms, so jumps don't feel heavy to start.
-6. **Turn on HoverAim Filter.** In OTD, enable it, type one preset's four values (Shake smoothing, Speed release,
-   Braking weight, Stream steadiness), then Save and Apply. Keep the Logger on, so later fits learn from your new
-   plays.
+   4, 7 or 10 ms, so jumps don't feel heavy to start. Braking weight and Stream steadiness stay on only when they
+   clearly help on your plays; the notes under the table say why. `--no-braking`, `--no-stream-steadiness` and
+   `--preset balanced` change what it tunes (`hoveraim tune -h` lists them).
+6. **Turn on HoverAim Filter.** In OTD, add HoverAim Filter, enable it and Save. Then `hoveraim apply balanced`
+   puts that preset's four values (Shake smoothing, Speed release, Braking weight, Stream steadiness) into OTD for
+   you, after backing up its settings; `hoveraim apply --undo` steps back. Keep the Logger on, so later tunes learn
+   from your new plays.
 
 On Windows you can also open **HoverAim** from the Start menu, which shows a numbered menu with the same commands.
 
@@ -114,7 +117,7 @@ On Windows you can also open **HoverAim** from the Start menu, which shows a num
 
 Each log is about 2 MB, so 100 logs take roughly 200 MB. The plugin keeps it around there by itself:
 
-- It deletes logs that `fit`, `analyze` or `progress` checked and found no play in.
+- It deletes logs that `tune`, `report` or `progress` checked and found no play in.
 - It keeps at most 100 logs, deleting the oldest first. To change that, set `"max_logs"` in `settings.json` in
   your HoverAim folder (see Where files go, in the FAQ).
 
@@ -122,7 +125,7 @@ To free space yourself, `hoveraim clean` deletes the unused logs and `hoveraim c
 show how many files and MB first, and ask. `hoveraim doctor` shows how much space your logs use.
 
 Cleaning doesn't remove plays from your progress history. Once `progress` has measured a play, it stays there
-after its log is deleted. `fit` does lose it, because it needs the pen data.
+after its log is deleted. `tune` does lose it, because it needs the pen data.
 
 The `logs/old/` folder is never cleaned and doesn't count toward the limit. If you're upgrading with more than 100
 logs, run `hoveraim progress` once first: the plugin trims to 100 the first time OTD loads it, and this keeps every
@@ -188,9 +191,25 @@ How many times per second the filter sends a cursor position (OTD's own setting)
 
 ## Presets and progress
 
-- `hoveraim presets` prints the latest fit's presets again. `hoveraim presets --all` lists every fit you've saved.
+- `hoveraim presets` prints the latest tune's presets again. `hoveraim presets --all` lists every tune you've saved.
+- `hoveraim report` writes the report again from your logs, keeping the latest tune's presets.
 - `hoveraim progress` writes `progress.html`, showing how your raw hand and your results changed day by day.
-- Started from the menu, `fit` and `progress` open their report in your browser.
+- Started from the menu, `tune`, `report` and `progress` open their report in your browser.
+- The old command names `fit` and `analyze` still work.
+
+## Tab completion
+
+On Linux the installer sets it up for fish and bash. For zsh, add to `~/.zshrc`:
+
+```
+eval "$(hoveraim completion zsh)"
+```
+
+For PowerShell, add to your profile (`notepad $PROFILE`):
+
+```
+hoveraim completion powershell | Out-String | Invoke-Expression
+```
 
 ## FAQ
 
@@ -241,7 +260,7 @@ script.
 **Windows says "Windows protected your PC".** That's SmartScreen, because the program isn't signed. Click "More info", then
 "Run anyway".
 
-**Fitting slows my PC down.** `fit`, `analyze` and `progress` use several worker processes at low priority. The
+**Tuning slows my PC down.** `tune`, `report` and `progress` use several worker processes at low priority. The
 default is `--threads half`. `--threads quarter` leaves more room if you play while it runs, `full` is fastest, and
 a number picks an exact count.
 

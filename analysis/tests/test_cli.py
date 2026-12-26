@@ -676,3 +676,17 @@ def test_apply_needs_a_preset_or_undo(capsys):
     import hoveraim.cli as cli
     assert cli.main(["apply"]) == 2
     assert "hoveraim apply balanced" in capsys.readouterr().out
+
+
+def test_no_old_command_names_in_messages():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    files = list((root / "analysis" / "hoveraim").glob("*.py")) + list((root / "packaging" / "scripts").glob("*")) \
+        + [root / "README.md", root / "packaging" / "INSTALL.txt"]
+    bad = []
+    for f in files:
+        for i, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if re.search(r"hoveraim (fit|analyze)\b|first fit\b", line):
+                bad.append(f"{f.relative_to(root)}:{i}: {line.strip()}")
+    assert bad == []

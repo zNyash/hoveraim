@@ -307,7 +307,7 @@ def test_menu_counts_as_interactive(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "osu_candidates", lambda **kw: [])
     asked = []
     monkeypatch.setattr(picker, "ask_osu_dir", lambda **kw: asked.append(1) or None)
-    menu.run_menu(input_fn=_inputs("4", "", "q"), open_report=lambda p: None,
+    menu.run_menu(input_fn=_inputs("1", "", "q"), open_report=lambda p: None,
                   dispatch=lambda argv: main(argv + _cmd_args("fit", tmp_path)[1:]))
     assert asked == [1]
 
