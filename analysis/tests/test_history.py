@@ -113,3 +113,51 @@ def test_old_fit_with_habit_curve_still_loads(tmp_path):
     (tmp_path / "old.json").write_text(json.dumps({"when": "2026-12-24T09:00:00", "version": "x",
         "plays": ["old.osr"], "habit_curve": [{"TravelMm": 0, "Multiplier": 0}], "presets": {}}))
     assert len(load_fits(tmp_path)) == 1
+
+
+def test_save_fit_keeps_notes(tmp_path):
+    from hoveraim.history import preset_notes
+    notes = {"balanced": ["Braking off: it improved landing by only 0.1% (needs 2%)."], "stable": []}
+    p = save_fit(tmp_path, _presets(), ["a.osr"], None, datetime(2026, 12, 26, 9, 0, 0), notes=notes)
+    raw = json.loads(p.read_text())
+    assert raw["presets"]["balanced"]["notes"] == notes["balanced"]
+    (f,) = load_fits(tmp_path)
+    got = preset_notes(f)
+    assert got["balanced"] == notes["balanced"] and got["stable"] == [] and got["responsive"] == []
+
+
+def test_partial_fit_saves_only_its_presets(tmp_path):
+    pr = {"balanced": _presets()["balanced"]}
+    p = save_fit(tmp_path, pr, ["a.osr"], None, datetime(2026, 12, 26, 9, 0, 0))
+    assert list(json.loads(p.read_text())["presets"]) == ["balanced"]
+
+
+def test_latest_presets_falls_back_to_older_full_fit(tmp_path):
+    from hoveraim.history import latest_presets
+    old = _save(tmp_path, datetime(2026, 12, 24, 9, 0, 0))  # from before notes existed: strip them to be sure
+    raw = json.loads(old.read_text())
+    for e in raw["presets"].values():
+        if e:
+            e.pop("notes", None)
+    old.write_text(json.dumps(raw))
+    pr = _presets()
+    new_bal = (dict(pr["balanced"][0], ShakeSmoothingHz=4.5), pr["balanced"][1])
+    save_fit(tmp_path, {"balanced": new_bal}, ["b.osr"], None, datetime(2026, 12, 26, 9, 0, 0),
+             notes={"balanced": ["Braking off (--no-braking)."]})
+    got = latest_presets(load_fits(tmp_path))
+    assert list(got) == ["responsive", "balanced", "stable"]
+    params, metrics, notes, fit = got["balanced"]
+    assert params["ShakeSmoothingHz"] == 4.5 and notes == ["Braking off (--no-braking)."]
+    assert fit["when"] == "2026-12-26T09:00:00"
+    for name in ("responsive", "stable"):
+        params, metrics, notes, fit = got[name]
+        assert params == pr[name][0] and notes == [] and fit["when"] == "2026-12-24T09:00:00"
+
+
+def test_latest_presets_skips_a_preset_no_fit_has(tmp_path):
+    from hoveraim.history import latest_presets
+    pr = _presets()
+    pr["stable"] = (None, {})
+    _save(tmp_path, datetime(2026, 12, 24, 9, 0, 0), pr)
+    assert "stable" not in latest_presets(load_fits(tmp_path))
+    assert latest_presets([]) == {}

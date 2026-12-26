@@ -1,4 +1,4 @@
-"""Fit history: every `hoveraim fit` is saved to fits/<YYYY-MM-DD_HHMMSS>.json, with a copy of its report."""
+"""Tune history: every `hoveraim tune` is saved to fits/<YYYY-MM-DD_HHMMSS>.json, with a copy of its report."""
 from __future__ import annotations
 
 import json
@@ -55,9 +55,11 @@ def play_entries(fit: dict) -> list[dict]:
 
 
 def save_fit(fits_dir: Path, presets: dict, play_keys: list, report_html: Path | None,
-             when: datetime, timings: list[dict] | None = None) -> Path:
+             when: datetime, timings: list[dict] | None = None, notes: dict[str, list[str]] | None = None) -> Path:
     """Writes the fit's JSON and a copy of its report (report_html: the written report file). Returns the JSON path.
-    play_keys: {"key", "logs"} per play (plain keys are accepted too)."""
+    play_keys: {"key", "logs"} per play (plain keys are accepted too). Only the presets given are saved (a tune of
+    some presets saves only those); notes: each preset's note lines (why braking or stream steadiness is off)."""
+    notes = notes or {}
     fits_dir = Path(fits_dir)
     fits_dir.mkdir(parents=True, exist_ok=True)
     stem = when.strftime("%Y-%m-%d_%H%M%S")
@@ -68,7 +70,8 @@ def save_fit(fits_dir: Path, presets: dict, play_keys: list, report_html: Path |
         "when": when.isoformat(timespec="seconds"),
         "version": fit_version(),
         "plays": play_entries({"plays": list(play_keys)}),
-        "presets": {name: (None if params is None else {"params": params, "metrics": metrics})
+        "presets": {name: (None if params is None else
+                           {"params": params, "metrics": metrics, "notes": list(notes.get(name) or [])})
                     for name, (params, metrics) in presets.items()},
     }
     if timings is not None:
@@ -105,6 +108,30 @@ def as_presets(fit: dict) -> dict:
         else:
             m = {k: (float("nan") if v is None else v) for k, v in (p.get("metrics") or {}).items()}
             out[name] = (p["params"], m)
+    return out
+
+
+def preset_notes(fit: dict) -> dict[str, list[str]]:
+    """Each preset's note lines; [] for presets (and fits from before notes) without any."""
+    out = {}
+    for name, p in fit["presets"].items():
+        n = p.get("notes") if isinstance(p, dict) else None
+        out[name] = [str(x) for x in n] if isinstance(n, list) else []
+    return out
+
+
+def latest_presets(fits: list[dict]) -> dict[str, tuple[dict | None, dict, list[str], dict]]:
+    """For each preset (in PRESETS order), from the newest fit that has it: (params, metrics, notes, fit).
+    fits: load_fits' list (oldest first). A preset no fit has is absent. A tune of some presets saves only those,
+    so the others come from older tunes."""
+    from .fit import PRESETS
+    out = {}
+    for name in PRESETS:
+        for f in reversed(fits):
+            params, metrics = as_presets(f).get(name, (None, {}))
+            if params is not None:
+                out[name] = (params, metrics, preset_notes(f).get(name, []), f)
+                break
     return out
 
 
