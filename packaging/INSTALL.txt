@@ -1,38 +1,46 @@
 HoverAim @VERSION@ for OpenTabletDriver 0.6.x
 =============================================
 
-Install
-  Windows: double-click install.bat
-  Linux:   sh install.sh
+The plugin is one file, HoverAim.dll: the HoverAim Filter and the HoverAim Logger.
+The hoveraim tool (optional, about 70 MB) reads HoverAim's logs and tunes the filter to your own plays.
 
-  Portable OpenTabletDriver: give its Plugins folder, e.g.  install.bat "D:\OTD\userdata\Plugins"
-  Running it again upgrades in place.
-  Next time, one line in a terminal downloads and installs the newest release (see README.md):
+Install with the installer (recommended)
+  One line in a terminal downloads the newest release and asks whether you want the hoveraim tool too:
     Linux:   curl -fsSL https://github.com/zNyash/hoveraim/releases/latest/download/install.sh | sh
     Windows: irm https://github.com/zNyash/hoveraim/releases/latest/download/install.ps1 | iex   (in PowerShell)
+  From the unzipped HoverAim-<version>-linux/windows zip (no download):
+    Windows: double-click install.bat
+    Linux:   sh install.sh
+  Run it again to update, add the hoveraim tool, reinstall, or uninstall (the tool, the plugin, or both).
+  Portable OpenTabletDriver: give its Plugins folder once; later runs remember it:
+    Linux:   sh install.sh --plugins "/path/to/OTD/userdata/Plugins"
+    Windows: install.bat -Plugins "D:\OTD\userdata\Plugins"
 
   What it does:
-    - copies HoverAim.Plugin.dll and HoverAim.Core.dll into OTD's Plugins\HoverAim folder
+    - puts HoverAim.dll in OTD's Plugins\HoverAim folder
       (Windows: %LOCALAPPDATA%\OpenTabletDriver\Plugins\HoverAim, Linux: ~/.config/OpenTabletDriver/Plugins/HoverAim)
-    - copies the hoveraim program:
+    - with the tool:
         Windows: %LOCALAPPDATA%\HoverAim\hoveraim.exe, added to your PATH, with a "HoverAim" Start menu shortcut
-        Linux:   ~/.local/bin/hoveraim
+        Linux:   ~/.local/bin/hoveraim, with fish and bash tab completion
+    - keeps a copy of itself, so you can update or uninstall without this folder:
+        Linux:   sh ~/.local/share/hoveraim/hoveraim-setup.sh
+        Windows: & "$env:LOCALAPPDATA\HoverAim\hoveraim-setup.bat"   (in PowerShell)
     - Linux: restarts the opentabletdriver systemd user service if it is running
 
-  Only have the plugin zip (no install script in it)? Close OTD, copy the two DLLs into the Plugins\HoverAim
-  folder above (create it), and download hoveraim for your OS from the same release.
+Install by hand (the plugin zip, HoverAim.zip)
+  Close OTD, put HoverAim.dll in the Plugins\HoverAim folder above (create it), then start OTD.
+  If that folder holds HoverAim.Plugin.dll or HoverAim.Core.dll from an older version, delete them: OTD would load
+  the filter twice. The hoveraim tool is a separate download in the same release.
 
 Then
-  1. Restart OpenTabletDriver (if the script didn't).
-  2. In OTD, Filters: add HoverAim Logger, enable it, then Save and Apply.
-     HoverAim Filter can stay off until your first tune.
-  3. Run:  hoveraim doctor   (Windows: or open HoverAim from the Start menu)
-  4. After some plays:  hoveraim tune   then:  hoveraim apply balanced
+  1. Restart OpenTabletDriver (if the installer didn't).
+  2. Plugin only: in OTD, Filters: add HoverAim Filter, enable it, then Save and Apply.
+     With the tool: add HoverAim Logger, enable it, then Save and Apply (HoverAim Filter can stay off until your
+     first tune), and run:  hoveraim doctor   (Windows: or open HoverAim from the Start menu)
+     After some plays:  hoveraim tune   then:  hoveraim apply balanced
 
 Uninstall
-  Windows: double-click uninstall.bat      Linux: sh uninstall.sh
-  Without this folder: Linux: sh ~/.local/share/hoveraim/uninstall.sh
-                       Windows (PowerShell): & "$env:LOCALAPPDATA\HoverAim\uninstall.bat"
-  It asks before deleting your logs and data.
+  Run the installer again and choose Uninstall: the hoveraim tool only, the plugin only, or both.
+  It asks before deleting your logs, tunes and settings.
 
-Full guide: README.md in the GitHub repository.
+Full guide: README.md and docs/install.md in the GitHub repository.

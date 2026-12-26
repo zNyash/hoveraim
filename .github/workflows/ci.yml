@@ -25,8 +25,11 @@ jobs:
         working-directory: analysis
         run: uv run --python 3.13 pytest -q
 
-  # The release zip's install and uninstall scripts, run for real in a temp profile whose folder names have a space
-  # and non-ASCII letters (like many Windows user names). A stand-in file plays the hoveraim program.
+  # The installers, run for real in a temp profile whose folder names have a space and non-ASCII letters (like many
+  # Windows user names): from the manual zip (offline), from the kept copy, and (Windows PowerShell 5.1) the one-line
+  # installer against a fake release on 127.0.0.1. Stand-ins play the hoveraim tool. Answers come from a file named by
+  # HOVERAIM_TTY, so nothing can wait for a keyboard; the kept copy is pointed at an unreachable "latest release" URL,
+  # so it stays offline (it then offers only Uninstall).
   install:
     strategy:
       fail-fast: false
@@ -40,38 +43,60 @@ jobs:
           dotnet-version: 8.0.x
       - name: Build the plugin
         run: dotnet build src/HoverAim.Plugin -c Release --nologo
-      - name: Release zip
+      - name: Release zips (0.0.0 and 0.0.1)
         shell: bash
         run: |
           os=linux; py=python3
           if [ "$RUNNER_OS" = Windows ]; then os=windows; py=python; fi
-          echo "stand-in program" > "$RUNNER_TEMP/stand-in"
-          "$py" packaging/release_zip.py --os "$os" --version 0.0.0 --exe "$RUNNER_TEMP/stand-in"
-      - name: Install, reinstall, uninstall (Linux)
+          for v in 0.0.0 0.0.1; do
+            printf '#!/bin/sh\necho "hoveraim %s"\n' "$v" > "$RUNNER_TEMP/stand-in-$v"
+            "$py" packaging/release_zip.py --os "$os" --version "$v" --exe "$RUNNER_TEMP/stand-in-$v"
+          done
+      - name: Install, add the tool, update, uninstall each part (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -eu
           prof="$RUNNER_TEMP/Jöhn Smïth"
-          unz="$prof/Downloads/Hover Aim"
-          mkdir -p "$unz"
-          unzip -q dist/HoverAim-0.0.0-linux.zip -d "$unz"
+          mkdir -p "$prof/Downloads"
+          unzip -q dist/HoverAim-0.0.0-linux.zip -d "$prof/Downloads/Hover Aim 0.0.0"
+          unzip -q dist/HoverAim-0.0.1-linux.zip -d "$prof/Downloads/Hover Aim 0.0.1"
           export HOME="$prof" XDG_CONFIG_HOME= XDG_DATA_HOME= PATH="$prof/.local/bin:$PATH"
+          export HOVERAIM_LATEST_URL=http://127.0.0.1:9/latest
           plug="$HOME/.config/OpenTabletDriver/Plugins/HoverAim"
-          sh "$unz/install.sh"
-          test -f "$plug/HoverAim.Plugin.dll" && test -f "$plug/HoverAim.Core.dll"
-          test -x "$HOME/.local/bin/hoveraim"
-          test -f "$HOME/.local/share/hoveraim/uninstall.sh"
-          sh "$unz/install.sh"
-          [ "$(ls "$plug" | wc -l)" -eq 2 ]
-          mkdir -p "$HOME/.local/share/hoveraim/logs" && echo x > "$HOME/.local/share/hoveraim/logs/a.haim"
-          echo n | sh "$unz/uninstall.sh"
-          test ! -e "$plug" && test ! -e "$HOME/.local/bin/hoveraim"
-          test -f "$HOME/.local/share/hoveraim/logs/a.haim"
-          sh "$unz/install.sh"
-          echo y | sh "$HOME/.local/share/hoveraim/uninstall.sh"
-          test ! -e "$HOME/.local/share/hoveraim" && test ! -e "$plug" && test ! -e "$HOME/.local/bin/hoveraim"
-      - name: Install, reinstall, uninstall (Windows)
+          data="$HOME/.local/share/hoveraim"
+          v0="$prof/Downloads/Hover Aim 0.0.0" v1="$prof/Downloads/Hover Aim 0.0.1"
+          check() { if eval "$2"; then echo "ok: $1"; else echo "FAILED: $1"; exit 1; fi; }
+          # no terminal: the plugin only, nothing asked
+          setsid -w sh "$v0/install.sh" </dev/null
+          check 'plugin dll' 'test -f "$plug/HoverAim.dll"'
+          check 'version file' '[ "$(cat "$plug/hoveraim-version.txt")" = 0.0.0 ]'
+          check 'no tool by default' 'test ! -e "$HOME/.local/bin/hoveraim"'
+          check 'install.json' 'grep -q "\"tool\": false" "$data/install.json"'
+          check 'kept copy' 'test -f "$data/hoveraim-setup.sh"'
+          # add the tool
+          setsid -w sh "$v0/install.sh" --tool </dev/null
+          check 'tool added' 'test -x "$HOME/.local/bin/hoveraim"'
+          # update: the tool stays
+          setsid -w sh "$v1/hoveraim-setup.sh" --update </dev/null
+          check 'plugin updated' '[ "$(cat "$plug/hoveraim-version.txt")" = 0.0.1 ]'
+          check 'tool updated' '[ "$(hoveraim --version)" = "hoveraim 0.0.1" ]'
+          check 'one plugin file' '[ "$(ls "$plug" | wc -l)" -eq 2 ]'
+          mkdir -p "$data/logs" && echo x > "$data/logs/a.haim"
+          # the kept copy, offline, answering: Uninstall, the tool only, keep the data
+          printf '3\n1\nn\n' > "$RUNNER_TEMP/answers"
+          HOVERAIM_TTY="$RUNNER_TEMP/answers" setsid -w sh "$data/hoveraim-setup.sh" </dev/null
+          check 'tool removed' 'test ! -e "$HOME/.local/bin/hoveraim"'
+          check 'plugin kept' 'test -f "$plug/HoverAim.dll"'
+          check 'data kept' 'test -f "$data/logs/a.haim"'
+          # flags: the plugin only, then everything with the data
+          setsid -w sh "$data/hoveraim-setup.sh" --uninstall plugin </dev/null
+          check 'plugin removed' 'test ! -e "$plug"'
+          check 'data kept without --delete-data' 'test -f "$data/logs/a.haim"'
+          setsid -w sh "$v1/install.sh" --tool </dev/null
+          setsid -w sh "$data/hoveraim-setup.sh" --uninstall all --delete-data </dev/null
+          check 'everything removed' 'test ! -e "$data" && test ! -e "$plug" && test ! -e "$HOME/.local/bin/hoveraim"'
+      - name: Install, add the tool, update, uninstall each part (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -80,9 +105,12 @@ jobs:
           $env:LOCALAPPDATA = Join-Path $prof 'AppData\Local'
           $env:APPDATA = Join-Path $prof 'AppData\Roaming'
           $env:HOVERAIM_NO_PAUSE = '1'
+          $env:HOVERAIM_LATEST_URL = 'http://127.0.0.1:9/latest'
           New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
-          $unz = Join-Path $prof 'Downloads\Hover Aim'
-          Expand-Archive -Path dist\HoverAim-0.0.0-windows.zip -DestinationPath $unz
+          $v0 = Join-Path $prof 'Downloads\Hover Aim 0.0.0'
+          $v1 = Join-Path $prof 'Downloads\Hover Aim 0.0.1'
+          Expand-Archive -Path dist\HoverAim-0.0.0-windows.zip -DestinationPath $v0
+          Expand-Archive -Path dist\HoverAim-0.0.1-windows.zip -DestinationPath $v1
           $plug = Join-Path $env:LOCALAPPDATA 'OpenTabletDriver\Plugins\HoverAim'
           $app = Join-Path $env:LOCALAPPDATA 'HoverAim'
           $exe = Join-Path $app 'hoveraim.exe'
@@ -92,32 +120,48 @@ jobs:
             $raw = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
             @([string]$raw -split ';' | Where-Object { $_.TrimEnd('\') -ieq $app }).Count
           }
-          & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'install exit code'
-          Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Plugin.dll')) 'plugin dll'
-          Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Core.dll')) 'core dll'
+          # no terminal: the plugin only, nothing asked
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $v0 'hoveraim-setup.ps1')
+          Check ($LASTEXITCODE -eq 0) 'no-terminal install exit code'
+          Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.dll')) 'plugin dll'
+          Check (-not (Test-Path -LiteralPath $exe)) 'no tool by default'
+          Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim-setup.bat')) 'kept hoveraim-setup.bat'
+          Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim-setup.ps1')) 'kept hoveraim-setup.ps1'
+          # add the tool, through the zip's install.bat
+          & (Join-Path $v0 'install.bat') -Tool; Check ($LASTEXITCODE -eq 0) 'install.bat -Tool exit code'
           Check (Test-Path -LiteralPath $exe) 'hoveraim.exe'
           Check (Test-Path -LiteralPath $lnk) 'Start menu shortcut'
-          Check (Test-Path -LiteralPath (Join-Path $app 'uninstall.bat')) 'uninstall.bat kept in the HoverAim folder'
-          Check ((New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath -ieq $exe) 'shortcut target'
           Check ((PathCount) -eq 1) 'one PATH entry'
-          & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'reinstall exit code'
-          Check ((PathCount) -eq 1) 'still one PATH entry after reinstall'
-          Check (@(Get-ChildItem -LiteralPath $plug).Count -eq 2) 'no extra plugin files'
+          # update: the tool stays
+          & (Join-Path $v1 'install.bat') -Update; Check ($LASTEXITCODE -eq 0) 'update exit code'
+          Check ((Get-Content -LiteralPath (Join-Path $plug 'hoveraim-version.txt')) -eq '0.0.1') 'plugin updated'
+          Check (Test-Path -LiteralPath $exe) 'tool kept on update'
+          Check ((PathCount) -eq 1) 'still one PATH entry'
+          Check (@(Get-ChildItem -LiteralPath $plug).Count -eq 2) 'one plugin file'
           New-Item -ItemType Directory -Force -Path (Join-Path $app 'logs') | Out-Null
           Set-Content -LiteralPath (Join-Path $app 'logs\a.haim') -Value 'x'
-          'n' | & (Join-Path $unz 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'uninstall exit code'
-          Check (-not (Test-Path -LiteralPath $plug)) 'plugin removed'
-          Check (-not (Test-Path -LiteralPath $exe)) 'hoveraim.exe removed'
+          # the kept copy, offline, answering: Uninstall, the tool only, keep the data
+          $answers = Join-Path $env:RUNNER_TEMP 'answers.txt'
+          Set-Content -LiteralPath $answers -Value '3', '1', 'n'
+          $env:HOVERAIM_TTY = $answers
+          & (Join-Path $app 'hoveraim-setup.bat'); Check ($LASTEXITCODE -eq 0) 'kept copy exit code'
+          Remove-Item Env:HOVERAIM_TTY
+          Check (-not (Test-Path -LiteralPath $exe)) 'tool removed'
           Check (-not (Test-Path -LiteralPath $lnk)) 'shortcut removed'
           Check ((PathCount) -eq 0) 'PATH entry removed'
-          Check (Test-Path -LiteralPath (Join-Path $app 'logs\a.haim')) 'data kept on n'
-          & (Join-Path $unz 'install.bat'); Check ($LASTEXITCODE -eq 0) 'install again'
-          'y' | & (Join-Path $app 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'uninstall with y, from the HoverAim folder'
-          Check (-not (Test-Path -LiteralPath $app)) 'data deleted on y'
-          Check (-not (Test-Path -LiteralPath $plug)) 'plugin removed by the kept uninstall.bat'
-          Check ((PathCount) -eq 0) 'PATH entry removed by the kept uninstall.bat'
-      # The one-line installer, under Windows PowerShell 5.1 (what `irm ... | iex` gets on a stock Windows), against
-      # a fake release served on 127.0.0.1: the same zip plus the rendered install.ps1 and SHA256SUMS.txt.
+          Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.dll')) 'plugin kept'
+          Check (Test-Path -LiteralPath (Join-Path $app 'logs\a.haim')) 'data kept'
+          # flags: the plugin only, then everything with the data, from the kept .bat (which deletes itself)
+          & (Join-Path $app 'hoveraim-setup.bat') -Uninstall plugin; Check ($LASTEXITCODE -eq 0) 'uninstall plugin'
+          Check (-not (Test-Path -LiteralPath $plug)) 'plugin removed'
+          Check (Test-Path -LiteralPath (Join-Path $app 'logs\a.haim')) 'data kept without -DeleteData'
+          & (Join-Path $v1 'install.bat') -Tool; Check ($LASTEXITCODE -eq 0) 'install again'
+          & (Join-Path $app 'hoveraim-setup.bat') -Uninstall all -DeleteData; Check ($LASTEXITCODE -eq 0) 'uninstall all'
+          Check (-not (Test-Path -LiteralPath $app)) 'everything removed'
+          Check ((PathCount) -eq 0) 'no PATH entry left'
+          & (Join-Path $v1 'install.bat') -Uninstall bogus; Check ($LASTEXITCODE -eq 1) 'a bad option fails'
+      # The one-line installer under Windows PowerShell 5.1 (what `irm ... | iex` gets on a stock Windows), against
+      # a fake release served on 127.0.0.1: the rendered install.ps1, HoverAim.zip, the tool and SHA256SUMS.txt.
       - name: One-line installer (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
@@ -128,7 +172,10 @@ jobs:
           $rel = Join-Path $env:RUNNER_TEMP 'rel'
           $v = Join-Path $rel 'v0.0.0'
           New-Item -ItemType Directory -Force -Path $v | Out-Null
-          Copy-Item -LiteralPath 'dist\HoverAim-0.0.0-windows.zip' -Destination $v
+          python packaging/plugin_zip.py --version 0.0.0 --no-build
+          if ($LASTEXITCODE -ne 0) { throw 'plugin_zip.py failed' }
+          Copy-Item -LiteralPath 'dist\HoverAim.zip' -Destination $v
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'stand-in-0.0.0') -Destination (Join-Path $v 'hoveraim-windows-x64.exe')
           python packaging/bootstrap.py --version 0.0.0 --out $v
           if ($LASTEXITCODE -ne 0) { throw 'bootstrap.py failed' }
           Get-Content -LiteralPath (Join-Path $v 'SHA256SUMS.txt')
@@ -139,6 +186,10 @@ jobs:
               try { Invoke-WebRequest -UseBasicParsing -Uri "$url/v0.0.0/SHA256SUMS.txt" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
             }
             $env:HOVERAIM_BASE_URL = $url
+            # an empty answers file: every question takes its default, and nothing waits for a keyboard
+            $answers = Join-Path $env:RUNNER_TEMP 'no-answers.txt'
+            [IO.File]::WriteAllText($answers, '')
+            $env:HOVERAIM_TTY = $answers
             function UseProfile($name) {
               $p = Join-Path $env:RUNNER_TEMP $name
               $env:LOCALAPPDATA = Join-Path $p 'AppData\Local'
@@ -150,20 +201,25 @@ jobs:
             $plug = Join-Path $env:LOCALAPPDATA 'OpenTabletDriver\Plugins\HoverAim'
             $app = Join-Path $env:LOCALAPPDATA 'HoverAim'
             irm "$url/v0.0.0/install.ps1" | iex
-            Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Plugin.dll')) 'one-liner: plugin dll'
-            Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.Core.dll')) 'one-liner: core dll'
-            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe')) 'one-liner: hoveraim.exe'
-            Check (Test-Path -LiteralPath (Join-Path $app 'uninstall.bat')) 'one-liner: uninstall.bat'
-            Check (-not (Test-Path Env:HOVERAIM_NO_PAUSE)) 'one-liner leaves HOVERAIM_NO_PAUSE unset'
-            # run again: the stand-in hoveraim.exe can't report a version, which must not stop the upgrade
+            Check (Test-Path -LiteralPath (Join-Path $plug 'HoverAim.dll')) 'one-liner: plugin dll'
+            Check (-not (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe'))) 'one-liner: no tool by default'
+            $env:HOVERAIM_TOOL = '1'
             irm "$url/v0.0.0/install.ps1" | iex
-            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe')) 'one-liner again: hoveraim.exe'
-            $env:HOVERAIM_NO_PAUSE = '1'
-            'y' | & (Join-Path $app 'uninstall.bat'); Check ($LASTEXITCODE -eq 0) 'kept uninstall.bat'
-            Remove-Item Env:HOVERAIM_NO_PAUSE
-            Check (-not (Test-Path -LiteralPath $app)) 'kept uninstall.bat removed the HoverAim folder'
+            Remove-Item Env:HOVERAIM_TOOL
+            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe')) 'one-liner with HOVERAIM_TOOL=1: hoveraim.exe'
+            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim-setup.ps1')) 'one-liner: kept copy'
+            $env:HOVERAIM_UNINSTALL = 'all'
+            $env:HOVERAIM_DELETE_DATA = '1'
+            irm "$url/v0.0.0/install.ps1" | iex
+            Check (-not (Test-Path -LiteralPath $app)) 'one-liner with HOVERAIM_UNINSTALL=all: everything removed'
+            Check (-not (Test-Path Env:HOVERAIM_UNINSTALL)) 'HOVERAIM_UNINSTALL cleared after use'
+            # the scriptblock form takes options
+            & ([scriptblock]::Create((irm "$url/v0.0.0/install.ps1"))) -Tool
+            Check (Test-Path -LiteralPath (Join-Path $app 'hoveraim.exe')) 'scriptblock -Tool: hoveraim.exe'
+            & ([scriptblock]::Create((irm "$url/v0.0.0/install.ps1"))) -Uninstall all -DeleteData
+            Check (-not (Test-Path -LiteralPath $app)) 'scriptblock -Uninstall all: everything removed'
 
-            Add-Content -LiteralPath (Join-Path $v 'HoverAim-0.0.0-windows.zip') -Value 'tampered'
+            Add-Content -LiteralPath (Join-Path $v 'HoverAim.zip') -Value 'tampered'
             UseProfile 'Boot Tampered'
             $plug = Join-Path $env:LOCALAPPDATA 'OpenTabletDriver\Plugins\HoverAim'
             $app = Join-Path $env:LOCALAPPDATA 'HoverAim'
@@ -171,7 +227,7 @@ jobs:
             try { irm "$url/v0.0.0/install.ps1" | iex } catch { $threw = $true; Write-Host "threw: $($_.Exception.Message)" }
             Check $threw 'tampered zip: the installer threw'
             Check (-not (Test-Path -LiteralPath $plug)) 'tampered zip: no plugin'
-            Check (-not (Test-Path -LiteralPath $app)) 'tampered zip: no program'
+            Check (-not (Test-Path -LiteralPath $app)) 'tampered zip: nothing in the HoverAim folder'
           } finally {
             Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }

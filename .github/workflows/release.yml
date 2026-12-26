@@ -15,18 +15,16 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Plugin zip
+      - name: Plugin zip (HoverAim.zip)
         run: python3 packaging/plugin_zip.py --version "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@v4
         with:
           name: plugin
-          path: dist/HoverAim-OTD-plugin-*.zip
+          path: dist/HoverAim.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: plugin-dlls
-          path: |
-            src/HoverAim.Plugin/bin/Release/net8.0/HoverAim.Plugin.dll
-            src/HoverAim.Plugin/bin/Release/net8.0/HoverAim.Core.dll
+          name: plugin-dll
+          path: src/HoverAim.Plugin/bin/Release/net8.0/HoverAim.dll
 
   hoveraim:
     strategy:
@@ -62,13 +60,13 @@ jobs:
         with:
           path: art
           merge-multiple: true
-      - name: Zips per OS (plugin, hoveraim, install scripts)
+      - name: Manual zips per OS (HoverAim.dll, hoveraim, the installer)
         run: |
           v="${GITHUB_REF_NAME#v}"
           mkdir -p out
           python3 packaging/release_zip.py --os linux --version "$v" --dlls art --exe art/hoveraim-linux-x64 --out out
           python3 packaging/release_zip.py --os windows --version "$v" --dlls art --exe art/hoveraim-windows-x64.exe --out out
-          cp art/HoverAim-OTD-plugin-*.zip art/hoveraim-linux-x64 art/hoveraim-windows-x64.exe out/
+          cp art/HoverAim.zip art/hoveraim-linux-x64 art/hoveraim-windows-x64.exe out/
       - name: One-line installers and SHA256SUMS.txt
         run: |
           python3 packaging/bootstrap.py --version "${GITHUB_REF_NAME#v}" --out out
@@ -91,9 +89,12 @@ jobs:
             echo 'irm https://github.com/zNyash/hoveraim/releases/latest/download/install.ps1 | iex'
             echo '```'
             echo
-            echo "Running it again updates. The zips below are for manual installs: unzip and run install.bat"
-            echo "(double-click) or \`sh install.sh\` (see INSTALL.txt). Then in OTD enable HoverAim Logger and run"
-            echo "\`hoveraim doctor\`. SHA256SUMS.txt lists the checksum of every file."
+            echo "It installs the plugin and asks whether you want the hoveraim tool too (about 70 MB; it tunes the"
+            echo "filter to your own plays). Run the same line again to update, add the tool, or uninstall."
+            echo "\`HoverAim.zip\` is the plugin alone (HoverAim.dll, the filter and the Logger). The"
+            echo "\`HoverAim-<version>-<os>.zip\` files are for installing without the one-liner: unzip and run"
+            echo "install.bat (double-click) or \`sh install.sh\` (see INSTALL.txt). The hoveraim tool files are"
+            echo "downloaded by the installer only when you choose the tool. SHA256SUMS.txt lists every checksum."
             echo "Needs OpenTabletDriver 0.6.x (with its .NET 8 runtime) and osu! stable, on Linux or Windows x64."
             echo
             echo "## Downloads"

@@ -131,3 +131,36 @@ def test_cli_writes_scripts_and_sums(tmp_path):
     assert r.returncode == 0, r.stderr
     assert sorted(p.name for p in tmp_path.iterdir()) == ["SHA256SUMS.txt", "install.ps1", "install.sh"]
     assert "'1.2.3'" in (tmp_path / "install.sh").read_text()
+
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def test_release_workflow_publishes_the_split_assets():
+    t = (WORKFLOWS / "release.yml").read_text()
+    for s in ("HoverAim.zip", "hoveraim-linux-x64", "hoveraim-windows-x64.exe", "release_zip.py --os linux",
+              "release_zip.py --os windows", "bootstrap.py", "HoverAim.dll"):
+        assert s in t, s
+    for s in ("HoverAim-OTD-plugin", "HoverAim.Plugin.dll", "HoverAim.Core.dll", "uninstall.sh", "uninstall.bat"):
+        assert s not in t, s
+    assert "hoveraim tool" in t  # the notes say the installer asks about the tool
+
+
+def test_ci_drives_the_new_installers():
+    t = (WORKFLOWS / "ci.yml").read_text()
+    for s in ("hoveraim-setup.sh", "install.bat", "hoveraim-setup.bat", "HOVERAIM_TTY", "--uninstall",
+              "HOVERAIM_UNINSTALL", "shell: powershell", "HoverAim.dll"):
+        assert s in t, s
+    for s in ("uninstall.sh", "uninstall.bat", "HoverAim.Plugin.dll", "HoverAim.Core.dll"):
+        assert s not in t, s
+    assert "name: Install" in t or "  install:" in t  # the job keeps its name
+
+
+def test_install_txt_describes_the_installer():
+    t = (ROOT / "packaging" / "INSTALL.txt").read_text()
+    for s in ("@VERSION@", "HoverAim.dll", "install.bat", "sh install.sh", "hoveraim-setup", "Uninstall"):
+        assert s in t, s
+    for s in ("uninstall.bat", "uninstall.sh"):
+        assert s not in t, s
+    # the old DLLs are named only to say they must go
+    assert "HoverAim.Core.dll" not in t.replace("HoverAim.Plugin.dll or HoverAim.Core.dll from an older version", "")
