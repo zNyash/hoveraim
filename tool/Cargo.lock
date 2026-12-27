@@ -273,7 +273,9 @@ dependencies = [
  "anyhow",
  "clap",
  "hoveraim-core",
+ "hoveraim-oracle",
  "hoveraim-sim",
+ "serde_json",
 ]
 
 [[package]]

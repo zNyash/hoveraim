@@ -18,5 +18,9 @@ hoveraim-core.workspace = true
 hoveraim-sim.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+
+[dev-dependencies]
+hoveraim-oracle.workspace = true
+serde_json.workspace = true
 [lints]
 workspace = true

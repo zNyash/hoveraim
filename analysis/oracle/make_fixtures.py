@@ -49,7 +49,8 @@ GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_h
                                                  "play_rows": lambda directory: gen_play_rows(directory),
                                                  "tool_settings": lambda directory: gen_tool_settings(directory),
                                                  "install_state": lambda directory: gen_install_state(directory),
-                                                 "history": lambda directory: gen_history(directory)}
+                                                 "history": lambda directory: gen_history(directory),
+                                                 "paths": lambda directory: gen_paths(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
@@ -64,6 +65,7 @@ READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_
                                                     "tool_settings_update": lambda p, a: tool_settings_update_case(p, a),
                                                     "history_load": lambda p, a: history_load_case(p, a),
                                                     "history_save": lambda p, a: history_save_case(p, a),
+                                                    "paths": lambda p, a: paths_case(p, a),
                                                     "literal": lambda p, a: a["value"]}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
@@ -443,6 +445,38 @@ def gen_tool_settings(directory: Path) -> None:
                    oracle="analysis/hoveraim/paths.py:203")
     write_case("tool_settings", "update", reader="tool_settings_update", input="good.in",
                args={"values": {"last_apply": None, "osu_dir": "/games/osu!"}}, oracle="analysis/hoveraim/paths.py:224")
+
+
+def paths_case(path: Path, args: dict) -> list[dict]:
+    """Every folder rule of paths.py for each case's explicit env and platform (never the real environment)."""
+    out = []
+    for case in args["cases"]:
+        env, platform = case["env"], case["platform"]
+        out.append({**case,
+                    "data_dir": str(hoveraim.paths.data_dir(env, platform)),
+                    "otd_config_dir": str(hoveraim.paths.otd_config_dir(env, platform)),
+                    "otd_settings": str(hoveraim.paths.otd_settings(env, platform)),
+                    "otd_plugin_dir": str(hoveraim.paths.otd_plugin_dir(env, platform)),
+                    "settings_path": str(hoveraim.paths.settings_path(env, platform))})
+    return out
+
+
+def gen_paths(directory: Path) -> None:
+    user_linux, user_win = "/home/Jöhn Smïth", "C:\\Users\\Jöhn Smïth"
+    cases = [
+        {"name": "linux_no_xdg", "platform": "linux", "env": {"HOME": user_linux}},
+        {"name": "linux_absolute_xdg", "platform": "linux",
+         "env": {"HOME": user_linux, "XDG_DATA_HOME": "/srv/Jöhn data", "XDG_CONFIG_HOME": "/srv/Jöhn config"}},
+        {"name": "linux_relative_xdg", "platform": "linux",
+         "env": {"HOME": user_linux, "XDG_DATA_HOME": "data", "XDG_CONFIG_HOME": "config"}},
+        {"name": "linux_empty_xdg", "platform": "linux",
+         "env": {"HOME": user_linux, "XDG_DATA_HOME": "", "XDG_CONFIG_HOME": ""}},
+        {"name": "win32_localappdata", "platform": "win32",
+         "env": {"LOCALAPPDATA": user_win + "\\AppData\\Local"}},
+        {"name": "win32_userprofile_only", "platform": "win32", "env": {"USERPROFILE": user_win}},
+    ]
+    write_case("paths", "cases", reader="paths", input=None, args={"cases": cases},
+               oracle="analysis/hoveraim/paths.py:43")
 
 
 def gen_install_state(directory: Path) -> None:
