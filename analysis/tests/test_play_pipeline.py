@@ -30,7 +30,7 @@ def _text(s, tmp: Path) -> str:
     """s with the temp folder as <tmp> and forward slashes (Windows prints backslashes, and may name the folder in
     its short 8.3 form where the code prints the resolved one)."""
     out = str(s)
-    for root in {str(tmp), str(tmp.resolve())}:
+    for root in sorted({str(tmp), str(tmp.resolve())}, key=len, reverse=True):
         out = out.replace(root, "<tmp>")
     return out.replace("\\", "/")
 

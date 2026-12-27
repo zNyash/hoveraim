@@ -14,7 +14,7 @@ FIXTURE = Path(__file__).parent / "data" / "cli_output_reference.json"
 
 
 def _norm(text: str, tmp: Path) -> str:
-    for root in {str(tmp), str(tmp.resolve())}:  # Windows may name the folder in its short 8.3 form
+    for root in sorted({str(tmp), str(tmp.resolve())}, key=len, reverse=True):  # Windows may name the folder in its short 8.3 form
         text = text.replace(root, "<tmp>")
     text = text.replace("\\", "/")  # Windows prints backslashes; the fixture has forward slashes
     text = re.sub(r"fits\d?[/\\]\d{4}-\d\d-\d\d_\d+(-\d+)?\.json", "fits/<tune>.json", text)  # -1: same second
