@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Enumeration;
 
 namespace HoverAim.Core.Log;
 
@@ -16,6 +17,17 @@ public static class OsuProcess
 
     /// <summary>A process name that is osu! stable: "osu!.exe" (under Wine) or "osu!". Not tosu, not osu-winello.</summary>
     public static bool IsOsuName(string name) => name.Trim() is "osu!.exe" or "osu!";
+
+    /// <summary>The same check on the raw bytes of a comm file (ASCII), without making a string.</summary>
+    public static bool IsOsuComm(ReadOnlySpan<byte> comm)
+    {
+        var s = comm;
+        while (s.Length > 0 && IsSpace(s[0])) s = s[1..];
+        while (s.Length > 0 && IsSpace(s[^1])) s = s[..^1];
+        return s.SequenceEqual("osu!.exe"u8) || s.SequenceEqual("osu!"u8);
+    }
+
+    private static bool IsSpace(byte b) => b is (byte)' ' or (byte)'\n' or (byte)'\r' or (byte)'\t';
 }
 
 /// <summary>Windows: asks for processes named "osu!" (names only; no handle to osu! is opened).</summary>
@@ -29,21 +41,68 @@ public sealed class WindowsOsuProcess : IOsuProcess
     }
 }
 
-/// <summary>Linux: reads the names in /proc/&lt;pid&gt;/comm (world-readable; nothing of osu! itself is opened).</summary>
+/// <summary>
+/// Linux: reads the names in /proc/&lt;pid&gt;/comm (world-readable; nothing of osu! itself is opened).
+/// Looks at the pid that was osu! last time first, so the usual check is one tiny read; only when that pid is gone
+/// does it scan the numbered folders again.
+/// </summary>
 public sealed class LinuxOsuProcess(string procRoot = "/proc") : IOsuProcess
 {
+    private static readonly EnumerationOptions Options = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = true,
+        AttributesToSkip = 0,
+    };
+
+    private int _lastPid; // 0 = none yet
+
     public bool IsRunning()
     {
-        foreach (var dir in Directory.EnumerateDirectories(procRoot))
+        var last = _lastPid;
+        if (last != 0 && CommIsOsu(last)) return true;
+        _lastPid = 0;
+
+        try
         {
-            var pid = Path.GetFileName(dir);
-            if (pid.Length == 0 || !pid.All(char.IsAsciiDigit)) continue;
-            string comm;
-            try { comm = File.ReadAllText(Path.Combine(dir, "comm")); }
-            catch { continue; } // the process ended while we looked
-            if (OsuProcess.IsOsuName(comm)) return true;
+            var pids = new FileSystemEnumerable<int>(procRoot, static (ref FileSystemEntry e) => ParsePid(e.FileName), Options)
+            {
+                ShouldIncludePredicate = static (ref FileSystemEntry e) => e.IsDirectory && ParsePid(e.FileName) > 0,
+            };
+            foreach (var pid in pids)
+            {
+                if (pid == last || !CommIsOsu(pid)) continue;
+                _lastPid = pid;
+                return true;
+            }
         }
+        catch (DirectoryNotFoundException) { }
         return false;
+    }
+
+    /// <summary>The pid for a folder named only with digits, else 0.</summary>
+    private static int ParsePid(ReadOnlySpan<char> name)
+    {
+        if (name.Length == 0 || name.Length > 9) return 0;
+        var n = 0;
+        foreach (var c in name)
+        {
+            if (!char.IsAsciiDigit(c)) return 0;
+            n = n * 10 + (c - '0');
+        }
+        return n;
+    }
+
+    private bool CommIsOsu(int pid)
+    {
+        try
+        {
+            using var h = File.OpenHandle($"{procRoot}/{pid}/comm");
+            Span<byte> buf = stackalloc byte[32]; // comm holds at most 15 characters and a newline
+            var n = RandomAccess.Read(h, buf, 0);
+            return OsuProcess.IsOsuComm(buf[..n]);
+        }
+        catch { return false; } // the process ended while we looked
     }
 }
 

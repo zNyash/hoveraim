@@ -112,3 +112,97 @@ public class OsuGateTests
         finally { Directory.Delete(root, true); }
     }
 }
+
+public class LinuxOsuProcessTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("proc").FullName;
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private void Proc(string pid, string comm)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, pid));
+        File.WriteAllText(Path.Combine(_root, pid, "comm"), comm);
+    }
+
+    private void Gone(string pid) => Directory.Delete(Path.Combine(_root, pid), true);
+
+    [Fact]
+    public void FindsOsuByComm()
+    {
+        Proc("1", "systemd\n");
+        Proc("4242", "osu!.exe\n");
+        Assert.True(new LinuxOsuProcess(_root).IsRunning());
+    }
+
+    [Fact]
+    public void FindsNativeOsuName()
+    {
+        Proc("77", "osu!\n");
+        Assert.True(new LinuxOsuProcess(_root).IsRunning());
+    }
+
+    [Fact]
+    public void CommWithNewlineMatches()
+    {
+        Proc("9", "osu!.exe\n");
+        Assert.True(new LinuxOsuProcess(_root).IsRunning());
+        Gone("9");
+        Proc("10", "osu!.exe"); // no newline at all
+        Assert.True(new LinuxOsuProcess(_root).IsRunning());
+    }
+
+    [Fact]
+    public void CachedPidExitedFindsNewPid()
+    {
+        var check = new LinuxOsuProcess(_root);
+        Proc("100", "osu!.exe\n");
+        Assert.True(check.IsRunning());
+        Assert.True(check.IsRunning()); // answered from the cached pid
+        Gone("100");
+        Assert.False(check.IsRunning());
+        Proc("205", "osu!.exe\n"); // osu! restarted under a new pid
+        Assert.True(check.IsRunning());
+        Gone("205");
+        Assert.False(check.IsRunning());
+    }
+
+    [Fact]
+    public void CachedPidReusedByAnotherProgramIsNotOsu()
+    {
+        var check = new LinuxOsuProcess(_root);
+        Proc("100", "osu!.exe\n");
+        Assert.True(check.IsRunning());
+        File.WriteAllText(Path.Combine(_root, "100", "comm"), "bash\n");
+        Assert.False(check.IsRunning());
+    }
+
+    [Fact]
+    public void NonDigitEntriesIgnored()
+    {
+        Proc("self", "osu!.exe\n");
+        Proc("12a", "osu!.exe\n");
+        Proc("-5", "osu!.exe\n");
+        File.WriteAllText(Path.Combine(_root, "99"), "osu!.exe\n"); // a file, not a process folder
+        Assert.False(new LinuxOsuProcess(_root).IsRunning());
+    }
+
+    [Fact]
+    public void NotRunningReturnsFalse()
+    {
+        Proc("1", "systemd\n");
+        Proc("2", "tosu\n");
+        Proc("3", "osu-winello\n");
+        Proc("4", "osu\n");
+        Assert.False(new LinuxOsuProcess(_root).IsRunning());
+        Assert.False(new LinuxOsuProcess(Path.Combine(_root, "missing")).IsRunning());
+    }
+
+    [Fact]
+    public void ProcessWithoutCommIsSkipped()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "5"));
+        Proc("6", "osu!.exe\n");
+        Assert.True(new LinuxOsuProcess(_root).IsRunning());
+    }
+}
