@@ -33,7 +33,7 @@ class _WinTmp:
 
 
 def test_norm_reads_windows_paths_like_posix_ones():
-    posix = _norm("saved /tmp/pytest-1/t0/fits2/2026-01-02_030405-1.json and /tmp/pytest-1/t0/r.html", Path("/tmp/pytest-1/t0"))
+    posix = _norm("saved /tmp/pytest-1/t0/fits2/2026-01-02_030405-1.json and /tmp/pytest-1/t0/r.html", _WinTmp("/tmp/pytest-1/t0"))
     root = r"C:\Users\x\AppData\Local\Temp\pytest-1\t0"
     win = _norm(f"saved {root}\\fits2\\2026-01-02_030405-1.json and {root}\\r.html", _WinTmp(root))
     assert posix == "saved <tmp>/fits/<tune>.json and <tmp>/r.html"

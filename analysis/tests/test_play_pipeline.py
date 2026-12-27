@@ -2,6 +2,7 @@
 set of scenarios (taken from the code before the two copies were merged), so any change in order, texts or what is
 kept shows up."""
 import json
+import math
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -147,7 +148,25 @@ def test_analyze_matches_the_reference_snapshot(tmp_path, monkeypatch):
     got = json.loads(json.dumps(got, sort_keys=True))
     assert sorted(got) == sorted(want)
     for name in want:
-        assert got[name] == want[name], name
+        assert _same(got[name], want[name]), name
+
+
+def _same(a, b) -> bool:
+    """Equal, with floats compared to 1e-5 relative: fitted playfields differ in the 5th digit between machines."""
+    if isinstance(a, float) or isinstance(b, float):
+        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and math.isclose(a, b, rel_tol=1e-5, abs_tol=1e-6)
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def test_same_allows_only_float_noise():
+    assert _same({"pf": [2.25, 130.018964]}, {"pf": [2.25, 130.019035]})
+    assert not _same({"pf": [2.25, 130.0]}, {"pf": [2.25, 130.1]})
+    assert not _same({"x": "a"}, {"x": "b"})
+    assert not _same([1.0, 2.0], [1.0])
 
 
 def test_the_scenarios_cover_what_they_claim(tmp_path, monkeypatch):
@@ -181,7 +200,7 @@ class _WinTmp:
 
 
 def test_text_normaliser_reads_windows_paths_like_posix_ones():
-    posix = _text("/tmp/pytest-1/t0/osu/Songs/f/map.osu", Path("/tmp/pytest-1/t0"))
+    posix = _text("/tmp/pytest-1/t0/osu/Songs/f/map.osu", _WinTmp("/tmp/pytest-1/t0"))
     win = _text(r"C:\Users\runneradmin\AppData\Local\Temp\pytest-1\t0\osu\Songs\f\map.osu",
                 _WinTmp(r"C:\Users\runneradmin\AppData\Local\Temp\pytest-1\t0"))
     short = _text(r"C:\Users\runneradmin\AppData\Local\Temp\pytest-1\t0\osu\Songs\f\map.osu",
