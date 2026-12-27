@@ -17,7 +17,7 @@ public class ActiveParamsTests
 
     private static ActiveFilterParams.Slot Running(ActiveFilterParams a, string tablet, FilterParams p, long beat)
     {
-        var s = a.Register(p);
+        var s = a.Register(p, Now);
         s.Beat(tablet, beat);
         return s;
     }
@@ -134,7 +134,7 @@ public class ActiveParamsTests
     public void FilterThatHasNotSeenAReportYetHasNoTablet()
     {
         var a = new ActiveFilterParams();
-        a.Register(Live); // settings applied, no report yet
+        a.Register(Live, Now); // settings applied, no report yet
         Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
     }
 
@@ -180,9 +180,86 @@ public class ActiveParamsTests
     public void ChangedSettingsBeforeTheFirstReportAreUsed()
     {
         var a = new ActiveFilterParams();
-        var s = a.Register(Other);
+        var s = a.Register(Other, Now);
         s.Update(Live);
         s.Beat(Tablet, Now);
         Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    [Fact]
+    public void ReleaseThenBeatRegistersNothing()
+    {
+        var a = new ActiveFilterParams();
+        var p = a.NewPublisher();
+        p.Set(Live, Now);
+        p.Release();
+        p.Beat(Tablet, Now, Live);
+        p.Set(Live, Now);
+        Assert.Equal(0, a.SlotCount);
+        Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    [Fact]
+    public void ReleaseRacingFirstBeatLeavesNoSlot()
+    {
+        for (var i = 0; i < 10_000; i++)
+        {
+            var a = new ActiveFilterParams();
+            var p = a.NewPublisher();
+            using var go = new ManualResetEventSlim();
+            var beat = new Thread(() => { go.Wait(); p.Beat(Tablet, Now, Live); });
+            var release = new Thread(() => { go.Wait(); p.Release(); });
+            beat.Start(); release.Start();
+            go.Set();
+            beat.Join(); release.Join();
+            Assert.Equal(0, a.SlotCount);
+        }
+    }
+
+    [Fact]
+    public void IdleSlotsArePrunedOnRegister()
+    {
+        var a = new ActiveFilterParams();
+        for (var i = 0; i < 100; i++) a.NewPublisher().Set(Live, Now); // never beat
+        Assert.Equal(100, a.SlotCount);
+        a.NewPublisher().Set(Live, Now + ActiveFilterParams.Window + 1);
+        Assert.Equal(1, a.SlotCount);
+    }
+
+    [Fact]
+    public void BeatingSlotsAreNotPrunedWhileLive()
+    {
+        var a = new ActiveFilterParams();
+        var p = a.NewPublisher();
+        p.Set(Live, Now);
+        p.Beat(Tablet, Now + ActiveFilterParams.Window, Live);
+        a.NewPublisher().Set(Other, Now + ActiveFilterParams.Window + 1);
+        Assert.Equal(2, a.SlotCount);
+    }
+
+    [Fact]
+    public void PrunedFilterThatBeatsAgainIsLive()
+    {
+        var a = new ActiveFilterParams();
+        var p = a.NewPublisher();
+        p.Set(Live, Now);
+        var later = Now + ActiveFilterParams.Window * 3;
+        a.NewPublisher().Set(Other, later); // prunes p's idle slot
+        Assert.Equal(1, a.SlotCount);
+        p.Beat(Tablet, later + 1, Live);
+        Assert.Equal(9.5, Shake(a.HeaderJson("", Tablet, later + 1)));
+    }
+
+    [Fact]
+    public void PublisherBeatDoesNotAllocate()
+    {
+        var a = new ActiveFilterParams();
+        var p = a.NewPublisher();
+        var live = Live; // the property builds a new object each time
+        p.Set(live, Now);
+        p.Beat(Tablet, Now, live);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++) p.Beat(Tablet, Now + i, live);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 256);
     }
 }
