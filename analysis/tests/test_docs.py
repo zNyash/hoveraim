@@ -86,3 +86,12 @@ def test_docs_cover_the_cache_fresh_and_the_placement():
     assert "--fresh" in tool and "cache" in tool and "Nothing changed since your tune" in tool
     assert "Aim by spot" in tool and "Suggested area" in tool
     assert "## Where your area should sit" in how
+
+
+def test_docs_say_the_edge_rules_and_what_aim_by_spot_cuts():
+    tool = (ROOT / "docs" / "tool.md").read_text(encoding="utf-8")
+    how = (ROOT / "docs" / "how-it-works.md").read_text(encoding="utf-8")
+    assert "already against the edge" in how and "the suggested box" in how
+    spot = tool[tool.index("**Aim by spot:**"):tool.index("**Suggested area:**")]
+    assert "playfield" in spot
+    assert "30 days" in tool

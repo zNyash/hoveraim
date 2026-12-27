@@ -56,7 +56,8 @@ To turn the check off, put `"auto_update": false` in `settings.json` in your Hov
 
 The tool remembers each play once it's read it (in `cache/analysis` in your HoverAim folder), so `tune`, `report`
 and `progress` only read new or changed plays. A log that's still being written counts as changed, so that play
-gets read again. Deleting the `cache` folder is always safe, it just makes the next run slower.
+gets read again. Plays you haven't used for 30 days get dropped from it on their own. Deleting the `cache` folder
+is always safe, it just makes the next run slower.
 
 Keep the Logger on after you apply a preset. That way the next tunes learn from your new plays too.
 
@@ -223,7 +224,8 @@ The tablet picture has three view buttons:
 - **Where your hand goes:** where the pen was while you played, with your play area on it. Other areas you
   played on are dashed, and named by how they differ from your main one, like `82.2 × 54.5 mm, 1.5 mm lower (26
   plays)`. Areas that are within 0.5 mm of each other count as one.
-- **Aim by spot:** your area cut into 3 × 3 spots. Each spot shows how far you go on jumps to circles there, in mm
+- **Aim by spot:** the part of your area the osu! playfield sits on (not the whole area, since the playfield
+  doesn't fill your screen), cut into 3 × 3 spots. Each spot shows how far you go on jumps to circles there, in mm
   (minus is stopping short, plus is overshooting), with a little arrow for where you land on average.
 - **Suggested area:** your area, plus one pink dashed box with the size your jumps suggest and where it should sit.
   If you stop short more on one side, it says to move the area away from that side, like

@@ -272,10 +272,13 @@ It only says that when it's pretty sure:
 
 - both sides need at least 50 jumps
 - the difference has to be at least 0.5 mm
-- and at least 3 times bigger than the noise (3 standard errors), so a few bad jumps can't do it
+- and at least 3 times bigger than the noise (3 standard errors), so a few bad jumps can't do it. The noise comes
+  from how much your plays differ from each other, not single jumps, since jumps in one play go together (same map,
+  same day). So it also needs jumps from at least 2 plays on each side.
 
-A move is never more than 5 mm, and the area always stays on the tablet. If it hits the edge, it tells you it moved
-less. Up, down, left and right are as you hold the tablet (so a tablet turned 180° works the right way round), and
+A move is never more than 5 mm, and the suggested box always stays on the tablet, at the size it's drawn with (the
+size your jumps suggest). If it hits the edge, it tells you it moved less. If your area is already against the edge
+on that side, it doesn't move it at all, and just says so. It never pushes it the other way. Up, down, left and right are as you hold the tablet (so a tablet turned 180° works the right way round), and
 it gives you the new X and Y to type into OTD.
 
 Honest bit: your maps can cause this too. If the maps you play put their hardest jumps at the top, the top looks
