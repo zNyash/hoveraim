@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::embed::embedded_sim;
-use crate::extract::{ExtractError, SIM_EXE_NAME, SIM_VERSION, extract};
+use crate::extract::{ExtractError, SIM_VERSION, extract};
 
 /// The environment variable that points at a simulator (`sim.py`'s `SIM_ENV`). This crate
 /// never reads the environment; the caller passes the variable's value to [`locate`].
@@ -94,7 +94,7 @@ pub fn locate(sim_root: &Path, env_override: Option<&Path>) -> Result<SimSource,
 fn repo_build_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../src/HoverAim.Sim/bin/Release/net8.0")
-        .join(SIM_EXE_NAME)
+        .join(crate::extract::SIM_EXE_NAME)
 }
 
 /// Gives `path` the executable bit on Unix when it lacks it (an unpacked bundle can lose
