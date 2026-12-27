@@ -275,19 +275,13 @@ def _jump_end_mask(t, sp, acc, starts, hits, max_speed):
 
 def _slow_mask(t, sp):
     band = (sp > SLOW_BAND[0]) & (sp <= SLOW_BAND[1])
-    keep = np.zeros(len(t), bool)
-    i = 0
-    while i < len(t):
-        if band[i]:
-            j = i
-            while j < len(t) and band[j]:
-                j += 1
-            if t[j - 1] - t[i] >= SLOW_MIN_RUN_S:
-                keep[i:j] = True
-            i = j
-        else:
-            i += 1
-    return keep
+    edges = np.diff(np.concatenate([[0], band.astype(np.int8), [0]]))
+    first, end = np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)  # each run of band: [first, end)
+    long_enough = t[end - 1] - t[first] >= SLOW_MIN_RUN_S if len(first) else np.zeros(0, bool)
+    mark = np.zeros(len(t) + 1, np.int64)
+    mark[first[long_enough]] += 1
+    mark[end[long_enough]] -= 1
+    return np.cumsum(mark[:-1]) > 0
 
 
 def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:

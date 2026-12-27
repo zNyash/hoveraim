@@ -682,3 +682,35 @@ def test_each_preset_plans_the_steps_it_runs(kw):
     spy = Spy()
     fit_presets([], dict(BASE_DEFAULTS), evaluate=_earn_eval(), sample_above=10**9, progress=spy, **kw)
     assert spy.planned == spy.steps and set(spy.planned) == set(PRESETS)
+
+
+def _slow_mask_loop(t, sp):
+    """The loop _slow_mask used to be."""
+    from hoveraim.fit import SLOW_BAND, SLOW_MIN_RUN_S
+    band = (sp > SLOW_BAND[0]) & (sp <= SLOW_BAND[1])
+    keep = np.zeros(len(t), bool)
+    i = 0
+    while i < len(t):
+        if band[i]:
+            j = i
+            while j < len(t) and band[j]:
+                j += 1
+            if t[j - 1] - t[i] >= SLOW_MIN_RUN_S:
+                keep[i:j] = True
+            i = j
+        else:
+            i += 1
+    return keep
+
+
+def test_slow_mask_matches_loop():
+    from hoveraim.fit import _slow_mask
+    rng = np.random.default_rng(11)
+    for n in (0, 1, 2, 7, 500, 5000):
+        t = np.cumsum(rng.uniform(0.002, 0.008, n))
+        for _ in range(5):
+            sp = rng.choice([5.0, 12.0, 30.0, 60.0, 61.0, np.nan], n, p=[.1, .35, .3, .1, .1, .05])
+            assert np.array_equal(_slow_mask(t, sp), _slow_mask_loop(t, sp))
+    t = np.arange(40) * 0.01  # a run at the very start and one at the very end
+    sp = np.where((np.arange(40) < 8) | (np.arange(40) >= 30), 20.0, 0.0)
+    assert _slow_mask(t, sp).sum() == 18 and np.array_equal(_slow_mask(t, sp), _slow_mask_loop(t, sp))
