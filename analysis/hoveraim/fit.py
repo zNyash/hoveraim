@@ -21,6 +21,7 @@ from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, _across_of, _jitter_of, _
 from .parallel import context, lower_priority
 from .paths import below_normal_kwargs, process_priority
 from .progress_line import Progress
+from .settings import DOTNET_HINT, DOTNET_URL, PRESETS  # noqa: F401  (re-exported)
 
 # Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
 BASE_DEFAULTS = {
@@ -38,19 +39,7 @@ SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has s
 # last pass moves by about 13% at most.
 LOG_SEARCH = {"ShakeSmoothingHz"}
 EXTRA_STEPS = {"ShakeSmoothingHz": 2}
-# Added lag allowed per preset (ms over the glide-only baseline): (fast moves, slow moves, end of jumps,
-# jump starts).
-# The budget alone decides how heavy a preset may go: within it, the steadiest setting wins. The end-of-jump
-# limit is what keeps braking in check: braking only adds lag on the final approach of a jump (see _jump_end_mask).
-# Its 2/5/10 ms kept their meaning when that measure moved down to the final approach: on the player's plays it
-# reads about 1.7x lag_fast_ms and 0.55x lag_slow_ms at the same smoothing, so it still sits between those limits.
-# The jump-start limit (lag_start_ms, how late the cursor follows the pen leaving rest) keeps the start of a jump
-# from feeling heavy: no other limit covers the first millimetre of a movement (see _starts_prep).
-PRESETS: dict[str, tuple[float, float, float, float]] = {
-    "responsive": (1.0, 4.0, 2.0, 4.0),
-    "balanced": (2.5, 8.0, 5.0, 7.0),
-    "stable": (5.0, 15.0, 10.0, 10.0),
-}
+# PRESETS (and DOTNET_*) live in settings.py, so start-up commands can use them without numpy; re-exported here.
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
 # Smoothing switched off: the filter then only glides between reports. Lag is measured against this,
@@ -63,8 +52,6 @@ LAG_KEYS = ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms", "lag_start_ms")  # in 
 STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
-DOTNET_URL = "https://dotnet.microsoft.com/download/dotnet/8.0"
-DOTNET_HINT = f"HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too): {DOTNET_URL}"
 SIM_ENV = "HOVERAIM_SIM"
 
 

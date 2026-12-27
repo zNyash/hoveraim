@@ -18,7 +18,9 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-SLIDERS = ("ShakeSmoothingHz", "SpeedRelease", "BrakingWeight", "StreamSteadiness")
+from .settings import SLIDER_KEYS
+
+SLIDERS = SLIDER_KEYS
 FILTER_PATH = "HoverAim.Plugin.HoverAimFilter"
 KEEP = 10
 _NAME = re.compile(r"^settings\.hoveraim-(backup|undone)-(\d{4}-\d\d-\d\d_\d{6})(?:-(\d+))?\.json$")

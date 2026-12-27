@@ -22,10 +22,11 @@ from .haimlog import HaimLog
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
+from .settings import SLIDER_KEYS
 from .sync import SYNC_VERSION
 
 MEASURE_VERSION = 2
-SLIDERS = ("ShakeSmoothingHz", "SpeedRelease", "BrakingWeight", "StreamSteadiness")
+SLIDERS = SLIDER_KEYS
 MARGIN_S = 1.0
 NAN = float("nan")
 

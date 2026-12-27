@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import paths
-from .fit import DOTNET_HINT
+from .settings import DOTNET_HINT
 
 FILTER_PATH = "HoverAim.Plugin.HoverAimFilter"
 LOGGER_PATH = "HoverAim.Plugin.HoverAimLogger"
