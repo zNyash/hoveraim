@@ -147,3 +147,83 @@ def test_fit_scale_is_bounded_so_a_bad_match_cannot_fake_a_good_residual():
 
 def test_1080p_playfield_matches_the_old_constant():
     assert playfield_for(1920, 1080) == Playfield()
+
+
+# ---- the coarse-to-fine offset scan gives the offset the full 801-step scan gave ----------------------------------
+
+import _reference as ref  # noqa: E402
+import hoveraim.sync as sync_mod  # noqa: E402
+
+
+def _both(monkeypatch, log, rep, *args):
+    """(new scan, the old full scan) for the same play."""
+    new = fine_sync(log, rep, coarse_start(rep), *args)
+    monkeypatch.setattr(sync_mod, "find_playfield", ref.find_playfield)
+    old = fine_sync(log, rep, coarse_start(rep), *args)
+    monkeypatch.undo()
+    return new, old
+
+
+def _same_sync(new, old):
+    assert new.ok == old.ok
+    assert new.offset_s == pytest.approx(old.offset_s, rel=0, abs=1e-9)
+    assert new.drift == pytest.approx(old.drift, rel=0, abs=1e-9)
+    assert new.residual_osupx == pytest.approx(old.residual_osupx, rel=0, abs=1e-9)
+    assert (new.pf.scale, new.pf.x0, new.pf.y0) == pytest.approx((old.pf.scale, old.pf.x0, old.pf.y0), rel=0, abs=1e-9)
+
+
+@pytest.mark.parametrize("offset", [0.137, -1.2, 1.7])
+def test_coarse_to_fine_gives_the_same_offset(monkeypatch, offset):
+    log, rep = make_play(offset_s=offset)
+    new, old = _both(monkeypatch, log, rep)
+    assert abs(new.offset_s - offset) <= 0.002
+    _same_sync(new, old)
+
+
+def test_coarse_to_fine_same_offset_with_gaps(monkeypatch):
+    log, rep = make_play(offset_s=0.137, gaps=[(10_000, 10_200), (25_000, 25_200), (40_000, 40_200)])
+    new, old = _both(monkeypatch, log, rep)
+    _same_sync(new, old)
+
+
+def test_coarse_to_fine_same_offset_on_another_playfield(monkeypatch):
+    true = playfield_for(1366, 768)
+    log, rep = make_play(offset_s=-0.4, pf=true, display=(1366, 768, 683, 384))
+    guess = playfield_guess(OsuResolution(1366, 768, True, None), area_from_header(log.header))
+    new, old = _both(monkeypatch, log, rep, guess, scale_range(guess, True))
+    assert new.ok
+    _same_sync(new, old)
+
+
+def test_coarse_to_fine_same_offset_on_a_short_play(monkeypatch):
+    log, rep = make_play(offset_s=0.3, length_ms=9_000)  # few frames: no thinning of them
+    new, old = _both(monkeypatch, log, rep)
+    _same_sync(new, old)
+
+
+@pytest.mark.parametrize("period, wobble", [(0.6, 0.1), (0.9, 0.02), (1.2, 0.1), (1.5, 0.02)])
+def test_coarse_to_fine_on_a_looping_stream_map(monkeypatch, period, wobble):
+    """The same loop all the way through: the offsets a loop apart fit almost as well as the right one, so the
+    coarse scan has near-tied peaks and has to keep more than one. (Seven peaks within 2% of each other, a loop
+    every 0.6 s with a 2% wobble, is more than the three kept can sort out: not asserted.)"""
+    import synth
+
+    def loop(song_ms):
+        s = np.asarray(song_ms) / 1000.0
+        a = 2 * np.pi * s / period
+        k = 1.0 + wobble * np.sin(0.7 * s)  # the loops differ a little, so one offset is the best
+        return np.stack([256 + 180 * k * np.sin(a), 192 + 140 * np.sin(2 * a + 0.3)], axis=-1)
+    monkeypatch.setattr(synth, "osu_path", loop)
+    log, rep = make_play(offset_s=0.137)
+    new, old = _both(monkeypatch, log, rep)
+    _same_sync(new, old)
+
+
+def test_coarse_to_fine_does_a_fraction_of_the_work(monkeypatch):
+    log, rep = make_play(offset_s=0.137)
+    calls = []
+    real = sync_mod._free_residual
+    monkeypatch.setattr(sync_mod, "_free_residual", lambda *a, **k: (calls.append(len(a[2])), real(*a, **k))[1])
+    fine_sync(log, rep, coarse_start(rep))
+    assert len(calls) <= 161 + 3 * 13  # 25 ms steps over +-2 s, then 13 steps around each of 3 candidates
+    assert sum(calls) < 0.25 * 801 * len(rep.frames)

@@ -9,8 +9,8 @@ from hoveraim.haimlog import HaimLog
 from hoveraim.mapping import area_from_header, screen_to_osu, tablet_to_screen
 from hoveraim.metrics import (HOLD_MIN_NEXT_MS, HOLD_WINDOW_MS, HOVER_BUCKET, OFFSETS_MS, UNKNOWN_HOVER, _smooth,
     WOBBLE_MIN_SAMPLES, WOBBLE_WINDOW_S, _residual, _valid, classify, motion_axis_normal, movements_from, still_mask)
-from hoveraim.sync import GAP_S, PlaySync
-from hoveraim.tosu import OK_MEDIAN_RADII, SEARCH_S
+from hoveraim.sync import (GAP_S, SNAP_SCALE, PlaySync, _fit_translation, _free_residual, _robust_playfield)
+from hoveraim.tosu import OK_MEDIAN_RADII, SEARCH_S  # noqa: F401
 from hoveraim.mapping import screen_to_osu as _s2o  # noqa: F401
 
 STOP_WINDOW_MS = 80.0
@@ -289,3 +289,15 @@ def stream_wobble_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray, window
         return float("nan")
     r = np.sum((xy - _smooth(g, xy, window_s)) * motion_axis_normal(g, xy), axis=1)
     return float(np.sqrt(np.mean(r[m] ** 2)))
+
+
+def find_playfield(t, xy, base_q, target, guess, srange):
+    """sync.find_playfield before the coarse-to-fine scan: all 801 offsets from -2 to +2 s, every frame."""
+    from hoveraim.sync import SEARCH_S as SYNC_SEARCH_S
+    cands = np.arange(-SYNC_SEARCH_S, SYNC_SEARCH_S + 0.0025, 0.005)
+    res = [_free_residual(t, xy, base_q + o, target, srange)[0] for o in cands]
+    off = float(cands[int(np.argmin(res))])
+    pf = _robust_playfield(t, xy, base_q + off, target, srange)
+    if abs(pf.scale / guess.scale - 1.0) <= SNAP_SCALE:
+        pf = _fit_translation(t, xy, base_q + off, target, replace(pf, scale=guess.scale))
+    return off, pf
