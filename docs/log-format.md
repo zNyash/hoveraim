@@ -12,6 +12,8 @@ All numbers little-endian.
 
 `FilterParamsJson` is the live settings of this tablet's filter while it is sending reports (seen within the last minute); otherwise it is read from OTD's settings (`null` if the filter is off there too).
 
+`TabletName` and the digitizer fields are those of the tablet reporting when the file started.
+
 Record (20 bytes):
 
 | Offset | Type | Field |

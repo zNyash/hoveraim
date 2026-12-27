@@ -141,7 +141,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             if (!PluginShared.LoggerHeartbeat.IsAlive(ticks)) return; // HoverAim Logger is off: log nothing
             if (ticks - _lastLogTicks < TimeSpan.TicksPerSecond / 250) return; // 250 Hz is plenty for analysis
             _lastLogTicks = ticks;
-            SessionLog.Shared?.Append(ReportConvert.ToRecord(report, ticks, RecordFlags.FilteredOutput));
+            PluginShared.Session.Current?.Append(ReportConvert.ToRecord(report, ticks, RecordFlags.FilteredOutput));
         }
         catch
         {

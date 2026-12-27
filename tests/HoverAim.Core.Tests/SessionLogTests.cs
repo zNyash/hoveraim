@@ -178,40 +178,83 @@ public class SessionLogWriterTests
     }
 }
 
-public class SharedSessionTests
+public class SharedSessionTests : IDisposable
 {
+    private static readonly long T0 = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc).Ticks;
+    private readonly string _dir = Directory.CreateTempSubdirectory("shared").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, true);
+
+    private static LogRecord Rec(double s) =>
+        new(T0 + (long)(s * TimeSpan.TicksPerSecond), 1f, 2f, 0, RecordFlags.NearProximity, 255);
+
+    private SharedSession Make(Func<LogHeader> header) =>
+        new(header, directory: _dir, housekeeping: _ => { });
+
     [Fact]
     public void SharedSessionIsBuiltOnce()
     {
-        var dir = Directory.CreateTempSubdirectory("shared").FullName;
-        try
+        var headerCalls = 0;
+        using var session = Make(() =>
         {
-            var headerCalls = 0;
-            Func<LogHeader> header = () =>
-            {
-                Interlocked.Increment(ref headerCalls);
-                return new LogHeader(1, "Wacom CTL-472", 152f, 95f, 15200f, 9500f, 0, "");
-            };
-            Assert.Null(SessionLog.Shared); // nothing else in this process set it
-            Func<DateTime, bool> gate = _ => true;
-            Action<string> warn = _ => { };
-            Action<string?> housekeeping = _ => { };
-            var first = SessionLog.ConfigureShared(header, gate, warn, dir, housekeeping);
+            Interlocked.Increment(ref headerCalls);
+            return new LogHeader(1, "Wacom CTL-472", 152f, 95f, 15200f, 9500f, 0, "");
+        });
+        Assert.Null(session.Current);
+        var first = session.Get();
 
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            for (var i = 0; i < 999; i++)
-                if (!ReferenceEquals(first, SessionLog.ConfigureShared(header, gate, warn, dir, housekeeping))) throw new Exception("new instance");
-            var grown = GC.GetAllocatedBytesForCurrentThread() - before;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 999; i++)
+            if (!ReferenceEquals(first, session.Get())) throw new Exception("new instance");
+        var grown = GC.GetAllocatedBytesForCurrentThread() - before;
 
-            Assert.Same(first, SessionLog.Shared);
-            Assert.Equal(0, headerCalls); // built lazily, when the first file opens
-            Assert.True(grown < 1024, $"allocated {grown} bytes over 999 calls");
-        }
-        finally
-        {
-            SessionLog.ResetSharedForTests(); // not a process-wide leftover pointing at a deleted folder
-            Directory.Delete(dir, true);
-        }
+        Assert.Same(first, session.Current);
+        Assert.Equal(0, headerCalls); // built lazily, when the first file opens
+        Assert.True(grown < 1024, $"allocated {grown} bytes over 999 calls");
+    }
+
+    [Fact]
+    public void ConcurrentFirstGetsBuildOne()
+    {
+        using var session = Make(() => new LogHeader(1, "t", 1f, 1f, 1f, 1f, 0, ""));
+        var got = new SessionLog[16];
+        using var start = new ManualResetEventSlim();
+        var threads = Enumerable.Range(0, 16).Select(i => new Thread(() => { start.Wait(); got[i] = session.Get(); })).ToList();
+        threads.ForEach(t => t.Start());
+        start.Set();
+        threads.ForEach(t => t.Join());
+        Assert.All(got, g => Assert.Same(got[0], g));
+    }
+
+    [Fact]
+    public void HeaderIsAskedPerFile()
+    {
+        var tablet = "Tablet A";
+        var session = Make(() => new LogHeader(1, Volatile.Read(ref tablet), 1f, 1f, 1f, 1f, 0, ""));
+        var log = session.Get();
+        log.Append(Rec(0));
+        SpinWait.SpinUntil(() => log.CurrentPath != null, 2000);
+        Volatile.Write(ref tablet, "Tablet B");
+        log.Append(Rec(10)); // 10 s later: a new file
+        SpinWait.SpinUntil(() => Directory.GetFiles(_dir).Length == 2, 2000);
+        session.Dispose();
+        var names = Directory.GetFiles(_dir).OrderBy(f => f, StringComparer.Ordinal)
+            .Select(f => LogReader.ReadFile(f).Header.TabletName).ToList();
+        Assert.Equal(["Tablet A", "Tablet B"], names);
+    }
+
+    [Fact]
+    public void DisposeStopsTheBuiltLog()
+    {
+        var session = Make(() => new LogHeader(1, "t", 1f, 1f, 1f, 1f, 0, ""));
+        var log = session.Get();
+        log.Append(Rec(0));
+        session.Dispose();
+        Assert.Single(Directory.GetFiles(_dir)); // written and closed
+        log.Append(Rec(20));
+        Assert.Single(Directory.GetFiles(_dir));
+        Assert.Same(log, session.Get()); // the stopped log: late appends are dropped
+        Assert.Throws<ObjectDisposedException>(() => { var fresh = Make(() => throw new Exception()); fresh.Dispose(); fresh.Get(); });
     }
 }
 

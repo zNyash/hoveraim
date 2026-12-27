@@ -23,11 +23,20 @@ internal static class PluginShared
     private static readonly Action<string> Warn =
         msg => OpenTabletDriver.Plugin.Log.Write("HoverAim", msg, OpenTabletDriver.Plugin.LogLevel.Warning);
 
-    /// <summary>The one session for this daemon. After the first call it is a field read: no closure, no paths.</summary>
-    public static SessionLog SessionFor(TabletReference tablet) => SessionLog.Shared ?? Build(tablet);
+    /// <summary>The tablet whose Logger reported last. A log file starting now names this one.</summary>
+    private static volatile TabletReference? _reporting;
 
-    private static SessionLog Build(TabletReference tablet) =>
-        SessionLog.ConfigureShared(() => HeaderFor(tablet), GateFn, Warn);
+    /// <summary>The one session for this daemon, composed here.</summary>
+    public static readonly SharedSession Session = new(HeaderForReporting, GateFn, Warn);
+
+    /// <summary>Notes which tablet is reporting, then returns the session. After the first call it is a field read.</summary>
+    public static SessionLog SessionFor(TabletReference tablet)
+    {
+        _reporting = tablet;
+        return Session.Get();
+    }
+
+    private static LogHeader HeaderForReporting() => HeaderFor(_reporting!);
 
     public static TabletGeometry GeometryOf(TabletReference tablet)
     {
