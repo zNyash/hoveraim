@@ -94,4 +94,20 @@ public class SimGoldenTests : IDisposable
             .Count(r => { var s = Simulator.UnixSeconds(r.UtcTicks); return s >= from && s <= to; });
         Assert.Equal(expected, track.Window(from, to).Count);
     }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("NaN")]
+    [InlineData("\"Infinity\"")]
+    public void BadRateIsRejectedWithAClearMessage(string hz)
+    {
+        var line = $$"""{"log": "a.haim", "out": "o.bin", "hz": {{hz}}}""";
+        var e = Assert.ThrowsAny<Exception>(() => SimRequest.FromJsonLine(line.Replace("NaN", "\"NaN\"")));
+        Assert.Contains("hz", e.Message);
+        Assert.Contains("positive", e.Message);
+        var cli = Assert.Throws<ArgumentException>(() => SimRequest.FromArgs(new Dictionary<string, string>
+            { ["log"] = "a.haim", ["out"] = "o.bin", ["hz"] = hz.Trim('"') }));
+        Assert.Contains("positive", cli.Message);
+    }
 }

@@ -230,6 +230,18 @@ public sealed class SessionLog : IDisposable
 
     public static SessionLog? Shared => Volatile.Read(ref _shared);
 
+    /// <summary>Test seam: stops and forgets the shared log, so a test's instance does not outlive it.</summary>
+    internal static void ResetSharedForTests()
+    {
+        SessionLog? old;
+        lock (SharedLock)
+        {
+            old = _shared;
+            _shared = null;
+        }
+        old?.Dispose();
+    }
+
     public static string DefaultDirectory => Path.Combine(HoverAimPaths.DataDirectory, "logs");
 
     /// <summary>

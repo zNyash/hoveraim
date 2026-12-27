@@ -67,4 +67,26 @@ public class PluginAssemblyTests
             Assert.DoesNotContain(refs, r => r.StartsWith("HoverAim", StringComparison.Ordinal));
         }
     }
+
+    [Fact]
+    public void FilterReImplementsIDisposableSoOtdDisposeReachesIt()
+    {
+        // Base Dispose() isn't virtual: the filter re-declares IDisposable and its own Dispose, which clears the live
+        // settings. An IDisposable.Dispose() call (what OTD makes) then lands on HoverAimFilter.Dispose.
+        var md = Open(out var pe);
+        using (pe)
+        {
+            var filter = md.TypeDefinitions.Select(h => md.GetTypeDefinition(h))
+                .Single(t => md.GetString(t.Name) == "HoverAimFilter");
+            var implementsIDisposable = filter.GetInterfaceImplementations()
+                .Select(h => md.GetInterfaceImplementation(h).Interface)
+                .Any(i => i.Kind == HandleKind.TypeReference &&
+                          md.GetString(md.GetTypeReference((TypeReferenceHandle)i).Name) == "IDisposable");
+            Assert.True(implementsIDisposable, "HoverAimFilter must list IDisposable itself");
+            var dispose = filter.GetMethods().Select(h => md.GetMethodDefinition(h))
+                .Single(m => md.GetString(m.Name) == "Dispose");
+            Assert.True(dispose.Attributes.HasFlag(System.Reflection.MethodAttributes.Virtual), "Dispose must implement the interface");
+            Assert.True(dispose.Attributes.HasFlag(System.Reflection.MethodAttributes.NewSlot));
+        }
+    }
 }

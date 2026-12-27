@@ -37,6 +37,6 @@ internal static class PluginShared
         catch { settings = ""; }
         var name = tablet.Properties.Name ?? "";
         return new LogHeader(LogHeader.CurrentVersion, name,
-            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, ActiveParams.HeaderJson(settings, name));
+            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, ActiveParams.HeaderJson(settings, name, Clock.UtcNowTicks));
     }
 }

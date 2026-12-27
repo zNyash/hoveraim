@@ -62,14 +62,20 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     // records what this filter really runs with. Once the filter has started its settings no longer change.
     private void SettingsChanged()
     {
-        if (_filter != null) return;
+        if (_filter != null || _disposed) return;
         _params = null;
-        PluginShared.ActiveParams.Publish(this, Params());
+        if (_slot == null) _slot = PluginShared.ActiveParams.Register(Params());
+        else _slot.Update(Params());
     }
+
+    private ActiveFilterParams.Slot? _slot;
+    private bool _disposed;
 
     public new void Dispose() // the base's isn't virtual: re-implementing IDisposable makes OTD's Dispose() call land here
     {
-        PluginShared.ActiveParams.Clear(this);
+        _disposed = true;
+        if (_slot != null) PluginShared.ActiveParams.Release(_slot);
+        _slot = null;
         base.Dispose();
     }
 
@@ -98,11 +104,12 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             OnEmit();
             return;
         }
-        if (_filter == null)
+        if (!_disposed)
         {
-            PluginShared.ActiveParams.Publish(this, Params());
-            _filter = new AimFilter(Params());
+            _slot ??= PluginShared.ActiveParams.Register(Params());
+            _slot.Beat(TabletReference.Properties.Name ?? "", PluginShared.Clock.UtcNowTicks); // the Logger's header trusts live settings only while this beats
         }
+        _filter ??= new AimFilter(Params());
         var (ux, uy) = UnitsPerMm();
         _filter.Push(Now(), new Vector2(report.Position.X / ux, report.Position.Y / uy));
     }

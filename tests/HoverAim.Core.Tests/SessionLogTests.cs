@@ -192,6 +192,7 @@ public class SharedSessionTests
                 Interlocked.Increment(ref headerCalls);
                 return new LogHeader(1, "Wacom CTL-472", 152f, 95f, 15200f, 9500f, 0, "");
             };
+            Assert.Null(SessionLog.Shared); // nothing else in this process set it
             Func<DateTime, bool> gate = _ => true;
             Action<string> warn = _ => { };
             Action<string?> housekeeping = _ => { };
@@ -206,7 +207,11 @@ public class SharedSessionTests
             Assert.Equal(0, headerCalls); // built lazily, when the first file opens
             Assert.True(grown < 1024, $"allocated {grown} bytes over 999 calls");
         }
-        finally { Directory.Delete(dir, true); }
+        finally
+        {
+            SessionLog.ResetSharedForTests(); // not a process-wide leftover pointing at a deleted folder
+            Directory.Delete(dir, true);
+        }
     }
 }
 

@@ -17,7 +17,7 @@ public sealed record SimRequest(string Log, FilterParams Params, double From, do
         var from = r.TryGetProperty("from", out var fe) ? Num(fe) : double.NegativeInfinity;
         var to = r.TryGetProperty("to", out var te) ? Num(te) : double.PositiveInfinity;
         var hz = r.TryGetProperty("hz", out var he) ? Num(he) : p.OutputHz;
-        return new SimRequest(r.GetProperty("log").GetString()!, p, from, to, hz, r.GetProperty("out").GetString()!);
+        return new SimRequest(r.GetProperty("log").GetString()!, p, from, to, CheckRate(hz), r.GetProperty("out").GetString()!);
     }
 
     /// <summary>A one-shot request from the command line options (--log, --out, and optionally --params FILE, --from, --to, --hz).</summary>
@@ -27,8 +27,11 @@ public sealed record SimRequest(string Log, FilterParams Params, double From, do
         var from = opts.TryGetValue("from", out var f) ? double.Parse(f, CultureInfo.InvariantCulture) : double.NegativeInfinity;
         var to = opts.TryGetValue("to", out var t) ? double.Parse(t, CultureInfo.InvariantCulture) : double.PositiveInfinity;
         var hz = opts.TryGetValue("hz", out var h) ? double.Parse(h, CultureInfo.InvariantCulture) : p.OutputHz;
-        return new SimRequest(opts["log"], p, from, to, hz, opts["out"]);
+        return new SimRequest(opts["log"], p, from, to, CheckRate(hz), opts["out"]);
     }
+
+    private static double CheckRate(double hz) =>
+        double.IsFinite(hz) && hz > 0 ? hz : throw new ArgumentException($"hz must be a positive number, got {hz.ToString(CultureInfo.InvariantCulture)}");
 
     private static double Num(JsonElement e) =>
         e.ValueKind == JsonValueKind.String ? double.Parse(e.GetString()!, CultureInfo.InvariantCulture) : e.GetDouble();

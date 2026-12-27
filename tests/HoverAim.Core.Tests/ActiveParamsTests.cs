@@ -10,62 +10,133 @@ public class ActiveParamsTests
             {"Property": "ShakeSmoothingHz", "Value": 4.0}, {"Property": "SpeedRelease", "Value": 0.55}]}]}]}
         """;
 
+    private const string Tablet = "Wacom CTL-472";
+    private static readonly long Now = TimeSpan.TicksPerSecond * 1000;
     private static FilterParams Live => FilterParams.FromSliders(9.5, 0.7, 1.5, 0.6, true, 3);
+    private static FilterParams Other => FilterParams.FromSliders(5, 0.2, 0, 0, false, 0);
+
+    private static ActiveFilterParams.Slot Running(ActiveFilterParams a, string tablet, FilterParams p, long beat)
+    {
+        var s = a.Register(p);
+        s.Beat(tablet, beat);
+        return s;
+    }
+
+    private static double Shake(string? json) => FilterParams.FromJson(json!).ShakeSmoothingHz;
 
     [Fact]
-    public void HeaderUsesTheLiveSettingsWhenTheFilterIsOn()
+    public void HeaderUsesTheLiveSettingsWhenTheFilterIsSendingReports()
     {
-        var active = new ActiveFilterParams();
-        active.Publish(new object(), Live);
-        var json = active.HeaderJson(Settings, "Wacom CTL-472");
-        Assert.Equal(Live, FilterParams.FromJson(json!));
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, Live, Now);
+        Assert.Equal(Live, FilterParams.FromJson(a.HeaderJson(Settings, Tablet, Now)!));
     }
 
     [Fact]
     public void LiveSettingsWinOverStaleSettingsFile()
     {
-        var active = new ActiveFilterParams();
-        active.Publish(new object(), Live);
-        var fromFile = FilterParams.FromOtdSettings(Settings, "Wacom CTL-472")!;
-        Assert.NotEqual(fromFile, active.Current);
-        Assert.Equal(Live.ShakeSmoothingHz, FilterParams.FromJson(active.HeaderJson(Settings, "Wacom CTL-472")!).ShakeSmoothingHz);
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, Live, Now);
+        Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, Now)));
     }
 
     [Fact]
     public void HeaderFallsBackToTheSettingsFileWhenNoFilterIsRunning()
     {
-        var active = new ActiveFilterParams();
-        var json = active.HeaderJson(Settings, "Wacom CTL-472");
-        Assert.Equal(4.0, FilterParams.FromJson(json!).ShakeSmoothingHz);
+        var json = new ActiveFilterParams().HeaderJson(Settings, Tablet, Now);
+        Assert.Equal(4.0, Shake(json));
         Assert.Equal(0.55, FilterParams.FromJson(json!).SpeedRelease);
     }
 
     [Fact]
     public void NothingWhenNeitherKnowsTheFilter()
     {
-        Assert.Null(new ActiveFilterParams().HeaderJson("", "Wacom CTL-472"));
+        Assert.Null(new ActiveFilterParams().HeaderJson("", Tablet, Now));
     }
 
     [Fact]
-    public void ClearedWhenTheFilterIsDisposed()
+    public void ReleasedWhenTheFilterIsDisposed()
     {
-        var active = new ActiveFilterParams();
-        var filter = new object();
-        active.Publish(filter, Live);
-        active.Clear(filter);
-        Assert.Null(active.Current);
-        Assert.Equal(4.0, FilterParams.FromJson(active.HeaderJson(Settings, "Wacom CTL-472")!).ShakeSmoothingHz);
+        var a = new ActiveFilterParams();
+        var s = Running(a, Tablet, Live, Now);
+        a.Release(s);
+        Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    [Fact]
+    public void SettingsOfAFilterThatStoppedSendingReportsAreNotTrusted()
+    {
+        // OTD turned the filter off without disposing it: no more beats
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, Live, Now);
+        var justInside = Now + ActiveFilterParams.Window;
+        var justOutside = justInside + 1;
+        Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, justInside)));
+        Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, justOutside)));
+        Assert.Null(a.HeaderJson("", Tablet, justOutside));
+    }
+
+    [Fact]
+    public void ABeatFromTheFutureDoesNotCount()
+    {
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, Live, Now + 10);
+        Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    [Fact]
+    public void FilterThatHasNotSeenAReportYetHasNoTablet()
+    {
+        var a = new ActiveFilterParams();
+        a.Register(Live); // settings applied, no report yet
+        Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    [Fact]
+    public void EachTabletGetsItsOwnFilterSettings()
+    {
+        var a = new ActiveFilterParams();
+        Running(a, "Tablet A", Live, Now);
+        Running(a, "Tablet B", Other, Now);
+        Assert.Equal(9.5, Shake(a.HeaderJson("", "Tablet A", Now)));
+        Assert.Equal(5.0, Shake(a.HeaderJson("", "Tablet B", Now)));
+    }
+
+    [Fact]
+    public void TabletWithTheFilterOffDoesNotGetTheOtherTabletsSettings()
+    {
+        var a = new ActiveFilterParams();
+        Running(a, "Tablet B", Other, Now);
+        Assert.Null(a.HeaderJson("", Tablet, Now));
+        Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
     }
 
     [Fact]
     public void OldFilterDisposedAfterTheNewOneStartedKeepsTheNewSettings()
     {
-        var active = new ActiveFilterParams();
-        var oldFilter = new object();
-        var newFilter = new object();
-        active.Publish(oldFilter, FilterParams.FromSliders(5, 0.2, 0, 0, false, 0));
-        active.Publish(newFilter, Live); // OTD reloaded the profile: the new filter starts first
-        active.Clear(oldFilter);         // then the old one is disposed
-        Assert.Equal(Live, active.Current);
+        var a = new ActiveFilterParams();
+        var old = Running(a, Tablet, Other, Now);
+        Running(a, Tablet, Live, Now + 1); // OTD reloaded the profile: the new filter starts first
+        a.Release(old);
+        Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, Now + 1)));
+    }
+
+    [Fact]
+    public void NewestBeatWinsWhenTwoFiltersClaimOneTablet()
+    {
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, Other, Now);
+        Running(a, Tablet, Live, Now + 5);
+        Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, Now + 5)));
+    }
+
+    [Fact]
+    public void ChangedSettingsBeforeTheFirstReportAreUsed()
+    {
+        var a = new ActiveFilterParams();
+        var s = a.Register(Other);
+        s.Update(Live);
+        s.Beat(Tablet, Now);
+        Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, Now)));
     }
 }
