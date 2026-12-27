@@ -14,10 +14,14 @@ from __future__ import annotations
 import dataclasses
 import functools
 import hashlib
+import os
 import pickle
 import sys
+import tempfile
+import time
 from pathlib import Path
 
+PRUNE_DAYS = 30  # an entry not used for this long is deleted
 CACHE_SCHEMA = 1  # bump by hand when what is cached changes shape without the code hash noticing
 
 
@@ -92,15 +96,42 @@ class AnalysisCache:
             return None
         if not isinstance(d, dict) or d.get("key") != key:
             return None
+        try:
+            os.utime(self._path(key))  # used: keep it past the next prune
+        except OSError:
+            pass
         return d.get("value")
 
     def put(self, key: str, value) -> None:
+        """Written to a temp file of its own first, so two runs at once (tune and report) never mix files.
+        Anything going wrong only costs speed: the temp file is removed and the play is read next time."""
+        tmp = None
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            path = self._path(key)
-            tmp = path.with_suffix(f".{id(value)}.tmp")
-            with open(tmp, "wb") as f:
+            fd, tmp = tempfile.mkstemp(dir=self.folder, suffix=".tmp")
+            with os.fdopen(fd, "wb") as f:
                 pickle.dump({"key": key, "value": value}, f, protocol=pickle.HIGHEST_PROTOCOL)
-            tmp.replace(path)
+            os.replace(tmp, self._path(key))
+            tmp = None
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+    def prune(self, days: float = PRUNE_DAYS) -> None:
+        """Deletes entries nobody used for `days` (every hit refreshes an entry's time), and old temp files."""
+        cutoff = time.time() - days * 86400
+        try:
+            files = list(self.folder.glob("*.pkl")) + list(self.folder.glob("*.tmp"))
         except OSError:
-            pass  # a full disk or a read-only folder only costs speed
+            return
+        for f in files:
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                pass

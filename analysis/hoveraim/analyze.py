@@ -132,6 +132,16 @@ class _Memo:
 def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
             skip=None, covered=(), measure: bool = True, threads: int = 1,
             cache: AnalysisCache | None = None) -> AnalysisResult:
+    res = _analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=extra_logs_dirs, skip=skip, covered=covered,
+                   measure=measure, threads=threads, cache=cache)
+    if cache is not None:
+        cache.prune()  # after the run, so every entry it used was touched first
+    return res
+
+
+def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
+             skip=None, covered=(), measure: bool = True, threads: int = 1,
+             cache: AnalysisCache | None = None) -> AnalysisResult:
     """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
     (key = TosuPlay.key); skipped plays are left out of res.plays and res.skipped. covered: extra
     (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice.
@@ -223,7 +233,9 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
     for job, key, hit in zip(pending, keys, hits):
         rp, rep, log, bm, start, end, *_ = job
         entry = hit if hit is not None else {"sync": next(fresh)}
-        if hit is None:
+        if isinstance(entry["sync"], tuple):  # ("transient", text): the PC's fault, not the play's: not kept
+            entry = {"sync": entry["sync"][1]}
+        elif hit is None:
             memo.put(key, entry)
         sync = entry["sync"]
         if isinstance(sync, str):
@@ -258,7 +270,7 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
             measured.append(known[id(p)])
             continue
         got = next(fresh)
-        if id(p) in memo.of_play:
+        if id(p) in memo.of_play and not isinstance(got, str):  # an error is never kept: tried again next run
             key, entry = memo.of_play[id(p)]
             memo.put(key, dict(entry, measured=got))
         measured.append(got)
@@ -366,9 +378,13 @@ def _dominant_reason(res: AnalysisResult, flagged: list, failed: int) -> str:
 
 
 def _sync_replay(job):
+    """The play's sync, the reason it can't be synced (text), or ("transient", text) for a failure that says
+    nothing about the play (a file error, memory), which the cache must not keep."""
     _, rep, log, _, start, _, guess, srange = job
     try:
         return fine_sync(log, rep, start, guess, srange)
+    except (OSError, MemoryError) as e:
+        return ("transient", str(e))
     except Exception as e:  # noqa: BLE001
         return str(e)
 
@@ -427,12 +443,16 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
             key = memo.key(tp, log, tp.md5, (pf, srange))
             entry = memo.get(key)
             if entry is None:
+                transient = False
                 try:
                     entry = {"sync": fine_sync_objects(log, bm, tosu_sync(tp.start_wall, tp.speed, tp.drift, pf),
                                                        (tp.song_start_ms, tp.song_end_ms), srange)}
+                except (OSError, MemoryError) as e:  # the PC's fault, not the play's: not kept
+                    entry, transient = {"sync": str(e)}, True
                 except Exception as e:  # noqa: BLE001
                     entry = {"sync": str(e)}
-                memo.put(key, entry)
+                if not transient:
+                    memo.put(key, entry)
             sync = entry["sync"]
             if isinstance(sync, str):
                 raise ValueError(sync)

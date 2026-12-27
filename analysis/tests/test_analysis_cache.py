@@ -54,16 +54,36 @@ def test_second_run_reads_every_play_from_the_cache_and_gives_the_same_numbers(t
     _same(plain, second)
 
 
+def _second_play(osu, logs, hours=2):
+    """Another play of the map, `hours` later, on its own log."""
+    from datetime import timedelta
+
+    from conftest import filetime_name, frames_text, write_haim, write_osr
+    from hoveraim.haimlog import UNIX_EPOCH_TICKS
+    from synth import make_play
+    from test_cli import MD5
+    log, rep = make_play()
+    shift = hours * 3600
+    recs = [(int(round((t + shift) * 1e7)) + UNIX_EPOCH_TICKS, x, y, 0, 1, 255)
+            for t, x, y in zip(log.raw["t"], log.raw["x"], log.raw["y"])]
+    write_haim(logs / "t.haim", recs, header=log.header)
+    end = rep.end_utc + timedelta(seconds=shift)
+    write_osr(osu / "Data" / "r" / filetime_name(MD5, end), frames_text([tuple(f) for f in rep.frames]),
+              end_utc=end, md5=MD5)
+
+
 def test_a_changed_log_reads_only_its_play_again(tmp_path, monkeypatch):
     osu, logs = _osu_dir(tmp_path)
+    _second_play(osu, logs)
     cache = AnalysisCache(tmp_path / "cache")
-    an.analyze(osu, logs, cache=cache)
+    assert len(an.analyze(osu, logs, cache=cache).good_plays) == 2
     seen = _count(monkeypatch)
-    log = next(logs.glob("*.haim"))
+    log = logs / "t.haim"
     st = log.stat()
     os.utime(log, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # still being written: newer mtime
-    an.analyze(osu, logs, cache=cache)
-    assert seen["sync"] == 1 and seen["measure"] == 1
+    res = an.analyze(osu, logs, cache=cache)
+    assert len(res.good_plays) == 2
+    assert seen["sync"] == 1 and seen["measure"] == 1  # only the play on t.haim
     seen.update(sync=0, measure=0)
     an.analyze(osu, logs, cache=cache)
     assert seen["sync"] == 0 and seen["measure"] == 0
@@ -190,3 +210,67 @@ def test_code_version_has_the_version_the_schema_and_the_sources(monkeypatch):
     assert len(ac._source_hash()) >= 16
     monkeypatch.setattr(ac, "CACHE_SCHEMA", ac.CACHE_SCHEMA + 1)
     assert ac.code_version() != v
+
+
+def test_a_failed_write_leaves_nothing_behind(tmp_path):
+    c = AnalysisCache(tmp_path)
+    c.put("a", lambda: None)  # can't be pickled
+    assert list(tmp_path.iterdir()) == [] and c.get("a") is None
+
+
+def test_transient_sync_errors_are_not_cached(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    real = an.fine_sync
+
+    def busy(*a, **k):
+        raise OSError("disk busy")
+    monkeypatch.setattr(an, "fine_sync", busy)
+    cache = AnalysisCache(tmp_path / "cache")
+    assert an.analyze(osu, logs, cache=cache).good_plays == []
+    monkeypatch.setattr(an, "fine_sync", real)
+    assert len(an.analyze(osu, logs, cache=cache).good_plays) == 1
+
+
+def test_data_sync_failures_are_cached(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    calls = []
+
+    def no_match(*a, **k):
+        calls.append(1)
+        raise ValueError("no match")
+    monkeypatch.setattr(an, "fine_sync", no_match)
+    cache = AnalysisCache(tmp_path / "cache")
+    an.analyze(osu, logs, cache=cache)
+    an.analyze(osu, logs, cache=cache)
+    assert len(calls) == 1
+
+
+def test_measuring_errors_are_never_cached(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    real = an.movements
+
+    def boom(*a, **k):
+        raise RuntimeError("out of memory, maybe")
+    monkeypatch.setattr(an, "movements", boom)
+    cache = AnalysisCache(tmp_path / "cache")
+    assert an.analyze(osu, logs, cache=cache).movements == []
+    monkeypatch.setattr(an, "movements", real)
+    seen = _count(monkeypatch)
+    assert an.analyze(osu, logs, cache=cache).movements
+    assert seen["measure"] == 1 and seen["sync"] == 0
+
+
+def test_old_entries_are_pruned_and_used_ones_kept(tmp_path):
+    import time
+    osu, logs = _osu_dir(tmp_path)
+    folder = tmp_path / "cache"
+    an.analyze(osu, logs, cache=AnalysisCache(folder))
+    used = list(folder.glob("*.pkl"))
+    old = folder / ("0" * 32 + ".pkl")
+    old.write_bytes(b"x")
+    long_ago = time.time() - 40 * 86400
+    for f in [old, *used]:
+        os.utime(f, (long_ago, long_ago))
+    an.analyze(osu, logs, cache=AnalysisCache(folder))
+    assert not old.exists()
+    assert all(f.exists() and f.stat().st_mtime > long_ago + 86400 for f in used)  # touched on use
