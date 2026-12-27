@@ -6,7 +6,6 @@ use clap::Parser;
 #[command(name = "hoveraim", version)]
 struct Cli {}
 
-fn main() -> anyhow::Result<()> {
+fn main() {
     Cli::parse();
-    Ok(())
 }
