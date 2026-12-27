@@ -16,6 +16,12 @@ KINDS = ("jump", "stream", "spaced_stream", "slider", "other")
 CIRCLE_KINDS = ("jump", "stream", "spaced_stream")
 MIN_CURVE_NOTES = 20
 MIN_PROFILE_ROWS = 5
+MIN_SPOT_JUMPS = 50     # jumps on each compared side (top/bottom row, left/right column) before a move is suggested
+MIN_MOVE_MM = 0.5       # a smaller difference in reach between two sides isn't worth moving the area for
+NOISE_SE = 3.0          # and the difference has to be this many standard errors, so it isn't just noise
+MAX_MOVE_MM = 5.0       # one suggestion moves the area at most this far
+SAME_AREA_MM = 0.5      # areas whose size and centre are this close count as one
+MIN_PLACEMENT_PLAYS = 10  # plays on a placement before its aim is compared with another's
 KIND_LABELS = {"jump": "jumps", "stream": "streams", "spaced_stream": "spaced streams", "slider": "after sliders",
                "other": "other"}
 
@@ -219,9 +225,10 @@ def _in_window(play) -> np.ndarray:
 
 def tablet(res) -> list:
     """One entry per tablet in the history (name and digitizer size), most recently used first: where the pen was
-    during plays (1 mm cells, row 0 = digitizer y 0) and every play area used on it."""
+    during plays (1 mm cells, row 0 = digitizer y 0), every play area used on it, aim by spot on the main area and
+    where that area should sit."""
     groups: dict[tuple, dict] = {}
-    for p in res.good_plays:
+    for pi, p in enumerate(res.good_plays):
         if not p.beatmap.objects:
             continue
         h = p.log.header
@@ -232,7 +239,8 @@ def tablet(res) -> list:
             continue
         key = (str(h.get("TabletName") or "Tablet"), w_mm, h_mm)
         cols, rows = max(int(round(w_mm)), 1), max(int(round(h_mm)), 1)
-        g = groups.setdefault(key, {"grid": np.zeros((rows, cols), np.int64), "areas": {}, "last": -np.inf})
+        g = groups.setdefault(key, {"grid": np.zeros((rows, cols), np.int64), "areas": {}, "last": -np.inf,
+                                    "plays_of": {}, "pf_of": {}})
         raw = p.log.raw[_in_window(p)]
         x = np.clip(raw["x"] / ux, 0, w_mm * (1 - 1e-9))
         y = np.clip(raw["y"] / uy, 0, h_mm * (1 - 1e-9))
@@ -245,12 +253,28 @@ def tablet(res) -> list:
             continue
         ak = (am.tablet_w_mm, am.tablet_h_mm, am.tablet_cx_mm, am.tablet_cy_mm, am.rotation_deg)
         g["areas"][ak] = g["areas"].get(ak, 0) + 1
+        g["plays_of"].setdefault(ak, set()).add(pi)
+        g["pf_of"][ak] = _playfield_in_area(am, p.sync.pf)
     out = []
+    jumps_of: dict[int, list] = {}
+    for m in res.movements:
+        if m.kind == "jump":
+            jumps_of.setdefault(m.play, []).append(m)
     for (name, w_mm, h_mm), g in sorted(groups.items(), key=lambda kv: -kv[1]["last"]):
-        areas = [{"w": a[0], "h": a[1], "x": a[2], "y": a[3], "rotation": a[4], "plays": n}
-                 for a, n in sorted(g["areas"].items(), key=lambda kv: -kv[1])]
+        order = sorted(g["areas"].items(), key=lambda kv: -kv[1])
+        areas = []
+        for a, n in order:
+            aim_mm = _mean_finite([m.along_mm for pi in g["plays_of"][a] for m in jumps_of.get(pi, [])])
+            areas.append({"w": a[0], "h": a[1], "x": a[2], "y": a[3], "rotation": a[4], "plays": n, "aim_mm": aim_mm})
         entry = {"name": name, "w_mm": w_mm, "h_mm": h_mm, "grid": g["grid"], "areas": areas}
         entry.update(_area_use(g["grid"], areas[0]) if areas else {"area_used": None, "hand_at": None})
+        if areas:
+            main = order[0][0]
+            movs = [m for pi in g["plays_of"][main] for m in jumps_of.get(pi, [])]
+            entry["spots"] = spot_errors(movs, areas[0])
+            entry["placement"] = placement(entry["spots"], areas[0], w_mm, h_mm)
+            entry["placement"]["check"] = placement_check(areas)
+            entry["playfield_mm"] = g["pf_of"][main]
         out.append(entry)
     ia = getattr(res, "ideal_area", None) or {}
     if out and ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0:
@@ -258,6 +282,139 @@ def tablet(res) -> list:
         out[0]["suggested"] = {"w": round(float(ia["width_mm"]), 1), "h": round(float(ia["height_mm"]), 1),
                                "jumps": int(ia["n"])}
     return out
+
+
+def _mean_finite(v) -> float:
+    v = np.asarray(v, float)
+    v = v[np.isfinite(v)]
+    return float(np.mean(v)) if len(v) else float("nan")
+
+
+def _playfield_in_area(am, pf) -> list:
+    """Where the 512 x 384 playfield sits inside the play area: [left, top, right, bottom] in mm from the area's
+    centre, along the area's own axes (as you hold the tablet, y down)."""
+    kx, ky = am.tablet_w_mm / am.disp_w, am.tablet_h_mm / am.disp_h
+    return [round((pf.x0 - am.disp_cx) * kx, 2), round((pf.y0 - am.disp_cy) * ky, 2),
+            round((pf.x0 + 512 * pf.scale - am.disp_cx) * kx, 2), round((pf.y0 + 384 * pf.scale - am.disp_cy) * ky, 2)]
+
+
+def spot_errors(movs, area: dict) -> list[list[dict]]:
+    """The playfield cut into 3 x 3 spots by where each jump's circle was (row 0 = top). Per spot: the mean reach
+    error in tablet mm (+ = overshoot, - = stopped short), its spread, the jump count, and where you land on
+    average (osu!px on the screen axes, for the arrow). Only jumps played on an area of this size count."""
+    cells = [[[] for _ in range(3)] for _ in range(3)]
+    for m in movs:
+        if m.kind != "jump" or not (np.isfinite(m.target_x) and np.isfinite(m.target_y) and np.isfinite(m.along_mm)):
+            continue
+        if (np.isfinite(m.area_w_mm) and abs(m.area_w_mm - area["w"]) > SAME_AREA_MM) or \
+                (np.isfinite(m.area_h_mm) and abs(m.area_h_mm - area["h"]) > SAME_AREA_MM):
+            continue
+        r = min(max(int(m.target_y / 384.0 * 3), 0), 2)
+        c = min(max(int(m.target_x / 512.0 * 3), 0), 2)
+        cells[r][c].append(m)
+    out = []
+    for row in cells:
+        line = []
+        for ms in row:
+            e = np.array([m.along_mm for m in ms], float)
+            land = [_mean_finite([m.err_osu_x for m in ms]), _mean_finite([m.err_osu_y for m in ms])]
+            line.append({"err_mm": float(e.mean()) if len(e) else float("nan"),
+                         "sd_mm": float(e.std()) if len(e) else float("nan"), "n": int(len(e)), "land": land})
+        out.append(line)
+    return out
+
+
+def _pooled(spots: list[dict]) -> tuple[int, float, float]:
+    """(count, mean, variance) of several spots together, from each spot's count, mean and spread."""
+    spots = [s for s in spots if s["n"]]
+    n = sum(s["n"] for s in spots)
+    if not n:
+        return 0, float("nan"), float("nan")
+    mean = sum(s["n"] * s["err_mm"] for s in spots) / n
+    var = sum(s["n"] * (s["sd_mm"] ** 2 + s["err_mm"] ** 2) for s in spots) / n - mean ** 2
+    return n, mean, max(var, 0.0)
+
+
+def _side_difference(a: list[dict], b: list[dict]) -> float | None:
+    """Mean reach on side a minus side b, when both have enough jumps and it is big and clear enough."""
+    na, ma, va = _pooled(a)
+    nb, mb, vb = _pooled(b)
+    if na < MIN_SPOT_JUMPS or nb < MIN_SPOT_JUMPS:
+        return None
+    diff = ma - mb
+    se = float(np.sqrt(va / na + vb / nb))
+    if abs(diff) < MIN_MOVE_MM or abs(diff) < NOISE_SE * se:
+        return None
+    return float(diff)
+
+
+FINE = "Your area's placement looks fine."
+MAPS_NOTE = ("Your maps can cause this too: if they put their hardest jumps on one side, that side looks worse. "
+             "So take it as a hint and see how it feels.")
+
+
+def _r1(v: float) -> float:
+    return round(float(v), 1) + 0.0  # no -0.0
+
+
+def placement(spots, area: dict, tablet_w_mm: float, tablet_h_mm: float) -> dict:
+    """Where the area should sit, from reach that depends on where on the playfield the jump goes: stopping short
+    more on the top row than the bottom one means the area sits too high, so it moves down by the difference
+    (at most MAX_MOVE_MM, and never off the tablet). Moves are as you hold the tablet (+x right, +y down, along the
+    area's turn); x, y are the new centre as OTD's X and Y. {"fine": True, "words"} when there's no clear reason."""
+    rows = [spots[0], spots[2]]
+    cols = [[spots[r][0] for r in range(3)], [spots[r][2] for r in range(3)]]
+    v = _side_difference(*rows)   # top minus bottom
+    h = _side_difference(*cols)   # left minus right
+    mx = _r1(np.clip(-h, -MAX_MOVE_MM, MAX_MOVE_MM)) if h is not None else 0.0
+    my = _r1(np.clip(-v, -MAX_MOVE_MM, MAX_MOVE_MM)) if v is not None else 0.0
+    if mx == 0.0 and my == 0.0:
+        return {"fine": True, "words": FINE}
+    th = np.deg2rad(area.get("rotation", 0.0))
+    c, s = float(np.cos(th)), float(np.sin(th))
+    c, s = (0.0 if abs(c) < 1e-12 else c), (0.0 if abs(s) < 1e-12 else s)
+    dx, dy = c * mx - s * my, s * mx + c * my  # as held -> the tablet's own axes
+    hx = (abs(c) * area["w"] + abs(s) * area["h"]) / 2
+    hy = (abs(s) * area["w"] + abs(c) * area["h"]) / 2
+
+    def clamp(centre, d, half, size):
+        if size < 2 * half:
+            return centre
+        return float(np.clip(centre + d, half, size - half))
+    nx, ny = clamp(area["x"], dx, hx, tablet_w_mm), clamp(area["y"], dy, hy, tablet_h_mm)
+    ddx, ddy = nx - area["x"], ny - area["y"]
+    ax, ay = _r1(c * ddx + s * ddy), _r1(-s * ddx + c * ddy)  # back to as held
+    clamped = (ax, ay) != (mx, my)
+    edge = " That's as far as it goes before the tablet's edge." if clamped else ""
+    if ax == 0.0 and ay == 0.0:
+        return {"fine": True, "words": FINE + " It would move, but it's already against the tablet's edge."}
+    why = []
+    if v is not None:
+        side, other = ("top", "bottom") if v < 0 else ("bottom", "top")
+        why.append(f"you stop short on the {side} row by {abs(v):.1f} mm more than on the {other}")
+    if h is not None:
+        side, other = ("left", "right") if h < 0 else ("right", "left")
+        why.append(f"{'on' if why else 'you stop short on'} the {side} by {abs(h):.1f} mm more than on the {other}")
+    moves = []
+    if ay != 0.0:
+        moves.append(f"{abs(ay):.1f} mm {'down' if ay > 0 else 'up'}")
+    if ax != 0.0:
+        moves.append(f"{abs(ax):.1f} mm {'right' if ax > 0 else 'left'}")
+    x, y = round(area["x"] + ddx, 3) + 0.0, round(area["y"] + ddy, 3) + 0.0
+    reason = ", and ".join(why)
+    words = f"Move your area {' and '.join(moves)} (OTD: X {x:.1f}, Y {y:.1f}): {reason}.{edge}"
+    return {"move_x_mm": ax, "move_y_mm": ay, "x": x, "y": y, "reason": reason, "words": words,
+            "clamped": clamped, "note": MAPS_NOTE}
+
+
+def placement_check(areas: list[dict]) -> str:
+    """Mean jump reach on each placement with enough plays, when there are two or more of them; "" otherwise."""
+    ok = [a for a in areas if a["plays"] >= MIN_PLACEMENT_PLAYS and np.isfinite(a.get("aim_mm", float("nan")))]
+    if len(ok) < 2:
+        return ""
+    parts = [f"X {a['x']:.1f}, Y {a['y']:.1f} ({a['plays']} plays): {abs(a['aim_mm']):.1f} mm "
+             f"{'short' if a['aim_mm'] < 0 else 'over'}" for a in ok]
+    return "Aim per placement: " + "; ".join(parts) + "."
 
 
 def _area_use(grid: np.ndarray, area: dict) -> dict:
@@ -409,6 +566,9 @@ def _tablet_answer(d: dict) -> str:
         a = t["areas"][0]
         s += (f" Your jumps suggest an area of {sg['w']:.1f} × {sg['h']:.1f} mm"
               f" (you play on {a['w']:.1f} × {a['h']:.1f} mm).")
+    pl = t.get("placement") or {}
+    if pl and not pl.get("fine"):
+        s += " " + pl["words"]
     return s
 
 

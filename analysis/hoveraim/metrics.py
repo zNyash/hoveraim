@@ -40,6 +40,9 @@ class Movement:
     err_osu_x: float = float("nan")  # cursor minus target in osu!px on the screen axes (NaN in old caches)
     err_osu_y: float = float("nan")
     radius_osupx: float = float("nan")  # the map's circle radius
+    target_x: float = float("nan")  # where the circle was, osu!px on the playfield
+    target_y: float = float("nan")
+    along_mm: float = float("nan")  # reach error in tablet mm along the jump, + = overaim, - = stopped short
     play: int = -1  # index into AnalysisResult.good_plays (-1 = unknown)
 
     @property
@@ -75,12 +78,16 @@ def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, r
         sy = np.sign(d[1]) if abs(d[1]) > 1e-9 else 0.0
         kind = "slider" if kinds is not None and kinds[i - 1] == "slider" else \
             classify(float(times[i] - times[i - 1]), dist, 2 * radius)
+        d_mm, e_mm = d * mm_per_osupx, e * mm_per_osupx
+        n_mm = float(np.linalg.norm(d_mm))
+        along_mm = float(e_mm @ d_mm / n_mm) if n_mm > 0 else float("nan")
         out.append(Movement(
             i, kind, dist,
             abs(d[0]) * mm_per_osupx[0], abs(d[1]) * mm_per_osupx[1], float(times[i] - times[i - 1]),
             along, across,
             e[0] * sx * mm_per_osupx[0], e[1] * sy * mm_per_osupx[1],
-            err_osu_x=float(e[0]), err_osu_y=float(e[1]), radius_osupx=float(radius)))
+            err_osu_x=float(e[0]), err_osu_y=float(e[1]), radius_osupx=float(radius),
+            target_x=float(targets[i][0]), target_y=float(targets[i][1]), along_mm=along_mm))
     return out
 
 

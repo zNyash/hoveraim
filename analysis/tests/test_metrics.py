@@ -137,3 +137,12 @@ def test_movement_keeps_screen_error_and_radius():
     m, = movements_from(t, times, cur, 30.0, np.array([0.1, 0.1]))
     assert m.err_osu_x == pytest.approx(-5.0) and m.err_osu_y == pytest.approx(3.0)
     assert m.radius_osupx == 30.0 and m.along == pytest.approx(-5.0)
+
+
+def test_movement_knows_its_target_and_reach_error_in_mm():
+    targets = np.array([[0.0, 0.0], [100.0, 50.0]])
+    cursor = np.array([[0.0, 0.0], [90.0, 45.0]])  # stopped short along the jump
+    (m,) = movements_from(targets, np.array([0.0, 300.0]), cursor, radius=36.0, mm_per_osupx=np.array([0.1, 0.2]))
+    assert (m.target_x, m.target_y) == (100.0, 50.0)
+    # in tablet mm the jump is (10, 10) and the miss (-1, -1): sqrt(2) mm short
+    assert m.along_mm == pytest.approx(-np.sqrt(2))

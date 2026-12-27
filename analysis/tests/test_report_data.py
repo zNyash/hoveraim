@@ -258,3 +258,133 @@ def test_pen_limit_is_the_closest_value_the_tablet_reported():
     movs = [_jump(1.0, hover=27.0) for _ in range(12)]
     p = pen(_res(movs, hover_profiles={"jump": rows}))
     assert p["limit"] == 29.0
+
+
+# ---- aim by spot and where the area should sit ---------------------------------------------------------------------
+
+AREA = {"w": 85.0, "h": 58.0, "x": 76.0, "y": 47.5, "rotation": 0.0, "plays": 30}
+
+
+def _spot_jump(x, y, along_mm, play=0):
+    m = _jump(0.0, play=play)
+    m.target_x, m.target_y, m.along_mm = float(x), float(y), float(along_mm)
+    m.area_w_mm, m.area_h_mm = 85.0, 58.0
+    return m
+
+
+def _rows(top, middle, bottom, n=60, noise=0.3, left=None, right=None):
+    """n jumps per spot; reach error per row (and per column when left/right are given)."""
+    rng = np.random.default_rng(7)
+    out = []
+    for r, ry in enumerate((60.0, 192.0, 320.0)):
+        for c, cx in enumerate((80.0, 256.0, 430.0)):
+            base = (top, middle, bottom)[r]
+            if c == 0 and left is not None:
+                base += left
+            if c == 2 and right is not None:
+                base += right
+            out += [_spot_jump(cx, ry, base + e) for e in rng.normal(0, noise, n)]
+    return out
+
+
+def test_spot_errors_is_three_by_three_top_row_first():
+    from hoveraim.report_data import spot_errors
+    s = spot_errors(_rows(-1.0, 0.0, 0.0), AREA)
+    assert len(s) == 3 and all(len(r) == 3 for r in s)
+    assert s[0][1]["n"] == 60 and s[0][1]["err_mm"] == pytest.approx(-1.0, abs=0.1)
+    assert s[2][1]["err_mm"] == pytest.approx(0.0, abs=0.1)
+
+
+def test_spot_errors_leaves_out_other_areas_and_non_jumps():
+    from hoveraim.report_data import spot_errors
+    other = _spot_jump(80, 60, -5.0)
+    other.area_w_mm = 70.0
+    stream = _spot_jump(80, 60, -5.0)
+    stream.kind = "stream"
+    s = spot_errors([other, stream, _spot_jump(80, 60, -1.0)], AREA)
+    assert s[0][0]["n"] == 1 and s[0][0]["err_mm"] == pytest.approx(-1.0)
+
+
+def test_stopping_short_on_top_moves_the_area_down():
+    from hoveraim.report_data import placement, spot_errors
+    p = placement(spot_errors(_rows(-1.0, -0.2, 0.0), AREA), AREA, 152.0, 95.0)
+    assert not p.get("fine")
+    assert p["move_y_mm"] == pytest.approx(1.0, abs=0.15) and p["move_x_mm"] == 0.0
+    assert p["y"] == pytest.approx(47.5 + p["move_y_mm"]) and p["x"] == 76.0  # OTD Y grows downwards
+    assert p["words"].startswith(f"Move your area {p['move_y_mm']:.1f} mm down (OTD: X 76.0, Y {p['y']:.1f})")
+    assert "you stop short on the top row by" in p["words"] and "more than on the bottom" in p["words"]
+
+
+def test_turned_180_the_words_follow_how_you_hold_it():
+    from hoveraim.report_data import placement, spot_errors
+    area = dict(AREA, rotation=180.0)
+    p = placement(spot_errors(_rows(-1.0, -0.2, 0.0), area), area, 152.0, 95.0)
+    assert "mm down" in p["words"] and p["move_y_mm"] > 0
+    assert p["y"] == pytest.approx(47.5 - p["move_y_mm"])  # down as you hold it is up in OTD's numbers
+
+
+def test_stopping_short_on_the_left_moves_it_right():
+    from hoveraim.report_data import placement, spot_errors
+    p = placement(spot_errors(_rows(0.0, 0.0, 0.0, left=-1.0), AREA), AREA, 152.0, 95.0)
+    assert p["move_x_mm"] == pytest.approx(1.0, abs=0.15) and p["move_y_mm"] == 0.0
+    assert p["x"] > 76.0 and "mm right" in p["words"] and "on the left" in p["words"]
+
+
+@pytest.mark.parametrize("rows,n", [((-0.3, 0.0, 0.0), 60), ((-1.0, 0.0, 0.0), 15)])
+def test_small_or_thin_differences_look_fine(rows, n):
+    from hoveraim.report_data import placement, spot_errors
+    p = placement(spot_errors(_rows(*rows, n=n), AREA), AREA, 152.0, 95.0)
+    assert p["fine"] and p["words"] == "Your area's placement looks fine."
+
+
+def test_noisy_difference_looks_fine():
+    from hoveraim.report_data import placement, spot_errors
+    p = placement(spot_errors(_rows(-0.6, 0.0, 0.0, noise=8.0), AREA), AREA, 152.0, 95.0)
+    assert p["fine"]
+
+
+def test_big_difference_is_capped_at_5mm():
+    from hoveraim.report_data import placement, spot_errors
+    p = placement(spot_errors(_rows(-9.0, 0.0, 0.0), AREA), AREA, 152.0, 95.0)
+    assert p["move_y_mm"] == 5.0
+
+
+def test_move_is_clamped_inside_the_tablet():
+    from hoveraim.report_data import placement, spot_errors
+    area = dict(AREA, y=95.0 - 29.0 - 1.0)  # 1 mm from the bottom edge
+    p = placement(spot_errors(_rows(-3.0, 0.0, 0.0), area), area, 152.0, 95.0)
+    assert p["move_y_mm"] == pytest.approx(1.0) and p["y"] == pytest.approx(95.0 - 29.0)
+    assert p["words"].startswith("Move your area 1.0 mm down") and "edge" in p["words"]
+
+
+def test_area_against_the_edge_cannot_move_and_says_so():
+    from hoveraim.report_data import placement, spot_errors
+    area = dict(AREA, y=95.0 - 29.0)
+    p = placement(spot_errors(_rows(-3.0, 0.0, 0.0), area), area, 152.0, 95.0)
+    assert p["fine"] and "edge" in p["words"]
+
+
+def test_placement_check_line_needs_ten_plays_on_two_placements():
+    from hoveraim.report_data import placement_check
+    a = {"w": 85.0, "h": 58.0, "x": 76.0, "y": 47.5, "rotation": 0.0, "plays": 12, "aim_mm": -0.8}
+    b = dict(a, x=80.0, plays=11, aim_mm=-0.2)
+    line = placement_check([a, b])
+    assert line.startswith("Aim per placement:")
+    assert "X 76.0, Y 47.5 (12 plays): 0.8 mm short" in line and "X 80.0, Y 47.5 (11 plays): 0.2 mm short" in line
+    assert placement_check([a, dict(b, plays=9)]) == ""
+    assert placement_check([a]) == ""
+
+
+def test_tablet_entry_has_spots_and_placement_and_the_answer_says_it():
+    res = _res([], plays=[_synced_play()])
+    t = build(res)["tablet"][0]
+    assert len(t["spots"]) == 3 and t["placement"]["fine"]  # the synthetic play has no jumps to speak of
+    assert "playfield_mm" in t and len(t["playfield_mm"]) == 4
+
+
+def test_answer_line_includes_the_move_sentence():
+    res = _res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()])
+    d = build(res)
+    t = d["tablet"][0]
+    assert not t["placement"].get("fine"), t["placement"]
+    assert t["placement"]["words"] in d["answers"]["tablet"]
