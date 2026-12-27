@@ -60,3 +60,55 @@ def test_report_has_hover_section(tmp_path):
     html = write_report(res, tmp_path / "r.html").read_text()
     assert 'id="pen"' in html and "How close to the tablet do you hold the pen?" in html
     assert "Your tablet does not report pen height." not in html
+
+
+def _five_plays(tmp_path, monkeypatch, n=5):
+    """analyze() over n copies of one play, each measured with its own made-up hover rows. Returns the result and
+    the rows each play gave."""
+    import copy
+
+    import hoveraim.analyze as an
+    from test_cli import _osu_dir
+    osu, logs = _osu_dir(tmp_path)
+    plays = an.analyze(osu, logs, tmp_path / "plays", measure=False).good_plays
+    assert plays
+    copies = [copy.copy(plays[0]) for _ in range(n)]
+    monkeypatch.setattr(an.AnalysisResult, "good_plays", property(lambda self: copies))
+    real = an._measure(plays[0])
+    rng = np.random.default_rng(3)
+    given = []
+
+    def measure(p):
+        prof = {"circle": rng.normal(size=(2 + len(given), 4))}
+        if len(given) % 2 == 0:
+            prof["stream"] = rng.normal(size=(3, 4))
+        given.append(prof)
+        return real[0], real[1], prof
+    monkeypatch.setattr(an, "_measure", measure)
+    return an.analyze(osu, logs, tmp_path / "plays"), given
+
+
+def test_hover_profiles_same_as_incremental(tmp_path, monkeypatch):
+    res, given = _five_plays(tmp_path, monkeypatch)
+    old = {}
+    for prof in given:  # the old code: stack play by play
+        for k, rows in prof.items():
+            prev = old.get(k)
+            old[k] = rows if prev is None else np.vstack([prev, rows])
+    assert len(given) == 5 and sorted(res.hover_profiles) == sorted(old)
+    for k in old:
+        assert np.array_equal(res.hover_profiles[k], old[k])
+
+
+def test_hover_profile_collection_linear(tmp_path, monkeypatch):
+    calls = []
+    real = np.vstack
+
+    def counting(tup):
+        if all(getattr(a, "ndim", 0) == 2 and a.shape[1] == 4 for a in tup):  # the made-up rows only
+            calls.append(len(tup))
+        return real(tup)
+    monkeypatch.setattr(np, "vstack", counting)
+    res, given = _five_plays(tmp_path, monkeypatch, n=50)
+    assert len(given) == 50 and set(res.hover_profiles) == {"circle", "stream"}
+    assert len(calls) == 2  # once per key, not once per play

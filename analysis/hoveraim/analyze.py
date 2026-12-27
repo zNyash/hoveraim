@@ -274,6 +274,7 @@ def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ex
             key, entry = memo.of_play[id(p)]
             memo.put(key, dict(entry, measured=got))
         measured.append(got)
+    profile_rows: dict = {}
     for pi, (p, got) in enumerate(zip(res.good_plays, measured)):
         if isinstance(got, str):
             res.skip("measure", f"{p.name}: measuring failed ({got})")
@@ -284,8 +285,8 @@ def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ex
         res.movements += movs
         shakes.append(sh)
         for k, rows in prof.items():
-            prev = res.hover_profiles.get(k)
-            res.hover_profiles[k] = rows if prev is None else np.vstack([prev, rows])
+            profile_rows.setdefault(k, []).append(rows)
+    res.hover_profiles = {k: rows[0] if len(rows) == 1 else np.vstack(rows) for k, rows in profile_rows.items()}
     res.shake = _merge_shake(shakes)
     if res.good_plays:
         am = area_from_header(res.good_plays[-1].log.header)  # only for jumps that don't know their area
