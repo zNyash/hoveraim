@@ -585,10 +585,8 @@ class SimServer:
         self.out_dir = Path(out_dir)
         self.timeout_s = timeout_s
         self.n = 0
-        # a bigger first GC generation: the filter allocates a little per report, so fewer, cheaper collections
-        env = dict(os.environ, DOTNET_GCgen0size=os.environ.get("DOTNET_GCgen0size", "0x4000000"))
         self.proc = subprocess.Popen([str(sim_path), "--serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     text=True, bufsize=1, env=env, **_sim_popen_kwargs())
+                                     text=True, bufsize=1, **_sim_popen_kwargs())
 
     def _reply(self, log_path: Path) -> str:
         import select
