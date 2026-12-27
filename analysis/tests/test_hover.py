@@ -2,21 +2,21 @@ import numpy as np
 
 from hoveraim.beatmap import Beatmap, HitObject
 from hoveraim.metrics import OFFSETS_MS, hover_profile, movements
-from hoveraim.sync import coarse_start, fine_sync
-from synth import START, make_play, osu_path
+from synth import START, osu_path
 
 HITS = np.arange(2000, 58000, 400.0)
 
 
 def _play_with_dips():
     """Pen hovers at 31 but drops to 20 within ±40 ms of every hit."""
-    log, rep = make_play()
+    from conftest import synced_copy
+    log, rep, sync = synced_copy()
     song = (log.raw["t"] - START.timestamp() - 0.137) * 1000.0
     near = np.min(np.abs(song[:, None] - HITS[None, :]), axis=1) <= 40
     log.raw["hover"] = np.where(near, 20, 31)
     pts = osu_path(HITS)
     bm = Beatmap([HitObject(t, x, y, "circle") for t, (x, y) in zip(HITS, pts)], 4.0)
-    return log, fine_sync(log, rep, coarse_start(rep)), bm
+    return log, sync, bm
 
 
 def test_hover_profile_shows_dip_at_hits():

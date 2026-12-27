@@ -142,12 +142,11 @@ def _synced_play(name="a", tablet_name=None, shift_s=0.0, pressure=0):
 
     from hoveraim.analyze import Play
     from hoveraim.beatmap import Beatmap, HitObject
-    from hoveraim.sync import coarse_start, fine_sync
-    from synth import make_play, osu_path
-    log, rep = make_play()
+    from conftest import synced_copy
+    from synth import osu_path
+    log, rep, sync = synced_copy()
     hits = np.arange(2000, 58000, 400.0)
     bm = Beatmap([HitObject(t, x, y, "circle") for t, (x, y) in zip(hits, osu_path(hits))], 4.0)
-    sync = fine_sync(log, rep, coarse_start(rep))
     log.raw["pressure"] = pressure
     if tablet_name:
         log.header = dict(log.header, TabletName=tablet_name)
@@ -572,3 +571,12 @@ def _close(a, b, path="root"):
 def test_build_matches_reference():
     got = _json.loads(_json.dumps(build(reference_result()), allow_nan=False))
     _close(_json.loads(REFERENCE.read_text()), got)
+
+
+def test_the_synced_play_fixture_is_a_copy_each_time(synced_synthetic_play):
+    from conftest import synced_master
+    log, rep, sync = synced_synthetic_play
+    master = synced_master()
+    assert log is not master[0] and sync == master[2]
+    log.raw["pressure"] = 9
+    assert not (master[0].raw["pressure"] == 9).any()
