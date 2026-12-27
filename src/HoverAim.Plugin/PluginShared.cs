@@ -16,6 +16,9 @@ internal static class PluginShared
     // Logs only while osu! runs: process names are checked every 2 s, osu!'s memory is never read.
     private static readonly OsuGate Gate = new(OsuProcess.ForThisOs());
 
+    /// <summary>What the running filter was set up with (null while it is off); the log header records this.</summary>
+    public static readonly ActiveFilterParams ActiveParams = new();
+
     private static readonly Func<DateTime, bool> GateFn = Gate.ShouldLog;
     private static readonly Action<string> Warn =
         msg => OpenTabletDriver.Plugin.Log.Write("HoverAim", msg, OpenTabletDriver.Plugin.LogLevel.Warning);
@@ -33,8 +36,7 @@ internal static class PluginShared
         try { settings = File.ReadAllText(HoverAimPaths.OtdSettingsFile); }
         catch { settings = ""; }
         var name = tablet.Properties.Name ?? "";
-        var filter = FilterParams.FromOtdSettings(settings, name);
         return new LogHeader(LogHeader.CurrentVersion, name,
-            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, filter?.ToJson());
+            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, ActiveParams.HeaderJson(settings, name));
     }
 }

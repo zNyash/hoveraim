@@ -13,7 +13,7 @@ namespace HoverAim.Plugin;
 /// It never reads the game, maps or replays, and never moves the cursor toward anything.
 /// </summary>
 [PluginName("HoverAim Filter")]
-public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceReport>
+public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceReport>, IDisposable
 {
     private static readonly FilterParams D = new();
     private AimFilter? _filter;
@@ -27,30 +27,51 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
 
     [Property("Shake smoothing"), Unit("Hz"), DefaultPropertyValue(6.0f),
      ToolTip("How heavy the cursor feels when you're barely moving. Lower is heavier and steadier but adds lag; higher is lighter and more raw. Hz is the cutoff for the smoothing: movement that wobbles faster than this many times per second gets smoothed out.")]
-    public float ShakeSmoothingHz { get; set; }
+    public float ShakeSmoothingHz { get => _shakeSmoothingHz; set { _shakeSmoothingHz = value; SettingsChanged(); } }
+    private float _shakeSmoothingHz;
 
     [Property("Speed release"), Unit("Hz per mm/s"), DefaultPropertyValue(0.2f),
      ToolTip("How fast smoothing gets out of the way as you speed up. Higher = freer fast movement; lower = heavier fast movement. Cutoff = Shake smoothing + this x pen speed (mm/s).")]
-    public float SpeedRelease { get; set; }
+    public float SpeedRelease { get => _speedRelease; set { _speedRelease = value; SettingsChanged(); } }
+    private float _speedRelease;
 
     [Property("Braking weight"), DefaultPropertyValue(0f),
      ToolTip("Extra weight while you slow down at the end of a jump, so the cursor slides past the circle less. Costs a little lag at the end of jumps. 0 = off.")]
-    public float BrakingWeight { get; set; }
+    public float BrakingWeight { get => _brakingWeight; set { _brakingWeight = value; SettingsChanged(); } }
+    private float _brakingWeight;
 
     [Property("Stream steadiness"), DefaultPropertyValue(0f),
      ToolTip("0..1. Extra sideways stability when your pen moves in a stream-like way (quick back-and-forth, or steady even-speed motion). Judged only from your own pen movement; it never reads the game. Positions along your movement are kept, so rhythm and spacing don't change. 0 = off.")]
-    public float StreamSteadiness { get; set; }
+    public float StreamSteadiness { get => _streamSteadiness; set { _streamSteadiness = value; SettingsChanged(); } }
+    private float _streamSteadiness;
 
     [BooleanProperty("Prediction", ""), DefaultPropertyValue(false),
      ToolTip("Looks a few ms ahead along your own movement, to hide the lag smoothing adds. Too much makes the cursor run past where you stop.")]
-    public bool PredictionEnabled { get; set; }
+    public bool PredictionEnabled { get => _predictionEnabled; set { _predictionEnabled = value; SettingsChanged(); } }
+    private bool _predictionEnabled;
 
     [Property("Prediction (ms)"), Unit("ms"), DefaultPropertyValue(0f), ToolTip("How far ahead Prediction looks, 0..10 ms. Used only when Prediction is on.")]
-    public float PredictionMs { get; set; }
+    public float PredictionMs { get => _predictionMs; set { _predictionMs = value; SettingsChanged(); } }
+    private float _predictionMs;
 
     [BooleanProperty("Log filtered output", ""), DefaultPropertyValue(true),
      ToolTip("Also writes what the filter sent to the cursor into the HoverAim log, so hoveraim can compare it with your raw pen. Only works while HoverAim Logger is enabled; does nothing otherwise. Leave it on.")]
     public bool LogFilteredOutput { get; set; }
+
+    // OTD sets the properties when it loads the profile, before any report: publish them so the Logger's header
+    // records what this filter really runs with. Once the filter has started its settings no longer change.
+    private void SettingsChanged()
+    {
+        if (_filter != null) return;
+        _params = null;
+        PluginShared.ActiveParams.Publish(this, Params());
+    }
+
+    public new void Dispose() // the base's isn't virtual: re-implementing IDisposable makes OTD's Dispose() call land here
+    {
+        PluginShared.ActiveParams.Clear(this);
+        base.Dispose();
+    }
 
     private FilterParams Params()
     {
@@ -77,7 +98,11 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             OnEmit();
             return;
         }
-        _filter ??= new AimFilter(Params());
+        if (_filter == null)
+        {
+            PluginShared.ActiveParams.Publish(this, Params());
+            _filter = new AimFilter(Params());
+        }
         var (ux, uy) = UnitsPerMm();
         _filter.Push(Now(), new Vector2(report.Position.X / ux, report.Position.Y / uy));
     }

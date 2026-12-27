@@ -10,6 +10,8 @@ All numbers little-endian.
 | 10 | N bytes UTF-8 | header JSON (PascalCase keys): `Version, TabletName, DigitizerWidthMm, DigitizerHeightMm, DigitizerMaxX, DigitizerMaxY, StartUtcTicks, OtdSettingsJson, FilterParamsJson` |
 | 10+N | 20-byte records | until end of file; a partial last record is ignored |
 
+`FilterParamsJson` is the filter's live settings when the filter is on; otherwise it is read from OTD's settings (`null` if the filter is off there too).
+
 Record (20 bytes):
 
 | Offset | Type | Field |
