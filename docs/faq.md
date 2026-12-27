@@ -77,6 +77,13 @@ Just run the install line again (or `sh ~/.local/share/hoveraim/hoveraim-setup.s
 choose: just the hoveraim tool, just the plugin, or both. It asks before deleting your logs, tunes and settings, so
 nothing goes away by accident. More on that in [uninstalling](install.md#uninstalling).
 
+### How do I turn off update checks?
+
+Put `"auto_update": false` in `settings.json` in your HoverAim folder (`%LOCALAPPDATA%\HoverAim` on Windows,
+`~/.local/share/hoveraim` on Linux), or set `HOVERAIM_NO_UPDATE_CHECK=1`. The tool won't ask about new versions
+anymore, and you can just run the install line again whenever you want to update. More in
+[updates](tool.md#updates).
+
 ### Windows says "Windows protected your PC"
 
 That's SmartScreen, because the program isn't signed. Click "More info", then "Run anyway".

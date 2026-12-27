@@ -18,6 +18,32 @@ and pick `2  Add the hoveraim tool` (or answer `y` the first time you install). 
 tunes and settings. Once you have the tool, every update keeps it and updates it together with the plugin. If you
 want to do all this without the questions, the options are in [install.md](install.md#skipping-the-questions-options).
 
+## Updates
+
+The tool checks for a new HoverAim release by itself, once a day at most, the first time you run a command or open
+the menu. If there's a new one, it tells you before the command runs:
+
+```
+HoverAim 0.2.3 is out (you have 0.2.2): https://github.com/zNyash/hoveraim/releases/tag/v0.2.3
+Update now? [Y/n]
+```
+
+Enter means yes. It basically runs the installer copy it kept in your HoverAim folder with `--update`, so the
+plugin and the tool both get updated, the same way running the install line again would. Then it says
+`Updated to 0.2.3. Run that again.` and you just run your command again. On Windows the update opens in a new
+window and the tool closes right away, because Windows can't replace the tool while it's running. Answer `n` and
+your command just runs like normal. It asks again the next day.
+
+It never asks while osu! is running or while `hoveraim record` runs, since an update restarts OTD. It also doesn't
+ask when there's no terminal to answer in (scripts), and if you're offline it just says nothing and carries on.
+`hoveraim doctor` always checks, and shows if you're on the newest version.
+
+If you only have the plugin and not the tool, nothing checks for you. Just run the install line again from time
+to time.
+
+To turn the check off, put `"auto_update": false` in `settings.json` in your HoverAim folder, or set
+`HOVERAIM_NO_UPDATE_CHECK=1` in your environment.
+
 ## How you use it, basically
 
 1. **Record while you play.** Keep HoverAim Logger on in OTD, and run `hoveraim record` in a terminal while you
@@ -255,7 +281,7 @@ Checks your setup and tells you what to fix. Run it after installing, and any ti
 
 It checks: OTD's settings file, that the plugin is installed, that HoverAim Logger and HoverAim Filter are on, your
 osu! folder and the resolution osu! runs at, that the simulator tune uses can start, your logs and how much space
-they take, and tosu.
+they take, tosu, and if there's a newer HoverAim out.
 
 Example:
 

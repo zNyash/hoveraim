@@ -66,3 +66,10 @@ def test_faq_points_at_the_installer_for_uninstalling():
     for s in ("uninstall.sh", "uninstall.bat", "HoverAim.Core.dll"):
         assert s not in t, s
     assert "Uninstall" in t
+
+
+def test_docs_explain_update_checks_and_how_to_turn_them_off():
+    tool = (ROOT / "docs" / "tool.md").read_text(encoding="utf-8")
+    faq = (ROOT / "docs" / "faq.md").read_text(encoding="utf-8")
+    assert "## Updates" in tool and "auto_update" in tool and "HOVERAIM_NO_UPDATE_CHECK" in tool
+    assert "### How do I turn off update checks?" in faq and "update checks" in faq
