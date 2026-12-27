@@ -474,11 +474,11 @@ def _play_entries(plays) -> list[dict]:
 def _tune(args) -> int:
     import subprocess
 
-    from .fit import DEFAULT_SIM, DOTNET_HINT, fit_presets, make_evaluator, sim_defaults, sim_start_error
+    from .fit import DOTNET_HINT, default_sim, fit_presets, make_evaluator, sim_defaults, sim_start_error
     from .progress_line import Progress, format_timings
     from .report import presets_section, write_report
 
-    sim = args.sim or DEFAULT_SIM
+    sim = args.sim or default_sim()
     if not sim.exists():
         print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release (or set HOVERAIM_SIM)")
         return 1
