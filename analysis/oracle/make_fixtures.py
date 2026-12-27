@@ -130,14 +130,14 @@ def osr_filetime_case(path: Path, args: dict) -> dict:
     return out
 
 
-def osr_bytes(frames: str, *, player: str = "NYASH", counts: tuple[int, int, int, int] = (100, 0, 0, 0),
+def osr_bytes(frames: str, *, md5: str | None = "a" * 32, player: str = "NYASH", counts: tuple[int, int, int, int] = (100, 0, 0, 0),
               max_combo: int = 100, mods: int = 0, end_utc: datetime, data: bytes | None = None) -> bytes:
     """conftest.write_osr's layout, but with the player and the compressed data under the caller's control."""
     if data is None:
         data = lzma.compress(frames.encode(), format=lzma.FORMAT_ALONE)
     c300, c100, c50, miss = counts
     b = bytearray(struct.pack("<Bi", 0, 20261118))
-    b += _str("a" * 32) + _str(player) + _str("r" * 32)
+    b += _str(md5) + _str(player) + _str("r" * 32)
     b += struct.pack("<6H", c300, c100, c50, 0, 0, miss)
     b += struct.pack("<iHBi", 1000, max_combo, 0, mods)
     b += _str("") + struct.pack("<q", to_ticks(end_utc))
@@ -155,6 +155,8 @@ def gen_osr(directory: Path) -> None:
         "no_hits": osr_bytes(**base, counts=(0, 0, 0, 0)),
         "empty_data": osr_bytes(**base, data=b""),
         "non_ascii_player": osr_bytes(**base, player="Jöhn Smïth"),
+        "long_player": osr_bytes(**base, player="p" * 200),  # a 2-byte ULEB128 length
+        "absent_md5": osr_bytes(**base, md5=None),  # string flag 0x00
         "truncated": synth_bytes[:1 + 4 + 34 + 4],  # inside the player string
     }
     for name, data in files.items():

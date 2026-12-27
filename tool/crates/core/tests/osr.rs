@@ -75,6 +75,16 @@ fn read_osr_should_match_python_on_non_ascii_player() -> TestResult {
 }
 
 #[test]
+fn read_osr_should_match_python_on_long_player() -> TestResult {
+    assert_matches_python("long_player")
+}
+
+#[test]
+fn read_osr_should_match_python_on_absent_md5() -> TestResult {
+    assert_matches_python("absent_md5")
+}
+
+#[test]
 fn read_osr_should_fail_truncated_when_cut_short() -> TestResult {
     let case = load_case("osr", "truncated")?;
     let input = case.input.ok_or("case has no input")?;
@@ -130,6 +140,9 @@ fn read_osr_should_decode_lzma_with_a_known_size_header() -> TestResult {
         unpacked_size: UnpackedSize::WriteToHeader(Some(text.len() as u64)),
     };
     lzma_rs::lzma_compress_with_options(&mut Cursor::new(&text), &mut data, &options)?;
+
+    // Bytes 5..13 of the LZMA header are the unpacked size: the real one, not the "unknown" 0xFF..FF.
+    assert_eq!(data[5..13], (text.len() as u64).to_le_bytes());
 
     let mut spliced = original[..SYNTH_DATA_LEN_AT].to_vec();
     spliced.extend((data.len() as i32).to_le_bytes());
