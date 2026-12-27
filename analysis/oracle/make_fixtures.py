@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import lzma
 import math
 import struct
 import sys
 import tempfile  # noqa: F401  (generators build inputs in a TemporaryDirectory when Python needs a folder)
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,15 +34,18 @@ from conftest import _str, frames_text, to_ticks, write_haim, write_osr, write_o
 FIXTURES = ANALYSIS.parent / "tool" / "fixtures"
 
 # module name -> writes that module's inputs and cases into FIXTURES/<module>/
-GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_haim(directory)}
+GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_haim(directory),
+                                                 "osr": lambda directory: gen_osr(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
-                                                    "haim_join": lambda p, a: join_haim_case(p, a)}
+                                                    "haim_join": lambda p, a: join_haim_case(p, a),
+                                                    "osr": lambda p, a: read_osr_case(p, a),
+                                                    "osr_filetime": lambda p, a: osr_filetime_case(p, a)}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
-# names in "expected_error"
+# names in "expected_error". The first matching entry wins, so fragments must not overlap.
 ERROR_KINDS: dict[type[BaseException] | str, str] = {
     "not a HoverAim log": "not_a_log", "truncated header": "truncated_header",
-    "unsupported log version": "unsupported_version"}
+    "unsupported log version": "unsupported_version", struct.error: "truncated"}
 
 
 def columns(records) -> dict[str, list]:
@@ -107,6 +112,60 @@ def gen_haim(directory: Path) -> None:
                oracle="analysis/hoveraim/haimlog.py:68")
 
 
+def read_osr_case(path: Path, args: dict) -> dict:
+    replay = hoveraim.osr.read_osr(path)
+    return {"mode": replay.mode, "version": replay.version, "beatmap_md5": replay.beatmap_md5,
+            "player": replay.player, "mods": replay.mods, "end_utc": replay.end_utc.isoformat(),
+            "end_unix": replay.end_utc.timestamp(), "frames": replay.frames.tolist(), "counts": replay.counts,
+            "max_combo": replay.max_combo, "accuracy": replay.accuracy, "song_length_ms": replay.song_length_ms}
+
+
+def osr_filetime_case(path: Path, args: dict) -> dict:
+    out = {}
+    for name in args["names"]:
+        try:
+            out[name] = hoveraim.osr.filetime_from_name(name).isoformat()
+        except (IndexError, ValueError):  # no "-", or the part after it is not a number
+            out[name] = "bad_file_name"
+    return out
+
+
+def osr_bytes(frames: str, *, player: str = "NYASH", counts: tuple[int, int, int, int] = (100, 0, 0, 0),
+              max_combo: int = 100, mods: int = 0, end_utc: datetime, data: bytes | None = None) -> bytes:
+    """conftest.write_osr's layout, but with the player and the compressed data under the caller's control."""
+    if data is None:
+        data = lzma.compress(frames.encode(), format=lzma.FORMAT_ALONE)
+    c300, c100, c50, miss = counts
+    b = bytearray(struct.pack("<Bi", 0, 20261118))
+    b += _str("a" * 32) + _str(player) + _str("r" * 32)
+    b += struct.pack("<6H", c300, c100, c50, 0, 0, miss)
+    b += struct.pack("<iHBi", 1000, max_combo, 0, mods)
+    b += _str("") + struct.pack("<q", to_ticks(end_utc))
+    b += struct.pack("<i", len(data)) + data + struct.pack("<q", 0)
+    return bytes(b)
+
+
+def gen_osr(directory: Path) -> None:
+    play = synth.make_play(length_ms=3000)[1]
+    text = frames_text([tuple(row) for row in play.frames.tolist()])
+    base = {"frames": text, "end_utc": datetime(2026, 11, 18, 12, 30, 15, 250000, tzinfo=timezone.utc)}
+    synth_bytes = osr_bytes(**base, counts=(95, 3, 1, 1), max_combo=80, mods=24)
+    files = {
+        "synth": synth_bytes,
+        "no_hits": osr_bytes(**base, counts=(0, 0, 0, 0)),
+        "empty_data": osr_bytes(**base, data=b""),
+        "non_ascii_player": osr_bytes(**base, player="Jöhn Smïth"),
+        "truncated": synth_bytes[:1 + 4 + 34 + 4],  # inside the player string
+    }
+    for name, data in files.items():
+        (directory / f"{name}.osr").write_bytes(data)
+        write_case("osr", name, reader="osr", input=f"{name}.osr", args={}, oracle="analysis/hoveraim/osr.py:101")
+    names = ["a" * 32 + "-133000000000000000.osr", "b" * 32 + "-116444736000000000.osr",
+             "c" * 32 + "-132123456789012345.osr", "nodash.osr"]
+    write_case("osr", "filetimes", reader="osr_filetime", input=None, args={"names": names},
+               oracle="analysis/hoveraim/osr.py:121")
+
+
 def json_safe(x):
     """Make a reader result JSON-able: NaN/inf become null, tuples lists, numpy values plain."""
     if isinstance(x, dict):
@@ -129,7 +188,8 @@ def dumps(x) -> str:
 def error_kind(exc: BaseException) -> str:
     for key, kind in ERROR_KINDS.items():
         if isinstance(key, str):
-            if key in str(exc):
+            # the readers prefix their messages with "{path}: "; match the rest so a path cannot hit a fragment
+            if key in str(exc).split(": ", 1)[-1]:
                 return kind
         elif isinstance(exc, key):
             return kind

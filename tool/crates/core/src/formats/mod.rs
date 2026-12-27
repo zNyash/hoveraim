@@ -1,3 +1,5 @@
 //! Readers for the files the Python tool reads, each checked against it through the oracle fixtures.
 
+mod bytes;
 pub mod haim;
+pub mod osr;
