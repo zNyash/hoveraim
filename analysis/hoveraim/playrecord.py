@@ -14,6 +14,7 @@ import json
 import math
 import os
 import tempfile
+import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -376,7 +377,15 @@ class PlayCache:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(json.dumps(d))
-            os.replace(tmp, self._path(record.key))
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, self._path(record.key))
+                    return
+                except PermissionError:  # Windows: another run is replacing the same play right now
+                    if attempt == 4:  # its copy is just as good: drop this one
+                        os.unlink(tmp)
+                        return
+                    time.sleep(0.02 * (attempt + 1))
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)

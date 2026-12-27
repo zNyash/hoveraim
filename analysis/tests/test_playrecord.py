@@ -237,3 +237,39 @@ def test_file_checks_are_shared_while_memoised(tmp_path, monkeypatch):
         assert all(cache._fresh(d) for d in plays)
     assert len(hashed) == 1
     assert all(cache._fresh(d) for d in plays) and len(hashed) == 6  # not kept after the run
+
+
+def test_save_retries_when_windows_says_access_denied(tmp_path, monkeypatch):
+    # Windows refuses to replace a file another run is replacing at that moment: try again, don't crash
+    import hoveraim.playrecord as pr
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    srcs = play_sources(p)
+    cache = PlayCache(tmp_path / "cache")
+    real, calls = os.replace, []
+
+    def flaky(a, b):
+        calls.append(a)
+        if len(calls) < 3:
+            raise PermissionError(13, "Access is denied")
+        real(a, b)
+    monkeypatch.setattr(pr.os, "replace", flaky)
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    cache.put(rec, srcs)
+    assert len(calls) == 3
+    assert cache.get(rec.key, srcs).to_json() == rec.to_json()
+
+
+def test_save_gives_up_quietly_when_the_file_stays_locked(tmp_path, monkeypatch):
+    # another run is writing the same play: its copy is just as good, so this one is dropped
+    import hoveraim.playrecord as pr
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    cache = PlayCache(tmp_path / "cache")
+
+    def locked(a, b):
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(pr.os, "replace", locked)
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    cache.put(rec, play_sources(p))
+    assert list((tmp_path / "cache").iterdir()) == []
