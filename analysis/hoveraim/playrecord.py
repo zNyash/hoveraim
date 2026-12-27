@@ -23,6 +23,7 @@ import numpy as np
 from .analyze import Play
 from .fit import stop_errors
 from .haimlog import HaimLog
+from .numeric import finite_mean, finite_median, finite_sd, json_safe
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
@@ -88,14 +89,7 @@ class PlayRecord:
         return cls(**kw)
 
 
-def _nan_to_none(v):
-    if isinstance(v, float) and not math.isfinite(v):
-        return None
-    if isinstance(v, dict):
-        return {k: _nan_to_none(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_nan_to_none(x) for x in v]
-    return v
+_nan_to_none = json_safe
 
 
 def setting_of(header: dict) -> dict | None:
@@ -110,22 +104,7 @@ def setting_of(header: dict) -> dict | None:
         return None
 
 
-def _mean(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.mean(v)) if len(v) else NAN
-
-
-def _sd(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.std(v)) if len(v) >= 2 else NAN
-
-
-def _median(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.median(v)) if len(v) else NAN
+_mean, _sd, _median = finite_mean, finite_sd, finite_median
 
 
 def _raw_in(log: HaimLog, w0: float, w1: float):

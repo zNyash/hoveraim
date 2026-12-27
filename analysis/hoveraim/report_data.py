@@ -11,6 +11,7 @@ import numpy as np
 
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import HOVER_BUCKET, OFFSETS_MS
+from .numeric import finite_mean, finite_median, json_safe
 
 HOVER_LARGER_IS_CLOSER = True  # a larger hover value means the pen is closer to the tablet (31 = CTL-472's limit)
 HOVER_UNKNOWN = 255
@@ -33,39 +34,10 @@ def rng() -> np.random.Generator:
     return np.random.default_rng(12345)
 
 
-def _clean(obj):
-    """numpy to Python, non-finite floats to None, tuples to lists: safe for json.dumps(allow_nan=False)."""
-    if isinstance(obj, dict):
-        return {str(k): _clean(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        out = []
-        for v in obj:  # plain floats and ints are most of what there is: no call for them
-            t = type(v)
-            if t is float:
-                out.append(v if math.isfinite(v) else None)
-            elif t is int:
-                out.append(v)
-            else:
-                out.append(_clean(v))
-        return out
-    if isinstance(obj, np.ndarray):
-        if obj.dtype.kind in "iub" or (obj.dtype.kind == "f" and np.isfinite(obj).all()):
-            return obj.tolist()
-        return _clean(obj.tolist())
-    if isinstance(obj, (bool, np.bool_)):
-        return bool(obj)
-    if isinstance(obj, (int, np.integer)):
-        return int(obj)
-    if isinstance(obj, (float, np.floating)):
-        v = float(obj)
-        return v if np.isfinite(v) else None
-    return obj
+_clean = json_safe
 
 
-def _med(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.median(v)) if len(v) else float("nan")
+_med = finite_median
 
 
 def _cap(rows: np.ndarray) -> np.ndarray:
@@ -409,10 +381,7 @@ def area_label(a: dict, main: dict) -> str:
     return ", ".join(bits) + f" ({a['plays']} play{'s' if a['plays'] != 1 else ''})"
 
 
-def _mean_finite(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.mean(v)) if len(v) else float("nan")
+_mean_finite = finite_mean
 
 
 def _playfield_in_area(am, pf) -> list:

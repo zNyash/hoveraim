@@ -13,6 +13,7 @@ from .haimlog import HaimLog, join_tracks, read_haim
 from .mapping import Playfield, area_from_header, osu_resolution, playfield_guess
 from .metrics import Movement, hover_profile, ideal_area, movements, shake, shake_parts
 from .osr import Replay, filetime_from_name, read_osr
+from .numeric import finite_median
 from .osudb import load_osudb
 from .parallel import pmap
 from .paths import data_dir
@@ -473,8 +474,7 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
 
 def _merge_shake(shakes: list[dict]) -> dict:
     def med(key):
-        v = [s[key] for s in shakes if np.isfinite(s[key])]
-        return float(np.median(v)) if v else float("nan")
+        return finite_median([s[key] for s in shakes])
 
     by_hover: dict[int, list[float]] = {}
     for s in shakes:
