@@ -125,6 +125,7 @@ def test_jitter_and_wobble_match_reference():
 # ---------- fit ----------
 
 from hoveraim import fit as fit_mod  # noqa: E402
+from hoveraim import tune as tune_mod  # noqa: E402
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="Linux process behaviour (fork, nice, shell-script fakes)")
 
@@ -345,7 +346,7 @@ def test_interrupted_fit_stops_its_workers_and_simulators(tmp_path, monkeypatch)
         evaluate(dict(base, ShakeSmoothingHz=4.0))
         seen["info"] = evaluate.evaluate.worker_info()
         raise KeyboardInterrupt
-    monkeypatch.setattr(fit_mod, "_search", interrupted)
+    monkeypatch.setattr(tune_mod, "_search", interrupted)  # fit_presets looks it up in tune.py
     t0 = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         fit_mod.fit_presets(plays, dict(fit_mod.BASE_DEFAULTS), threads=2)
