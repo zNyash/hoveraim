@@ -1,0 +1,172 @@
+"""The per-play analysis cache: plays read once, the same numbers with and without it."""
+import os
+
+import hoveraim
+import hoveraim.analyze as an
+from hoveraim.analysis_cache import AnalysisCache, play_cache_key
+from test_cli import _osu_dir
+
+
+def _count(monkeypatch):
+    seen = {"sync": 0, "measure": 0, "tosu": 0}
+    real_sync, real_measure, real_tosu = an._sync_replay, an._measure, an.fine_sync_objects
+
+    def sync(job):
+        seen["sync"] += 1
+        return real_sync(job)
+
+    def measure(p):
+        seen["measure"] += 1
+        return real_measure(p)
+
+    def tosu(*a, **k):
+        seen["tosu"] += 1
+        return real_tosu(*a, **k)
+    monkeypatch.setattr(an, "_sync_replay", sync)
+    monkeypatch.setattr(an, "_measure", measure)
+    monkeypatch.setattr(an, "fine_sync_objects", tosu)
+    return seen
+
+
+def _same(a, b):
+    assert [(p.name, p.sync) for p in a.plays] == [(p.name, p.sync) for p in b.plays]
+    assert a.skipped == b.skipped and repr(a.shake) == repr(b.shake)
+    assert repr(a.ideal_area) == repr(b.ideal_area)
+    assert repr([m.__dict__ for m in a.movements]) == repr([m.__dict__ for m in b.movements])  # NaN-safe
+    assert sorted(a.hover_profiles) == sorted(b.hover_profiles)
+    for k in a.hover_profiles:
+        assert repr(a.hover_profiles[k].tolist()) == repr(b.hover_profiles[k].tolist())
+
+
+def test_second_run_reads_every_play_from_the_cache_and_gives_the_same_numbers(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path, tosu=True, tosu_end_ms=25000)
+    plain = an.analyze(osu, logs, tmp_path / "plays")
+    seen = _count(monkeypatch)
+    cache = AnalysisCache(tmp_path / "cache")
+    first = an.analyze(osu, logs, tmp_path / "plays", cache=cache)
+    assert seen["sync"] == 1 and seen["measure"] >= 1
+    measured = seen["measure"]
+    seen.update(sync=0, measure=0, tosu=0)
+    second = an.analyze(osu, logs, tmp_path / "plays", cache=AnalysisCache(tmp_path / "cache"))
+    assert seen == {"sync": 0, "measure": 0, "tosu": 0}
+    assert measured == len(plain.good_plays)
+    _same(plain, first)
+    _same(plain, second)
+
+
+def test_a_changed_log_reads_only_its_play_again(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    cache = AnalysisCache(tmp_path / "cache")
+    an.analyze(osu, logs, cache=cache)
+    seen = _count(monkeypatch)
+    log = next(logs.glob("*.haim"))
+    st = log.stat()
+    os.utime(log, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # still being written: newer mtime
+    an.analyze(osu, logs, cache=cache)
+    assert seen["sync"] == 1 and seen["measure"] == 1
+    seen.update(sync=0, measure=0)
+    an.analyze(osu, logs, cache=cache)
+    assert seen["sync"] == 0 and seen["measure"] == 0
+
+
+def test_key_changes_with_any_input():
+    class R:  # a stand-in tosu record
+        key = "tosu:x"
+    base = play_cache_key(R(), [], "m" * 32, "1.0")
+    assert play_cache_key(R(), [], "m" * 32, "1.0") == base
+    assert play_cache_key(R(), [], "n" * 32, "1.0") != base
+    assert play_cache_key(R(), [], "m" * 32, "1.1") != base
+    assert play_cache_key(R(), [], "m" * 32, "1.0", extra=(1,)) != base
+
+
+def test_a_log_growing_changes_the_key(tmp_path):
+    rp, lp = tmp_path / "a.osr", tmp_path / "a.haim"
+    rp.write_bytes(b"r")
+    lp.write_bytes(b"x")
+    k1 = play_cache_key(rp, [lp], "m", "1")
+    lp.write_bytes(b"xy")
+    assert play_cache_key(rp, [lp], "m", "1") != k1
+
+
+def test_a_new_tool_version_reads_every_play_again(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    cache = AnalysisCache(tmp_path / "cache")
+    an.analyze(osu, logs, cache=cache)
+    seen = _count(monkeypatch)
+    monkeypatch.setattr(hoveraim, "__version__", "99.0.0")
+    an.analyze(osu, logs, cache=cache)
+    assert seen["sync"] == 1 and seen["measure"] == 1
+
+
+def test_a_broken_cache_file_is_ignored_and_written_again(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    folder = tmp_path / "cache"
+    plain = an.analyze(osu, logs)
+    an.analyze(osu, logs, cache=AnalysisCache(folder))
+    files = list(folder.glob("*.pkl"))
+    assert files
+    for f in files:
+        f.write_bytes(b"not a pickle at all")
+    seen = _count(monkeypatch)
+    again = an.analyze(osu, logs, cache=AnalysisCache(folder))
+    assert seen["sync"] == 1 and seen["measure"] == 1
+    _same(plain, again)
+    seen.update(sync=0, measure=0)
+    an.analyze(osu, logs, cache=AnalysisCache(folder))
+    assert seen["sync"] == 0 and seen["measure"] == 0
+
+
+def test_a_cache_entry_for_another_key_is_not_used(tmp_path):
+    c = AnalysisCache(tmp_path)
+    c.put("a", {"x": 1})
+    assert c.get("a") == {"x": 1} and c.get("b") is None
+    p = next(tmp_path.glob("*.pkl"))
+    p.rename(c._path("b"))  # a file under the wrong name: its stored key doesn't match
+    assert c.get("b") is None
+
+
+def test_write_only_cache_reads_nothing_but_still_saves(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    an.analyze(osu, logs, cache=AnalysisCache(tmp_path / "cache"))
+    seen = _count(monkeypatch)
+    an.analyze(osu, logs, cache=AnalysisCache(tmp_path / "cache", read=False))
+    assert seen["sync"] == 1 and seen["measure"] == 1
+    seen.update(sync=0, measure=0)
+    an.analyze(osu, logs, cache=AnalysisCache(tmp_path / "cache"))
+    assert seen["sync"] == 0 and seen["measure"] == 0
+
+
+def test_sync_only_run_then_measured_run(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path)
+    cache = AnalysisCache(tmp_path / "cache")
+    an.analyze(osu, logs, cache=cache, measure=False)
+    seen = _count(monkeypatch)
+    res = an.analyze(osu, logs, cache=cache)
+    assert seen["sync"] == 0 and seen["measure"] == 1 and res.movements
+
+
+def test_tosu_plays_come_from_the_cache_too(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path, replay=False, tosu=True, extra_replays=False)
+    plain = an.analyze(osu, logs, tmp_path / "plays")
+    seen = _count(monkeypatch)
+    an.analyze(osu, logs, tmp_path / "plays", cache=AnalysisCache(tmp_path / "cache"))
+    assert seen["tosu"] == 1
+    seen.update(tosu=0, measure=0)
+    again = an.analyze(osu, logs, tmp_path / "plays", cache=AnalysisCache(tmp_path / "cache"))
+    assert seen["tosu"] == 0 and seen["measure"] == 0
+    assert [p.source for p in again.good_plays] == ["tosu"]
+    _same(plain, again)
+
+
+def test_report_command_uses_the_cache_folder(tmp_path, monkeypatch, capsys):
+    import hoveraim.cli as cli
+    osu, logs = _osu_dir(tmp_path)
+    args = ["report", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
+            "--out", str(tmp_path / "r.html"), "--threads", "1"]
+    assert cli.main(args) == 0
+    assert list((cli.DATA / "cache" / "analysis").glob("*.pkl"))
+    first = (tmp_path / "r.html").read_text()
+    seen = _count(monkeypatch)
+    assert cli.main(args) == 0
+    assert seen["sync"] == 0 and seen["measure"] == 0
+    assert (tmp_path / "r.html").read_text() == first

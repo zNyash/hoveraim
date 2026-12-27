@@ -343,7 +343,8 @@ def _progress(args) -> int:
     if args.threads.note:
         print(f"--threads {args.threads.note}.")
     st: dict = {}
-    records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st, threads=args.threads)
+    records = collect(args.osu, args.logs, args.plays, PlayCache(args.cache), stats=st, threads=args.threads,
+                      analysis_cache=_analysis_cache(args))
     if "res" in st:
         _mark_unused(args.logs, st["res"])
     out = write_progress(records, args.out)
@@ -369,11 +370,17 @@ def _latest_presets_section(fits_dir: Path | None) -> str:
                            {n: ns for n, (_, _, ns, _) in latest.items()})
 
 
+def _analysis_cache(args):
+    """The per-play cache in DATA/cache/analysis; with --fresh nothing is read from it, but it is still filled."""
+    from .analysis_cache import AnalysisCache
+    return AnalysisCache(DATA / "cache" / "analysis", read=not getattr(args, "fresh", False))
+
+
 def _report(args) -> int:
     from .report import write_report
     if args.threads.note:
         print(f"--threads {args.threads.note}.")
-    res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
+    res = analyze(args.osu, args.logs, args.plays, threads=args.threads, cache=_analysis_cache(args))
     _mark_unused(args.logs, res)
     out = write_report(res, args.out, _latest_presets_section(args.fits_dir))
     if not res.good_plays:
@@ -463,7 +470,7 @@ def _tune(args) -> int:
     print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
     progress = Progress()
     progress.phase("analyze")
-    res = analyze(args.osu, args.logs, args.plays, threads=args.threads)
+    res = analyze(args.osu, args.logs, args.plays, threads=args.threads, cache=_analysis_cache(args))
     _mark_unused(args.logs, res)
     if not res.good_plays:
         progress.finish()

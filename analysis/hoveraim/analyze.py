@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .analysis_cache import AnalysisCache, play_cache_key
 from .beatmap import Beatmap, apply_mods, parse_osu
 from .haimlog import HaimLog, join_tracks, read_haim
 from .mapping import Playfield, area_from_header, osu_resolution, playfield_guess
@@ -99,14 +100,46 @@ def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLo
 DEFAULT_PLAYS = data_dir() / "plays"
 
 
+class _Memo:
+    """The analysis cache as analyze uses it: one entry per play, {"sync": PlaySync | error text} and, once the
+    play is measured, "measured": (movements, shake, hover profile) | error text. No cache: every call is a miss."""
+
+    def __init__(self, cache: AnalysisCache | None):
+        import hoveraim  # read now, not at import: the version is part of every key
+        self.cache, self.version = cache, hoveraim.__version__
+        self.of_play: dict[int, tuple[str, dict]] = {}  # id(Play) -> (key, entry)
+
+    def key(self, source, log: HaimLog, md5: str, extra) -> str | None:
+        if self.cache is None:
+            return None
+        return play_cache_key(source, log.paths, md5, self.version, extra)
+
+    def get(self, key: str | None) -> dict | None:
+        if key is None:
+            return None
+        got = self.cache.get(key)
+        return got if isinstance(got, dict) and "sync" in got else None
+
+    def put(self, key: str | None, entry: dict) -> None:
+        if key is not None:
+            self.cache.put(key, entry)
+
+    def keep(self, play: "Play", key: str | None, entry: dict) -> None:
+        if key is not None:
+            self.of_play[id(play)] = (key, entry)
+
+
 def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
-            skip=None, covered=(), measure: bool = True, threads: int = 1) -> AnalysisResult:
+            skip=None, covered=(), measure: bool = True, threads: int = 1,
+            cache: AnalysisCache | None = None) -> AnalysisResult:
     """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
     (key = TosuPlay.key); skipped plays are left out of res.plays and res.skipped. covered: extra
     (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice.
     measure=False only finds and syncs plays: movements, shake, hover profiles and ideal area stay empty.
-    threads: low-priority worker processes for syncing replays and measuring plays."""
+    threads: low-priority worker processes for syncing replays and measuring plays.
+    cache: plays read before (same files, same tool version) take their sync and measurements from it."""
     res = AnalysisResult()
+    memo = _Memo(cache)
     logs = []
     read_ok = []  # every log read, including ones too short to use
     unreadable = False
@@ -182,7 +215,17 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
         res_ = resolutions.setdefault(rep.player.lower(), osu_resolution(osu_dir, rep.player))
         guess = playfield_guess(res_, area_from_header(log.header))
         pending.append((rp, rep, log, bm, start, end, guess, scale_range(guess, res_ is not None)))
-    for (rp, rep, log, bm, start, end, *_), sync in zip(pending, pmap(_sync_replay, pending, threads)):
+    keys = [memo.key(rp, log, rep.beatmap_md5, (guess, srange))
+            for rp, rep, log, _, _, _, guess, srange in pending]
+    hits = [memo.get(k) for k in keys]
+    todo = [job for job, hit in zip(pending, hits) if hit is None]
+    fresh = iter(pmap(_sync_replay, todo, threads))
+    for job, key, hit in zip(pending, keys, hits):
+        rp, rep, log, bm, start, end, *_ = job
+        entry = hit if hit is not None else {"sync": next(fresh)}
+        if hit is None:
+            memo.put(key, entry)
+        sync = entry["sync"]
         if isinstance(sync, str):
             res.skip("sync", f"{rp.name}: sync failed ({sync})")
             res.sync_failed.append(dict(key=rp.name, sources=[rp, *log.paths], start=start, end=end,
@@ -190,20 +233,35 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
                                         log=log, beatmap=bm))
             continue
         sync.replay_path = rp
-        res.plays.append(Play(rp, rep, log, bm, sync))
+        play = Play(rp, rep, log, bm, sync)
+        memo.keep(play, key, entry)
+        res.plays.append(play)
 
     res.found.update(tosu_plays=len(tosu_plays))
-    _add_tosu_plays(res, tosu_plays, tracks, db, skip, covered, osu_resolution(osu_dir))
+    _add_tosu_plays(res, tosu_plays, tracks, db, skip, covered, osu_resolution(osu_dir), memo)
     if not measure:
         return res
 
     shakes = []
+    known = {id(p): memo.of_play[id(p)][1]["measured"] for p in res.good_plays
+             if "measured" in memo.of_play.get(id(p), ("", {}))[1]}
+    todo = [p for p in res.good_plays if id(p) not in known]
     _SHAKE_PARTS.clear()  # made here, before the workers start, so plays on one log share them
-    for p in res.good_plays:
+    for p in todo:
         if id(p.log) not in _SHAKE_PARTS:
             _SHAKE_PARTS[id(p.log)] = shake_parts(p.log)
-    measured = pmap(_measure, res.good_plays, threads)
+    fresh = iter(pmap(_measure, todo, threads))
     _SHAKE_PARTS.clear()
+    measured = []
+    for p in res.good_plays:
+        if id(p) in known:
+            measured.append(known[id(p)])
+            continue
+        got = next(fresh)
+        if id(p) in memo.of_play:
+            key, entry = memo.of_play[id(p)]
+            memo.put(key, dict(entry, measured=got))
+        measured.append(got)
     for pi, (p, got) in enumerate(zip(res.good_plays, measured)):
         if isinstance(got, str):
             res.skip("measure", f"{p.name}: measuring failed ({got})")
@@ -328,9 +386,10 @@ def _measure(p: Play):
 
 
 def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict, skip=None, covered=(),
-                    resolution=None) -> None:
+                    resolution=None, memo: _Memo | None = None) -> None:
     """Plays seen by the tosu recorder that have no Data/r replay (failed, quit, retried). The playfield is the
     one fitted on the replays that synced; without any, it is fitted here from where the pen was at hit times."""
+    memo = memo if memo is not None else _Memo(None)
     good = res.good_plays
     known = None
     if good:
@@ -357,6 +416,7 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
         if path is None or not path.is_file():
             res.skip("no_beatmap", f"{label}: beatmap {tp.md5} not found")
             continue
+        key, entry = None, None
         try:
             bm = apply_mods(parse_osu(path), tp.mods)
             if known is not None:
@@ -364,8 +424,18 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
             else:
                 pf = playfield_guess(resolution, area_from_header(log.header))
                 srange = scale_range(pf, resolution is not None)
-            sync = fine_sync_objects(log, bm, tosu_sync(tp.start_wall, tp.speed, tp.drift, pf),
-                                     (tp.song_start_ms, tp.song_end_ms), srange)
+            key = memo.key(tp, log, tp.md5, (pf, srange))
+            entry = memo.get(key)
+            if entry is None:
+                try:
+                    entry = {"sync": fine_sync_objects(log, bm, tosu_sync(tp.start_wall, tp.speed, tp.drift, pf),
+                                                       (tp.song_start_ms, tp.song_end_ms), srange)}
+                except Exception as e:  # noqa: BLE001
+                    entry = {"sync": str(e)}
+                memo.put(key, entry)
+            sync = entry["sync"]
+            if isinstance(sync, str):
+                raise ValueError(sync)
         except Exception as e:  # noqa: BLE001
             res.skip("sync", f"{label}: could not be synced ({e})")
             res.sync_failed.append(dict(key=tp.key, sources=[tp.source, *log.paths], start=start, end=end,
@@ -375,8 +445,9 @@ def _add_tosu_plays(res: AnalysisResult, plays, tracks: list[HaimLog], db: dict,
         sync.replay_path = tp.source
         # only the notes actually played: after a fail/quit the pen is in menus or another map
         bm = replace(bm, objects=[o for o in bm.objects if tp.song_start_ms <= o.time_ms <= tp.song_end_ms])
-        res.plays.append(Play(None, None, log, bm, sync, (tp.song_start_ms, tp.song_end_ms), "tosu", tp.failed, label,
-                              tp))
+        play = Play(None, None, log, bm, sync, (tp.song_start_ms, tp.song_end_ms), "tosu", tp.failed, label, tp)
+        memo.keep(play, key, entry)
+        res.plays.append(play)
 
 
 def _merge_shake(shakes: list[dict]) -> dict:

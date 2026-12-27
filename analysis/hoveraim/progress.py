@@ -56,7 +56,7 @@ def _measure_or_error(p) -> PlayRecord | str:
 
 
 def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCache,
-            stats: dict | None = None, threads: int = 1) -> list[PlayRecord]:
+            stats: dict | None = None, threads: int = 1, analysis_cache=None) -> list[PlayRecord]:
     """Every play found on disk, measured once: cached plays are not read or synced again. Plays in the cache
     whose files are gone (logs trimmed by the plugin or `hoveraim clean`) are kept as they were measured.
     threads: low-priority worker processes for syncing and measuring the new plays."""
@@ -74,7 +74,7 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
                if r.source == "replay" and np.isfinite(r.end_utc)]
     old = Path(logs_dir) / "old"
     res = analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=[old] if old.is_dir() else [], skip=skip,
-                  covered=covered, measure=False, threads=threads)
+                  covered=covered, measure=False, threads=threads, cache=analysis_cache)
     cached = sum(1 for r in found.values() if r.ok)
     new = 0
     errors = []

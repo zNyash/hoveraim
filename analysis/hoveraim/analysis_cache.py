@@ -1,0 +1,77 @@
+"""What reading one play gave (its sync and its measurements), kept so the next report or tune skips that work.
+
+One pickle file per play in <data_dir>/cache/analysis/. The key holds everything the result depends on: the tool
+version, the replay file (path, size, mtime) or the tosu record, every pen log of the play's track (name, size,
+mtime), the beatmap md5 and the starting playfield. Any change gives a new key, so the play is read again; old
+entries are just never asked for. A file that can't be read is ignored (and written again). Deleting the folder
+is always safe.
+"""
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import pickle
+from pathlib import Path
+
+
+def _stamp(p) -> list:
+    p = Path(p)
+    try:
+        st = p.stat()
+        return [st.st_size, st.st_mtime_ns]
+    except OSError:
+        return [None, None]
+
+
+def _record(r) -> str:
+    """A tosu record as text: every field (how far the play got, its timing, mods, results)."""
+    if dataclasses.is_dataclass(r):
+        return repr(sorted((f.name, repr(getattr(r, f.name))) for f in dataclasses.fields(r)))
+    return repr(getattr(r, "key", r))
+
+
+def play_cache_key(replay_or_record, log_paths, beatmap_md5: str, version: str, extra=()) -> str:
+    """replay_or_record: the replay file's path, or the TosuPlay a play came from. log_paths: the pen logs of the
+    play's track (their names, sizes and mtimes count, not the folder: logs move into logs/old/). extra: anything
+    else the result depends on (the starting playfield)."""
+    if isinstance(replay_or_record, (str, Path)):
+        src = ["replay", str(replay_or_record), *_stamp(replay_or_record)]
+    else:
+        src = ["tosu", _record(replay_or_record)]
+    logs = sorted([Path(lp).name, *_stamp(lp)] for lp in log_paths)
+    text = repr([version, src, logs, beatmap_md5, repr(extra)])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+class AnalysisCache:
+    """get/put by key. read=False (--fresh) never reads an entry but still writes, so the next run can use it."""
+
+    def __init__(self, folder: Path, read: bool = True):
+        self.folder = Path(folder)
+        self.read = read
+
+    def _path(self, key: str) -> Path:
+        return self.folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".pkl")
+
+    def get(self, key: str):
+        if not self.read:
+            return None
+        try:
+            with open(self._path(key), "rb") as f:
+                d = pickle.load(f)
+        except Exception:  # noqa: BLE001  missing, cut short, from an older layout: read the play again
+            return None
+        if not isinstance(d, dict) or d.get("key") != key:
+            return None
+        return d.get("value")
+
+    def put(self, key: str, value) -> None:
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path = self._path(key)
+            tmp = path.with_suffix(f".{id(value)}.tmp")
+            with open(tmp, "wb") as f:
+                pickle.dump({"key": key, "value": value}, f, protocol=pickle.HIGHEST_PROTOCOL)
+            tmp.replace(path)
+        except OSError:
+            pass  # a full disk or a read-only folder only costs speed
