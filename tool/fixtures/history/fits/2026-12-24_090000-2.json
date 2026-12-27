@@ -1,0 +1,71 @@
+{
+  "when": "2026-12-24T09:00:00",
+  "version": "0.2.5",
+  "plays": [
+    {
+      "key": "a.osr",
+      "logs": [
+        "1.haim",
+        "2.haim"
+      ]
+    },
+    {
+      "key": "tosu:J\u00f6hn Sm\u00efth@1",
+      "logs": []
+    }
+  ],
+  "presets": {
+    "responsive": {
+      "params": {
+        "ShakeSmoothingHz": 4.5,
+        "SpeedRelease": 1e-05,
+        "BrakingWeight": 0.0001,
+        "StreamSteadiness": 1.2345678901234568e+17,
+        "PredictionMs": 1e+21,
+        "Offset": -0.0,
+        "Tiny": 5e-324,
+        "Edge": 1e+16,
+        "Below": 9999999999999998.0,
+        "Count": 3,
+        "Big": 12345678901234567890,
+        "Name": "J\u00f6hn \"S\"\u007f\t"
+      },
+      "metrics": {
+        "lag_fast_ms": 1.25,
+        "stop_error_osupx": null,
+        "plays": 2.0
+      },
+      "notes": [
+        "braking is off: too few stops",
+        "J\u00f6hn's note"
+      ]
+    },
+    "balanced": {
+      "params": {
+        "ShakeSmoothingHz": 7.0,
+        "Empty": {},
+        "List": [],
+        "Nested": [
+          1,
+          [
+            2.5
+          ],
+          {
+            "a": null
+          }
+        ]
+      },
+      "metrics": {},
+      "notes": []
+    },
+    "stable": {
+      "params": {
+        "ShakeSmoothingHz": 10.0
+      },
+      "metrics": {
+        "lag_fast_ms": 3.0
+      },
+      "notes": []
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "when": "2026-12-20T08:15:30",
+  "version": "0.1.0",
+  "plays": [
+    "old.osr",
+    "tosu:y@2"
+  ],
+  "presets": {
+    "balanced": {
+      "params": {
+        "ShakeSmoothingHz": 6.0
+      },
+      "metrics": {
+        "lag_fast_ms": 12
+      }
+    }
+  },
+  "habit_curve": [
+    1,
+    2,
+    3
+  ]
+}

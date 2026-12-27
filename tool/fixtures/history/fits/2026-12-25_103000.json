@@ -1,0 +1,22 @@
+{
+  "when": "2026-12-25T10:30:00",
+  "version": "0.2.5",
+  "plays": [
+    {
+      "key": "tosu:x@1",
+      "logs": []
+    }
+  ],
+  "presets": {
+    "responsive": null,
+    "balanced": {
+      "params": {
+        "ShakeSmoothingHz": 8.5
+      },
+      "metrics": {
+        "lag_fast_ms": 2.0
+      },
+      "notes": []
+    }
+  }
+}

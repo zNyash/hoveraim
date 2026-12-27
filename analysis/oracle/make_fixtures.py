@@ -22,6 +22,7 @@ import tempfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ANALYSIS = HERE.parent
@@ -30,6 +31,7 @@ sys.path.insert(0, str(ANALYSIS / "tests"))
 
 import hoveraim  # noqa: E402
 import hoveraim.beatmap  # noqa: E402
+import hoveraim.history  # noqa: E402
 import hoveraim.logclean  # noqa: E402
 import hoveraim.osudb  # noqa: E402
 import hoveraim.paths  # noqa: E402
@@ -46,7 +48,8 @@ GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_h
                                                  "beatmap": lambda directory: gen_beatmap(directory),
                                                  "play_rows": lambda directory: gen_play_rows(directory),
                                                  "tool_settings": lambda directory: gen_tool_settings(directory),
-                                                 "install_state": lambda directory: gen_install_state(directory)}
+                                                 "install_state": lambda directory: gen_install_state(directory),
+                                                 "history": lambda directory: gen_history(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
@@ -59,6 +62,8 @@ READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_
                                                     "play_rows_line": lambda p, a: play_rows_line_case(p, a),
                                                     "tool_settings": lambda p, a: tool_settings_case(p, a),
                                                     "tool_settings_update": lambda p, a: tool_settings_update_case(p, a),
+                                                    "history_load": lambda p, a: history_load_case(p, a),
+                                                    "history_save": lambda p, a: history_save_case(p, a),
                                                     "literal": lambda p, a: a["value"]}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
@@ -453,6 +458,88 @@ def gen_install_state(directory: Path) -> None:
         (directory / f"{name}.in").write_text(text, encoding="utf-8", newline="")
         write_case("install_state", name, reader="literal", input=f"{name}.in",
                    args={"value": {**state, "plugins": plugins}}, oracle=oracle)
+
+
+def fit_summary(fit: dict) -> dict:
+    """One loaded fit as the Rust side holds it: plays, presets and notes normalised by history.py's own helpers."""
+    notes = hoveraim.history.preset_notes(fit)
+    presets = {name: None if params is None else {"params": params, "metrics": metrics, "notes": notes[name]}
+               for name, (params, metrics) in hoveraim.history.as_presets(fit).items()}
+    return {"file": Path(fit["path"]).name, "when": datetime.fromisoformat(fit["when"]).isoformat(),
+            "version": fit.get("version"), "plays": hoveraim.history.play_entries(fit), "presets": presets,
+            "input_key": fit.get("input_key"), "timings": fit.get("timings")}
+
+
+def history_load_case(directory: Path, args: dict) -> dict:
+    fits = hoveraim.history.load_fits(directory)
+    latest = hoveraim.history.latest_presets(fits)
+    return {"fits": [fit_summary(fit) for fit in fits],
+            "latest": {name: Path(fit["path"]).name for name, (_, _, _, fit) in latest.items()},
+            "labels": [hoveraim.history.when_label(fit) for fit in fits]}
+
+
+def save_fit_from(folder: Path, args: dict, report: Path | None) -> Path:
+    """history.save_fit on a case's args (a null metric goes in as NaN, as tune passes it), with a fixed version."""
+    presets, notes = {}, {}
+    for name, preset in args["presets"].items():
+        if preset is None:
+            presets[name] = (None, {})
+        else:
+            metrics = {k: math.nan if v is None else v for k, v in preset["metrics"].items()}
+            presets[name], notes[name] = (preset["params"], metrics), preset["notes"]
+    with mock.patch.object(hoveraim.history, "fit_version", lambda: "0.2.5"):
+        return hoveraim.history.save_fit(folder, presets, args["plays"], report, datetime.fromisoformat(args["when"]),
+                                         args.get("timings"), notes, args.get("input_key"))
+
+
+def history_save_case(report: Path, args: dict) -> dict:
+    """The file save_fit writes (name, parsed, exact text) and the copy of the report next to it."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = save_fit_from(Path(folder), args, report)
+        text = path.read_bytes().decode("utf-8")
+        return {"file_name": path.name, "doc": json.loads(text), "text": text,
+                "html": path.with_suffix(".html").read_text(encoding="utf-8")}
+
+
+HISTORY_FULL = {
+    "when": "2026-12-24T09:00:00", "plays": [{"key": "a.osr", "logs": ["1.haim", "2.haim"]},
+                                            {"key": "tosu:Jöhn Smïth@1", "logs": []}],
+    "presets": {
+        "responsive": {"params": {"ShakeSmoothingHz": 4.5, "SpeedRelease": 1e-05, "BrakingWeight": 0.0001,
+                                  "StreamSteadiness": 123456789012345680.0, "PredictionMs": 1e+21, "Offset": -0.0,
+                                  "Tiny": 5e-324, "Edge": 1e+16, "Below": 9999999999999998.0, "Count": 3,
+                                  "Big": 12345678901234567890, "Name": "Jöhn \"S\"\u007f\t"},
+                       "metrics": {"lag_fast_ms": 1.25, "stop_error_osupx": None, "plays": 2.0},
+                       "notes": ["braking is off: too few stops", "Jöhn's note"]},
+        "balanced": {"params": {"ShakeSmoothingHz": 7.0, "Empty": {}, "List": [], "Nested": [1, [2.5], {"a": None}]},
+                     "metrics": {}, "notes": []},
+        "stable": {"params": {"ShakeSmoothingHz": 10.0}, "metrics": {"lag_fast_ms": 3.0}, "notes": []}},
+    "input_key": "key-1", "timings": [{"phase": "fit", "seconds": 1.5, "passes": 40}, {"phase": "plays", "seconds": 0.25}]}
+HISTORY_PARTIAL = {
+    "when": "2026-12-25T10:30:00", "plays": [{"key": "tosu:x@1", "logs": []}],
+    "presets": {"responsive": None, "balanced": {"params": {"ShakeSmoothingHz": 8.5}, "metrics": {"lag_fast_ms": 2.0},
+                                                 "notes": []}}}
+HISTORY_OLD = {"when": "2026-12-20T08:15:30", "version": "0.1.0", "plays": ["old.osr", "tosu:y@2"],
+               "presets": {"balanced": {"params": {"ShakeSmoothingHz": 6.0}, "metrics": {"lag_fast_ms": 12}}},
+               "habit_curve": [1, 2, 3]}
+
+
+def gen_history(directory: Path) -> None:
+    """Real save_fit runs make the fits; the old, broken and odd ones are written by hand."""
+    fits = directory / "fits"
+    shutil.rmtree(fits, ignore_errors=True)  # a leftover fit from an older run would go unchecked
+    report = directory / "report.html"
+    report.write_text("<html><body>Jöhn Smïth's report</body></html>\n", encoding="utf-8")
+    save_fit_from(fits, HISTORY_FULL, report)
+    save_fit_from(fits, {**HISTORY_FULL, "input_key": None, "timings": None}, None)  # the same second: "-2"
+    save_fit_from(fits, HISTORY_PARTIAL, None)
+    (fits / "old.json").write_text(json.dumps(HISTORY_OLD, indent=2), encoding="utf-8")
+    (fits / "broken.json").write_text("{not json", encoding="utf-8")
+    (fits / "no_when.json").write_text('{"presets": {}}', encoding="utf-8")
+    (fits / "presets_list.json").write_text('{"when": "2026-12-26T00:00:00", "presets": []}', encoding="utf-8")
+    write_case("history", "load", reader="history_load", input="fits", args={}, oracle="analysis/hoveraim/history.py:158")
+    write_case("history", "save", reader="history_save", input="report.html", args=HISTORY_FULL,
+               oracle="analysis/hoveraim/history.py:126")
 
 
 def json_safe(x):

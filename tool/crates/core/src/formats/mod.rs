@@ -3,6 +3,7 @@
 pub mod beatmap;
 mod bytes;
 pub mod haim;
+pub mod history;
 pub mod install_state;
 mod json_ascii;
 pub mod osr;
