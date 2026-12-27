@@ -6,7 +6,7 @@ from pathlib import Path
 from .presets import _apply_hint, _notes_text, format_presets
 
 
-def print_tune(n_plays: int, presets: dict, notes: dict, report: Path, saved_line: str,
+def print_tune(n_plays: int, presets: dict, notes: dict, report: Path, saved_line,
                timings: list | None = None) -> None:
     """What a tune prints, new or shown again: the table, the notes, where the report is, the time per phase
     (only for a tune just made), where the tune is saved, and how to apply a preset."""
@@ -18,7 +18,7 @@ def print_tune(n_plays: int, presets: dict, notes: dict, report: Path, saved_lin
     print(f"\nReport: {report}")
     if timings is not None:
         print("\nTime per phase:\n" + format_timings(timings))
-    print(saved_line)
+    print(saved_line() if callable(saved_line) else saved_line)  # a callable saves the tune only now, after the table
     print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
 
 
@@ -92,10 +92,11 @@ def tune(args) -> int:
     timings = progress.timings()
     notes = {n: notes.get(n, []) for n in presets}
     out = write_report(res, args.out, presets_section(base, presets, timings, notes))
-    saved = history.save_fit(fits_dir, presets, cli._play_entries(res.good_plays), out,
-                             datetime.now(), timings=timings, notes=notes, input_key=input_key)
-    print_tune(len(res.good_plays), presets, notes, out,
-               f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n", timings)
+    def save() -> str:
+        saved = history.save_fit(fits_dir, presets, cli._play_entries(res.good_plays), out,
+                                 datetime.now(), timings=timings, notes=notes, input_key=input_key)
+        return f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n"
+    print_tune(len(res.good_plays), presets, notes, out, save, timings)
     cli._open_report(args, out)
     return 0
 

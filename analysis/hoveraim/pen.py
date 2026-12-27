@@ -77,7 +77,8 @@ class PenTrack:
 
 def pen_of(log: HaimLog) -> PenTrack:
     """The log's pen track, built on first use and kept on the log. Rebuilt when the log's `raw` or `header` is
-    another object (a copy with new samples, a time-shifted log)."""
+    another object (a copy with new samples, a time-shifted log). Editing `log.raw` in place is not noticed:
+    replace `raw` instead."""
     kept = log.__dict__.get("_pen")
     if kept is not None and kept[0] is log.raw and kept[1] is log.header:
         return kept[2]

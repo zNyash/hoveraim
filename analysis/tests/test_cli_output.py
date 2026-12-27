@@ -169,3 +169,33 @@ def test_help_does_not_load_the_command_modules():
             "print('LOADED:' + ','.join(m for m in sys.modules if m.startswith('hoveraim.commands')))\n")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip().splitlines()[-1] == "LOADED:"
+
+
+def test_the_table_prints_before_the_tune_is_saved(tmp_path, monkeypatch, capsys):
+    import hoveraim.cli as cli
+    import hoveraim.fit as fit_mod
+    import hoveraim.history as history
+    osu, logs = _osu_dir(tmp_path)
+
+    class Ev:
+        def close(self):
+            pass
+
+        def terminate(self):
+            pass
+    monkeypatch.setattr(fit_mod, "fit_presets", lambda plays, base, **kw: _presets())
+    monkeypatch.setattr(fit_mod, "make_evaluator", lambda *a, **kw: Ev())
+    monkeypatch.setattr(history, "save_fit", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        cli.main(["tune", "--osu", str(osu), "--logs", str(logs), "--plays", str(tmp_path / "none"),
+                  "--out", str(tmp_path / "r.html"), "--fits-dir", str(tmp_path / "fits"), "--threads", "1"])
+    text = capsys.readouterr().out
+    if "not found" in text and "Tuned on" not in text:
+        pytest.skip("HoverAim.Sim not built")
+    assert "Tuned on" in text and "Time per phase" in text and "Tune saved" not in text
+
+
+def test_movement_tables_compare_by_identity():
+    from hoveraim.metrics import MovementTable
+    a, b = MovementTable.empty(), MovementTable.empty()
+    assert (a == a) is True and (a == b) is False

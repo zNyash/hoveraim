@@ -56,7 +56,7 @@ _COLUMN_NAMES = tuple(f.name for f in fields(Movement))
 _INT_COLUMNS = ("i", "play")
 
 
-@dataclass
+@dataclass(eq=False)  # identity: comparing numpy columns with == would raise
 class MovementTable:
     """Movements as columns: one numpy array per Movement field, same names. A play has hundreds of movements and a
     history hundreds of thousands: as rows they are slow to build and to load from the analysis cache."""
