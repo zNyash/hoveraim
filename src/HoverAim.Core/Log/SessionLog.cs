@@ -187,16 +187,28 @@ public sealed class SessionLog : IDisposable
 
     public static string DefaultDirectory => Path.Combine(HoverAimPaths.DataDirectory, "logs");
 
-    /// <summary>Creates the shared log on first call; later calls return the same instance.</summary>
+    /// <summary>
+    /// Creates the shared log on first call; later calls return the same instance without allocating.
+    /// directory/housekeeping are for tests; by default the logs folder and the normal retention run.
+    /// </summary>
     public static SessionLog ConfigureShared(Func<LogHeader> headerFactory, Func<DateTime, bool>? gate = null,
-        Action<string>? warn = null)
+        Action<string>? warn = null, string? directory = null, Action<string?>? housekeeping = null)
+    {
+        var existing = Volatile.Read(ref _shared);
+        if (existing != null) return existing; // every pen report after the first lands here
+        return Create(headerFactory, gate, warn, directory, housekeeping);
+    }
+
+    // Separate method: the closure below is allocated on entry to the method that holds it.
+    private static SessionLog Create(Func<LogHeader> headerFactory, Func<DateTime, bool>? gate,
+        Action<string>? warn, string? directory, Action<string?>? housekeeping)
     {
         lock (SharedLock)
         {
-            var dir = DefaultDirectory;
+            var dir = directory ?? DefaultDirectory;
             var settings = Path.Combine(HoverAimPaths.DataDirectory, "settings.json");
-            return _shared ??= new SessionLog(dir, headerFactory, gate: gate, housekeeping: active =>
-                LogRetention.Run(dir, active, LogRetention.MaxLogsFromSettingsFile(settings), warn));
+            return _shared ??= new SessionLog(dir, headerFactory, gate: gate, housekeeping: housekeeping ?? (active =>
+                LogRetention.Run(dir, active, LogRetention.MaxLogsFromSettingsFile(settings), warn)));
         }
     }
 }

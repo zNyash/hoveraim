@@ -108,6 +108,38 @@ public class SessionLogTests
     }
 }
 
+public class SharedSessionTests
+{
+    [Fact]
+    public void SharedSessionIsBuiltOnce()
+    {
+        var dir = Directory.CreateTempSubdirectory("shared").FullName;
+        try
+        {
+            var headerCalls = 0;
+            Func<LogHeader> header = () =>
+            {
+                Interlocked.Increment(ref headerCalls);
+                return new LogHeader(1, "Wacom CTL-472", 152f, 95f, 15200f, 9500f, 0, "");
+            };
+            Func<DateTime, bool> gate = _ => true;
+            Action<string> warn = _ => { };
+            Action<string?> housekeeping = _ => { };
+            var first = SessionLog.ConfigureShared(header, gate, warn, dir, housekeeping);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 999; i++)
+                if (!ReferenceEquals(first, SessionLog.ConfigureShared(header, gate, warn, dir, housekeeping))) throw new Exception("new instance");
+            var grown = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Same(first, SessionLog.Shared);
+            Assert.Equal(0, headerCalls); // built lazily, when the first file opens
+            Assert.True(grown < 1024, $"allocated {grown} bytes over 999 calls");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}
+
 public class SessionLogGateTests
 {
     private static readonly long T0 = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc).Ticks;

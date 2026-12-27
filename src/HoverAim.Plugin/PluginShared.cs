@@ -16,9 +16,15 @@ internal static class PluginShared
     // Logs only while osu! runs: process names are checked every 2 s, osu!'s memory is never read.
     private static readonly OsuGate Gate = new(OsuProcess.ForThisOs());
 
-    public static SessionLog SessionFor(TabletReference tablet) =>
-        SessionLog.ConfigureShared(() => HeaderFor(tablet), Gate.ShouldLog,
-            msg => OpenTabletDriver.Plugin.Log.Write("HoverAim", msg, OpenTabletDriver.Plugin.LogLevel.Warning));
+    private static readonly Func<DateTime, bool> GateFn = Gate.ShouldLog;
+    private static readonly Action<string> Warn =
+        msg => OpenTabletDriver.Plugin.Log.Write("HoverAim", msg, OpenTabletDriver.Plugin.LogLevel.Warning);
+
+    /// <summary>The one session for this daemon. After the first call it is a field read: no closure, no paths.</summary>
+    public static SessionLog SessionFor(TabletReference tablet) => SessionLog.Shared ?? Build(tablet);
+
+    private static SessionLog Build(TabletReference tablet) =>
+        SessionLog.ConfigureShared(() => HeaderFor(tablet), GateFn, Warn);
 
     private static LogHeader HeaderFor(TabletReference tablet)
     {
