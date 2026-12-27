@@ -183,3 +183,57 @@ def test_plays_that_failed_to_sync_with_an_older_sync_are_tried_again(tmp_path, 
     del d["sync_version"]
     f.write_text(json.dumps(d))
     assert cache.get(good.key, srcs) is not None
+
+
+def test_concurrent_saves_dont_clash(tmp_path):
+    import threading
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    srcs = play_sources(p)
+    cache = PlayCache(tmp_path / "cache")
+    errors = []
+
+    def save():
+        try:
+            for _ in range(60):
+                cache.put(rec, srcs)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    threads = [threading.Thread(target=save) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert cache.get(rec.key, srcs).to_json() == rec.to_json()
+    assert [f.name for f in (tmp_path / "cache").iterdir() if f.suffix == ".tmp"] == []
+
+
+def test_a_failed_save_leaves_no_temp_file(tmp_path, monkeypatch):
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    cache = PlayCache(tmp_path / "cache")
+    monkeypatch.setattr(pr.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disk")))
+    with pytest.raises(OSError):
+        cache.put(rec, play_sources(p))
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_file_checks_are_shared_while_memoised(tmp_path, monkeypatch):
+    log = tmp_path / "a.haim"
+    log.write_bytes(b"HAIM" + bytes(range(200)))
+    stamp = pr._stamp(log)
+    with open(log, "ab") as f:  # still being written: its measured part has to be hashed to know it is the same
+        f.write(b"more")
+    hashed = []
+    real = pr._sha1_prefix
+    monkeypatch.setattr(pr, "_sha1_prefix", lambda *a: (hashed.append(1), real(*a))[1])
+    entry = {"sources": {str(log): stamp, str(tmp_path / "b.haim"): None}}
+    plays = [dict(entry, sources={str(log): stamp}) for _ in range(5)]
+    cache = PlayCache(tmp_path / "cache")
+    assert all(cache._fresh(d) for d in plays) and len(hashed) == 5
+    hashed.clear()
+    with cache.memoised():
+        assert all(cache._fresh(d) for d in plays)
+    assert len(hashed) == 1
+    assert all(cache._fresh(d) for d in plays) and len(hashed) == 6  # not kept after the run
