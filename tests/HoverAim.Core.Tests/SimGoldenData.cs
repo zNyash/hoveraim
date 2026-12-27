@@ -1,3 +1,4 @@
+using System.Globalization;
 using HoverAim.Core.Filter;
 using HoverAim.Core.Sim;
 using HoverAim.Core.Log;
@@ -47,5 +48,16 @@ internal static class SimGoldenData
         yield return ("defaults", "{}", null, null, null);
         yield return ("streamy", """{"ShakeSmoothingHz": 4, "SpeedRelease": 0.5, "BrakingWeight": 1.5, "StreamSteadiness": 0.8, "PredictionEnabled": true, "PredictionMs": 4, "GapResetMs": 40}""", null, null, 500);
         yield return ("window", """{"StreamSteadiness": 0.5}""", StartUnix + 0.4, StartUnix + 1.9, 1000);
+    }
+
+    /// <summary>The one-line --serve request for a case: numbers in "from" as numbers, "to" as a string.</summary>
+    public static string ServeLine(string name, string logPath, string outPath)
+    {
+        var c = Cases().Single(x => x.Name == name);
+        string J(string s) => System.Text.Json.JsonSerializer.Serialize(s);
+        return $"{{\"log\": {J(logPath)}, \"params\": {c.ParamsJson}, \"out\": {J(outPath)}"
+               + (c.From is { } f ? $", \"from\": {f.ToString("R", CultureInfo.InvariantCulture)}" : "")
+               + (c.To is { } t ? $", \"to\": \"{t.ToString("R", CultureInfo.InvariantCulture)}\"" : "") // numbers may arrive as strings
+               + (c.Hz is { } h ? $", \"hz\": {h.ToString(CultureInfo.InvariantCulture)}" : "") + "}";
     }
 }

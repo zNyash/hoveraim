@@ -45,6 +45,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: tool
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: AOT prerequisites (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y clang zlib1g-dev
+      - name: Publish the simulator (Native AOT)
+        shell: bash
+        run: sh tool/scripts/publish-sim.sh
+      - name: AOT simulator matches the golden files
+        env:
+          HOVERAIM_SIM_AOT: ${{ github.workspace }}/${{ matrix.sim }}
+        run: dotnet test tests/HoverAim.Core.Tests -c Release --nologo --filter "FullyQualifiedName~SimAotGoldenTests"
       - name: cargo fmt
         working-directory: tool
         run: cargo fmt --check

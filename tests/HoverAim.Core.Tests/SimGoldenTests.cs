@@ -42,13 +42,8 @@ public class SimGoldenTests : IDisposable
     [MemberData(nameof(Names))]
     public void ServeLineGivesTheSameBytes(string name)
     {
-        var c = SimGoldenData.Cases().Single(x => x.Name == name);
         var outPath = Path.Combine(_dir, name + "-serve.bin");
-        string J(string s) => System.Text.Json.JsonSerializer.Serialize(s);
-        var line = $"{{\"log\": {J(Log())}, \"params\": {c.ParamsJson}, \"out\": {J(outPath)}"
-                   + (c.From is { } f ? $", \"from\": {f.ToString("R", CultureInfo.InvariantCulture)}" : "")
-                   + (c.To is { } t ? $", \"to\": \"{t.ToString("R", CultureInfo.InvariantCulture)}\"" : "") // numbers may arrive as strings
-                   + (c.Hz is { } h ? $", \"hz\": {h.ToString(CultureInfo.InvariantCulture)}" : "") + "}";
+        var line = SimGoldenData.ServeLine(name, Log(), outPath);
 
         SimHandler.Handle(SimRequest.FromJsonLine(line), new TrackCache());
 
