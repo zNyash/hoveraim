@@ -31,24 +31,51 @@ pub struct LastApply {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ToolSettings {
     values: Map<String, Value>,
+    /// The file exists but could not be read or parsed; `save` leaves it alone then.
+    unreadable: bool,
 }
 
 impl ToolSettings {
     /// Read the file; empty when it is missing, unreadable, not JSON or not a JSON object (a UTF-8 BOM is fine).
+    ///
+    /// Unlike Python, a file that exists but cannot be used is remembered: the getters give defaults, but
+    /// [`save`](Self::save) refuses to overwrite it, so a typo in a hand edit does not cost the user their settings.
     pub fn load(path: &Path) -> Self {
-        let Ok(bytes) = fs::read(path) else {
-            return Self::default();
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Self {
+                    unreadable: error.kind() != io::ErrorKind::NotFound,
+                    ..Self::default()
+                };
+            }
         };
         let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
         match serde_json::from_slice(json) {
-            Ok(Value::Object(values)) => Self { values },
-            _ => Self::default(),
+            Ok(Value::Object(values)) => Self {
+                values,
+                unreadable: false,
+            },
+            _ => Self {
+                unreadable: true,
+                ..Self::default()
+            },
         }
     }
 
     /// Write the file as Python does: folder created, two-space indent, ASCII only, no final newline, and a
-    /// `settings.json.tmp` renamed over the old file so a crash never leaves half a file.
+    /// `settings.json.tmp` renamed over the old file so a crash never leaves half a file. On Linux the bytes equal
+    /// Python's; Python writes CRLF line ends on Windows and this writes LF, which both readers accept.
+    ///
+    /// Fails without touching the file when [`load`](Self::load) found one it could not use.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        if self.unreadable {
+            let message = format!(
+                "{} isn't valid JSON, so I left it alone; fix or delete it and try again",
+                path.display()
+            );
+            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+        }
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder)?;
         }
@@ -67,13 +94,13 @@ impl ToolSettings {
             .filter(|folder| !folder.trim().is_empty())
     }
 
-    /// How many logs to keep: a whole number from 1 up, else [`DEFAULT_MAX_LOGS`]. A float such as `5.0` or a bool
-    /// does not count, as in the plugin.
+    /// How many logs to keep: a whole number from 1 to `i32::MAX`, else [`DEFAULT_MAX_LOGS`]. A float such as `5.0`
+    /// or a bool does not count, and neither does a larger number, as in the plugin (`TryGetInt32`).
     pub fn max_logs(&self) -> u64 {
         self.values
             .get("max_logs")
             .and_then(Value::as_u64)
-            .filter(|count| *count >= 1)
+            .filter(|count| (1..=i32::MAX as u64).contains(count))
             .unwrap_or(DEFAULT_MAX_LOGS)
     }
 

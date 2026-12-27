@@ -140,3 +140,37 @@ fn last_apply_should_be_none_when_absent_or_without_a_preset() {
     settings.set("last_apply", Some(json!({"preset": "", "when": "x", "fit": "y"})));
     assert_eq!(settings.last_apply(), None);
 }
+
+#[test]
+fn save_should_refuse_to_overwrite_a_broken_file() -> TestResult {
+    let case = load_case("tool_settings", "broken")?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    fs::copy(case.input.ok_or("case has no input")?, &path)?;
+    let before = fs::read(&path)?;
+    let mut settings = ToolSettings::load(&path);
+    settings.set("osu_dir", Some(json!("/games/osu!")));
+    assert!(settings.save(&path).is_err());
+    assert_eq!(fs::read(&path)?, before);
+    Ok(())
+}
+
+#[test]
+fn save_should_create_the_file_when_missing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("settings.json");
+    let mut settings = ToolSettings::load(&path);
+    settings.set("osu_dir", Some(json!("/games/osu!")));
+    settings.save(&path)?;
+    assert_eq!(fs::read_to_string(&path)?, "{\n  \"osu_dir\": \"/games/osu!\"\n}");
+    Ok(())
+}
+
+#[test]
+fn max_logs_should_be_the_default_above_i32_max() {
+    let mut settings = ToolSettings::default();
+    settings.set("max_logs", Some(json!(i32::MAX)));
+    assert_eq!(settings.max_logs(), i32::MAX as u64);
+    settings.set("max_logs", Some(json!(i64::from(i32::MAX) + 1)));
+    assert_eq!(settings.max_logs(), DEFAULT_MAX_LOGS);
+}
