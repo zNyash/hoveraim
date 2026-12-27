@@ -108,6 +108,76 @@ public class SessionLogTests
     }
 }
 
+[Collection("serial allocation measurements")]
+public class SessionLogWriterTests
+{
+    private static readonly long T0 = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc).Ticks;
+    private static LogHeader Header() => new(1, "Wacom CTL-472", 152f, 95f, 15200f, 9500f, 0, "");
+    private static LogRecord Rec(double s) =>
+        new(T0 + (long)(s * TimeSpan.TicksPerSecond), 1f, 2f, 0, RecordFlags.NearProximity, 255);
+
+    /// <summary>Notes the process's allocation counter at the first write and at close. (The writer may run on any
+    /// thread, so the per-thread counter would say nothing; the collection below keeps other tests from adding noise.)</summary>
+    private sealed class MeasuringStream : Stream
+    {
+        private readonly MemoryStream _inner = new();
+        public bool Keep = true; // false: count only, so the test stream's own growth isn't measured
+        public long AtFirstWrite = -1, AtClose = -1;
+        public bool Closed;
+        public byte[] Bytes() => _inner.ToArray();
+        private void Note() { if (AtFirstWrite < 0) AtFirstWrite = GC.GetTotalAllocatedBytes(false); }
+        public override void Write(ReadOnlySpan<byte> buffer) { Note(); if (Keep) _inner.Write(buffer); }
+        public override void Write(byte[] buffer, int offset, int count) { Note(); if (Keep) _inner.Write(buffer, offset, count); }
+        public override void WriteByte(byte value) { Note(); if (Keep) _inner.WriteByte(value); }
+        protected override void Dispose(bool disposing)
+        {
+            if (!Closed) { Closed = true; AtClose = GC.GetTotalAllocatedBytes(false); }
+            base.Dispose(disposing);
+        }
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _inner.Length;
+        public override long Position { get => _inner.Position; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void ClosesWithinFiveSecondsOnDispose()
+    {
+        var stream = new MeasuringStream();
+        var log = new SessionLog("/logs", Header, _ => stream);
+        for (var i = 0; i < 200; i++) log.Append(Rec(i * 0.0075));
+        var sw = Stopwatch.StartNew();
+        log.Dispose();
+        sw.Stop();
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Dispose took {sw.Elapsed.TotalSeconds:F1} s");
+        Assert.True(stream.Closed);
+        Assert.Equal(200, LogReader.Read(new MemoryStream(stream.Bytes())).Records.Count);
+    }
+
+    [Fact]
+    public void WriterAllocatesLittlePerRecord()
+    {
+        const int N = 10_000;
+        var stream = new MeasuringStream { Keep = false };
+        var log = new SessionLog("/logs", Header, _ => stream);
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < N; i++)
+        {
+            log.Append(Rec(i * 0.001));
+            while (sw.Elapsed.TotalMilliseconds < i + 1) Thread.Sleep(0); // a 1 kHz feed, like a fast tablet
+        }
+        log.Dispose();
+        Assert.True(stream.Closed);
+        var perRecord = (stream.AtClose - stream.AtFirstWrite) / (double)N;
+        Assert.True(perRecord < 64, $"the writer allocated {perRecord:F0} bytes per record");
+    }
+}
+
 public class SharedSessionTests
 {
     [Fact]
@@ -191,3 +261,6 @@ public class SessionLogGateTests
         Assert.Equal(2, files.Count);
     }
 }
+
+[CollectionDefinition("serial allocation measurements", DisableParallelization = true)]
+public class SerialAllocationMeasurements;

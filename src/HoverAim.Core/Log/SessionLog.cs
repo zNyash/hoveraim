@@ -1,9 +1,7 @@
-using System.Threading.Channels;
-
 namespace HoverAim.Core.Log;
 
 /// <summary>
-/// Non-blocking session logger. Append() only enqueues; one background task writes.
+/// Non-blocking session logger. Append() only enqueues; one dedicated background thread writes.
 /// A new file starts at the first record and whenever two consecutive records are >= 5 s apart.
 /// Any I/O failure disables logging for good; nothing is ever thrown to the caller.
 /// With a gate (osu! running), records arriving while it is shut are dropped, and the open file is closed as soon
@@ -17,8 +15,13 @@ public sealed class SessionLog : IDisposable
     private readonly string _directory;
     private readonly Func<LogHeader> _headerFactory;
     private readonly Func<string, Stream> _openFile;
-    private readonly Channel<LogRecord> _channel;
-    private readonly Task _writerTask;
+    // A fixed ring under a lock held for a few instructions. (BlockingCollection allocates a linked token source on
+    // every blocking wait, and ConcurrentQueue grows its segments without bound.)
+    private readonly LogRecord[] _ring;
+    private readonly object _qLock = new();
+    private int _qHead, _qCount;
+    private bool _qCompleted;
+    private readonly Thread _writerThread;
     private readonly Func<DateTime, bool>? _gate;
     private readonly Action<string?>? _housekeeping;
     private volatile bool _enabled = true;
@@ -37,12 +40,9 @@ public sealed class SessionLog : IDisposable
         _housekeeping = housekeeping;
         _headerFactory = headerFactory;
         _openFile = openFile ?? OpenRealFile;
-        _channel = Channel.CreateBounded<LogRecord>(new BoundedChannelOptions(capacity)
-        {
-            FullMode = BoundedChannelFullMode.Wait, // TryWrite then returns false when full (never blocks), so drops are counted
-            SingleReader = true,
-        });
-        _writerTask = Task.Run(WriteLoop);
+        _ring = new LogRecord[Math.Max(1, capacity)]; // when full, Append drops and counts instead of waiting
+        _writerThread = new Thread(WriteLoop) { IsBackground = true, Name = "HoverAim log writer" };
+        _writerThread.Start();
     }
 
     public bool Enabled => _enabled;
@@ -54,7 +54,7 @@ public sealed class SessionLog : IDisposable
         if (!_enabled) return;
         try
         {
-            if (!_channel.Writer.TryWrite(r)) Interlocked.Increment(ref _dropped);
+            if (!Enqueue(r)) Interlocked.Increment(ref _dropped);
         }
         catch
         {
@@ -62,24 +62,65 @@ public sealed class SessionLog : IDisposable
         }
     }
 
-    private async Task WriteLoop()
+    private bool Enqueue(in LogRecord r)
     {
-        var reader = _channel.Reader;
+        lock (_qLock)
+        {
+            if (_qCompleted || _qCount == _ring.Length) return false;
+            _ring[(_qHead + _qCount) % _ring.Length] = r;
+            if (_qCount++ == 0) Monitor.Pulse(_qLock); // the writer may be asleep on an empty queue
+            return true;
+        }
+    }
+
+    /// <summary>Next record, waiting up to the timeout when there is none. completed: disposed and drained.</summary>
+    private bool Dequeue(int waitMs, out LogRecord r, out bool completed)
+    {
+        lock (_qLock)
+        {
+            if (_qCount == 0 && !_qCompleted) Monitor.Wait(_qLock, waitMs);
+            if (_qCount > 0)
+            {
+                r = _ring[_qHead];
+                _qHead = (_qHead + 1) % _ring.Length;
+                _qCount--;
+                completed = false;
+                return true;
+            }
+            r = default;
+            completed = _qCompleted;
+            return false;
+        }
+    }
+
+    private void WriteLoop()
+    {
         Housekeep(null);
         try
         {
+            var wait = (int)FlushInterval.TotalMilliseconds;
             while (true)
             {
-                while (reader.TryRead(out var r))
+                var got = Dequeue(wait, out var r, out var completed);
+                if (got)
                 {
                     if (_enabled) WriteOne(r);
                 }
-                if (_writer != null && DateTime.UtcNow - _lastFlush >= FlushInterval) FlushNow();
-                if (_writer != null && !GateOpen(DateTime.UtcNow)) CloseWriter();
-
-                var wait = reader.WaitToReadAsync().AsTask();
-                var done = await Task.WhenAny(wait, Task.Delay(FlushInterval)).ConfigureAwait(false);
-                if (done == wait && !await wait.ConfigureAwait(false)) break; // channel completed
+                else if (completed)
+                {
+                    break;
+                }
+                // Idle for a whole interval, or a record just made one pass: flush once a second, close when the gate shuts.
+                var now = DateTime.UtcNow;
+                if (_writer != null && now - _lastFlush >= FlushInterval)
+                {
+                    FlushNow();
+                    if (_writer != null && !GateOpen(now)) CloseWriter();
+                }
+                else if (!got && _writer != null && !GateOpen(now))
+                {
+                    CloseWriter();
+                }
             }
         }
         catch
@@ -174,8 +215,12 @@ public sealed class SessionLog : IDisposable
 
     public void Dispose()
     {
-        _channel.Writer.TryComplete();
-        _writerTask.Wait(TimeSpan.FromSeconds(5));
+        lock (_qLock)
+        {
+            _qCompleted = true;
+            Monitor.PulseAll(_qLock);
+        }
+        _writerThread.Join(TimeSpan.FromSeconds(5));
     }
 
     // ---- shared instance (logger + filter write to the same session) ----
