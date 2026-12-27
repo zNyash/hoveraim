@@ -55,10 +55,12 @@ def play_entries(fit: dict) -> list[dict]:
 
 
 def save_fit(fits_dir: Path, presets: dict, play_keys: list, report_html: Path | None,
-             when: datetime, timings: list[dict] | None = None, notes: dict[str, list[str]] | None = None) -> Path:
+             when: datetime, timings: list[dict] | None = None, notes: dict[str, list[str]] | None = None,
+             input_key: str | None = None) -> Path:
     """Writes the fit's JSON and a copy of its report (report_html: the written report file). Returns the JSON path.
     play_keys: {"key", "logs"} per play (plain keys are accepted too). Only the presets given are saved (a tune of
-    some presets saves only those); notes: each preset's note lines (why braking or stream steadiness is off)."""
+    some presets saves only those); notes: each preset's note lines (why braking or stream steadiness is off).
+    input_key: fit.tune_input_key of this tune, so an unchanged tune can be shown again without running it."""
     notes = notes or {}
     fits_dir = Path(fits_dir)
     fits_dir.mkdir(parents=True, exist_ok=True)
@@ -74,6 +76,8 @@ def save_fit(fits_dir: Path, presets: dict, play_keys: list, report_html: Path |
                            {"params": params, "metrics": metrics, "notes": list(notes.get(name) or [])})
                     for name, (params, metrics) in presets.items()},
     }
+    if input_key is not None:
+        doc["input_key"] = input_key
     if timings is not None:
         doc["timings"] = timings  # wall-clock seconds, simulator passes and plays per fit phase
     path.write_text(json.dumps(_clean(doc), indent=2, allow_nan=False), encoding="utf-8")

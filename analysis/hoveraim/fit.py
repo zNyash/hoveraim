@@ -68,6 +68,25 @@ DOTNET_HINT = f"HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too
 SIM_ENV = "HOVERAIM_SIM"
 
 
+def tune_input_key(plays, options: dict, version: str) -> str:
+    """Everything a tune's result depends on: the tool version, each play's files (the same key the analysis
+    cache uses, without the playfield) and the options that change the result (presets chosen, --no-braking,
+    --no-stream-steadiness, the simulator file). Same key, same tune."""
+    import hashlib
+
+    from .analysis_cache import play_cache_key
+    keys = []
+    for p in plays:
+        tosu, replay = getattr(p, "tosu", None), getattr(p, "replay", None)
+        if tosu is not None:
+            src, md5 = tosu, tosu.md5
+        else:
+            src, md5 = getattr(p, "replay_path", None) or repr(p), (replay.beatmap_md5 if replay is not None else "")
+        keys.append(play_cache_key(src, getattr(getattr(p, "log", None), "paths", []), md5, version))
+    text = json.dumps([version, sorted(keys), sorted((str(k), repr(v)) for k, v in options.items())])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def sim_name(platform: str | None = None) -> str:
     return "HoverAim.Sim.exe" if (platform or sys.platform).startswith("win") else "HoverAim.Sim"
 

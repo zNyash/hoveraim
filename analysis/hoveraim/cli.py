@@ -126,6 +126,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="tune with Braking weight locked at 0 (one search per preset instead of two)")
     t.add_argument("--no-stream-steadiness", dest="no_stream", action="store_true",
                    help="tune with Stream steadiness locked at 0")
+    t.add_argument("--fresh", action="store_true",
+                   help="tune again even when nothing changed, and read every play again (skips the caches)")
     t.add_argument("--preset", action="append", choices=PRESET_NAMES, default=None, metavar="NAME",
                    help="tune only this preset: responsive, balanced or stable (repeat for more; default: all three)")
 
@@ -142,6 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
     r = cmd("report", "hoveraim report", "hoveraim report --out ~/report.html")
     plays_options(r, DEFAULT_REPORT, "the HTML report to write")
     r.add_argument("--fits-dir", type=Path, default=None, metavar="FOLDER", help=f"saved tunes, for the preset cards (default: {DATA / 'fits'})")
+    r.add_argument("--fresh", action="store_true", help="read every play again instead of using the cache")
 
     ps = cmd("presets", "hoveraim presets", "hoveraim presets --all")
     ps.add_argument("--all", action="store_true", help="one line per saved tune, oldest first")
@@ -478,6 +481,18 @@ def _tune(args) -> int:
         print(explain_no_plays(res))
         write_report(res, args.out)
         return 1
+    from . import __version__ as version
+    from . import history
+    from .fit import tune_input_key
+    fits_dir = args.fits_dir or history.DEFAULT_FITS
+    options = {"only": sorted(set(args.preset or [])), "no_braking": bool(args.no_braking),
+               "no_stream": bool(args.no_stream), "sim": [sim.name, *_file_stamp(sim)]}
+    input_key = tune_input_key(res.good_plays, options, version)
+    if not args.fresh:
+        fits = history.load_fits(fits_dir)
+        if fits and fits[-1].get("input_key") == input_key:
+            progress.finish()
+            return _show_tune_again(res, args, base, fits[-1])
     progress.phase("loading plays", plays=len(res.good_plays))
     notes: dict[str, list[str]] = {}
     # one set of simulators for every preset
@@ -508,11 +523,35 @@ def _tune(args) -> int:
     print(f"\nReport: {out}")
     print("\nTime per phase:\n" + format_timings(timings))
     from datetime import datetime
-
-    from . import history
-    saved = history.save_fit(args.fits_dir or history.DEFAULT_FITS, presets, _play_entries(res.good_plays), out,
-                             datetime.now(), timings=timings, notes=notes)
+    saved = history.save_fit(fits_dir, presets, _play_entries(res.good_plays), out,
+                             datetime.now(), timings=timings, notes=notes, input_key=input_key)
     print(f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n")
+    print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
+    return 0
+
+
+def _file_stamp(p: Path) -> list:
+    try:
+        st = Path(p).stat()
+        return [st.st_size, st.st_mtime_ns]
+    except OSError:
+        return [None, None]
+
+
+def _show_tune_again(res, args, base: dict, fit: dict) -> int:
+    """The newest saved tune had exactly these inputs: write the report with its presets and print them again."""
+    from .history import as_presets, preset_notes, when_label
+    from .report import presets_section, write_report
+    presets = as_presets(fit)
+    notes = {n: preset_notes(fit).get(n, []) for n in presets}
+    print(f"Nothing changed since your tune of {when_label(fit)}: showing it again (use --fresh for a new run).")
+    out = write_report(res, args.out, presets_section(base, presets, fit.get("timings"), notes))
+    print(f"Tuned on {len(res.good_plays)} plays:\n")
+    print(format_presets(presets))
+    if _notes_text(notes):
+        print("\n" + _notes_text(notes))
+    print(f"\nReport: {out}")
+    print(f"\nThis tune is saved in {fit['path']} (see it again any time with: hoveraim presets)\n")
     print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
     return 0
 
