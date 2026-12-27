@@ -71,6 +71,15 @@ fn run_should_report_the_sims_error_message() -> TestResult {
 }
 
 #[test]
+fn run_should_delete_the_out_file_after_a_rejected_request() -> TestResult {
+    let dir = TempDir::new()?;
+    run(&mut sim(&dir), &log(&dir, "reject.haim")).unwrap_err();
+    let left: Vec<_> = fs::read_dir(dir.path())?.collect::<Result<_, _>>()?;
+    assert!(left.is_empty(), "{left:?}");
+    Ok(())
+}
+
+#[test]
 fn run_should_keep_the_process_after_a_rejected_request() -> TestResult {
     let dir = TempDir::new()?;
     let mut sim = sim(&dir);
@@ -89,6 +98,16 @@ fn run_should_time_out_and_stop_a_hung_sim() -> TestResult {
     let error = run(&mut sim, &log(&dir, "hang.haim")).unwrap_err();
     assert!(matches!(error, SimError::TimedOut { secs: 1, .. }), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert_eq!(sim.pid(), None);
+    Ok(())
+}
+
+#[test]
+fn run_should_round_a_sub_second_timeout_up_in_the_error() -> TestResult {
+    let dir = TempDir::new()?;
+    let mut sim = SimProcess::new(fake(), dir.path(), Duration::from_millis(300));
+    let error = run(&mut sim, &log(&dir, "hang.haim")).unwrap_err();
+    assert!(matches!(error, SimError::TimedOut { secs: 1, .. }), "{error:?}");
     Ok(())
 }
 
@@ -146,5 +165,26 @@ fn defaults_should_read_the_params_the_sim_prints() -> TestResult {
         ..FilterParams::default()
     };
     assert_eq!(defaults(fake())?, expected);
+    Ok(())
+}
+
+/// Field 19 of `/proc/<pid>/stat`: the niceness. Fields count from 1, and the name in
+/// field 2 may hold spaces, so counting starts after its closing `)`.
+#[cfg(target_os = "linux")]
+fn niceness(pid: &str) -> Result<i32, Box<dyn Error>> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    let after_name = &stat[stat.rfind(')').ok_or("no ) in stat")? + 1..];
+    Ok(after_name.split_whitespace().nth(16).ok_or("short stat")?.parse()?)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_should_start_the_sim_at_niceness_10_or_the_callers_if_higher() -> TestResult {
+    let dir = TempDir::new()?;
+    let mut sim = sim(&dir);
+    run(&mut sim, &log(&dir, "ok.haim"))?;
+    // `nice` execs the sim, so this pid is the sim's.
+    let pid = sim.pid().ok_or("no sim running")?;
+    assert_eq!(niceness(&pid.to_string())?, niceness("self")?.max(10));
     Ok(())
 }

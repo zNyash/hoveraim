@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
@@ -34,8 +35,12 @@ const STDERR_LINES: usize = 20;
 /// The simulator's usage-error exit code (`Program.cs`): one built before `--serve` exits with it.
 const USAGE_EXIT: i32 = 2;
 
-/// The nice value on Unix: the simulator gets the CPU only when nothing else wants it (`paths.py`'s `LOW_NICE`).
-const NICE: &str = "10";
+/// The niceness the simulator runs at on Unix: it gets the CPU only when nothing else
+/// wants it (`paths.py`'s `LOW_NICE`). Absolute, like Python's `lower_priority`.
+const LOW_NICE: i32 = 10;
+
+/// How many of its first stderr lines a failed `--defaults` error carries.
+const DEFAULTS_STDERR_LINES: usize = 5;
 
 /// The Windows creation flag for the same (`paths.py`).
 #[cfg(windows)]
@@ -89,16 +94,25 @@ impl Simulator for SimProcess {
             Some(running) => running,
             None => Running::start(&self.exe)?,
         };
-        // On an error here the process is dead or killed; dropping `running` reaps it.
-        let reply = running.request(&line, log, self.timeout)?;
+        let reply = match running.request(&line, log, self.timeout) {
+            Ok(reply) => reply,
+            Err(error) => {
+                // The process is dead or killed; dropping `running` reaps it.
+                remove_out(&out);
+                return Err(error);
+            }
+        };
         // It answered, so it is still in step with us: keep it, even when it refused this log.
         self.running = Some(running);
         match reply {
             Reply::Ok { count } => read_samples(&out, count),
-            Reply::Error { message } => Err(SimError::Rejected {
-                log: log.to_owned(),
-                message,
-            }),
+            Reply::Error { message } => {
+                remove_out(&out);
+                Err(SimError::Rejected {
+                    log: log.to_owned(),
+                    message,
+                })
+            }
         }
     }
 }
@@ -117,7 +131,13 @@ pub fn defaults(exe: &Path) -> Result<FilterParams, SimError> {
         reason,
     };
     if !output.status.success() {
-        return Err(unreadable(format!("--defaults ended with {}", output.status)));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let head: Vec<&str> = stderr.lines().take(DEFAULTS_STDERR_LINES).collect();
+        return Err(unreadable(format!(
+            "--defaults ended with {}: {}",
+            output.status,
+            head.join("\n")
+        )));
     }
     serde_json::from_slice(&output.stdout)
         .map_err(|error| unreadable(format!("--defaults printed no settings: {error}")))
@@ -126,14 +146,19 @@ pub fn defaults(exe: &Path) -> Result<FilterParams, SimError> {
 /// Reads the out file of a run, then deletes it.
 fn read_samples(out: &Path, count: usize) -> Result<SimSamples, SimError> {
     let bytes = fs::read(out);
-    // Best effort: the file is of no use after this read, and failing to delete it
-    // must not fail a run that worked.
-    let _ = fs::remove_file(out);
+    remove_out(out);
     let bytes = bytes.map_err(|error| SimError::Output {
         path: out.to_owned(),
         reason: error.to_string(),
     })?;
     parse_samples(out, &bytes, count)
+}
+
+/// Deletes a run's out file, if the simulator wrote one.
+// Best effort: the file is of no use after the run, and failing to delete it must not
+// change the run's result.
+fn remove_out(out: &Path) {
+    let _ = fs::remove_file(out);
 }
 
 /// A started simulator and the two threads that drain its stdout and stderr.
@@ -183,7 +208,8 @@ impl Running {
                 self.kill();
                 Err(SimError::TimedOut {
                     log: log.to_owned(),
-                    secs: timeout.as_secs(),
+                    // Rounded up, so a sub-second timeout doesn't read "0 s".
+                    secs: timeout.as_secs() + u64::from(timeout.subsec_nanos() > 0),
                 })
             }
             Err(RecvTimeoutError::Disconnected) => Err(self.exited(log)),
@@ -227,18 +253,42 @@ impl Drop for Running {
     }
 }
 
-/// Starts `exe --serve` at low priority, with all three pipes. On Unix through
-/// `nice -n 10`, or directly when there is no `nice`.
+/// Starts `exe --serve` at low priority, with all three pipes.
+///
+/// On Unix through `nice -n <increment>`, which brings the simulator to niceness 10 and
+/// never lowers a higher one. When our own niceness can't be read (not Linux) the
+/// increment is 10. Directly when no increment is needed, or when there is no `nice`.
 fn spawn(exe: &Path) -> io::Result<Child> {
-    if cfg!(unix) {
+    let increment = match own_niceness() {
+        Some(current) => nice_increment(current),
+        None => Some(LOW_NICE),
+    };
+    if let (true, Some(increment)) = (cfg!(unix), increment) {
         let mut nice = Command::new("nice");
-        nice.args(["-n", NICE]).arg(exe);
+        nice.arg("-n").arg(increment.to_string()).arg(exe);
         match serve(&mut nice).spawn() {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             result => return result,
         }
     }
     serve(&mut Command::new(exe)).spawn()
+}
+
+/// How much `nice` must add to `current` to reach niceness 10; `None` when it is there already.
+fn nice_increment(current: i32) -> Option<i32> {
+    (current < LOW_NICE).then(|| LOW_NICE - current)
+}
+
+/// This process's niceness, read once; `None` where `/proc` doesn't have it.
+fn own_niceness() -> Option<i32> {
+    static NICENESS: OnceLock<Option<i32>> = OnceLock::new();
+    *NICENESS.get_or_init(|| {
+        let stat = fs::read_to_string("/proc/self/stat").ok()?;
+        // Field 19 counting from 1. Field 2, the name, may hold spaces, so count after its `)`:
+        // the next field is the 3rd.
+        let after_name = &stat[stat.rfind(')')? + 1..];
+        after_name.split_whitespace().nth(16)?.parse().ok()
+    })
 }
 
 fn serve(command: &mut Command) -> &mut Command {
@@ -306,5 +356,30 @@ fn wait_up_to(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
             Ok(None) if Instant::now() < deadline => thread::sleep(POLL),
             _ => return None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nice_increment_should_reach_10_from_a_negative_niceness() {
+        assert_eq!(nice_increment(-8), Some(18));
+    }
+
+    #[test]
+    fn nice_increment_should_add_10_from_the_default_niceness() {
+        assert_eq!(nice_increment(0), Some(10));
+    }
+
+    #[test]
+    fn nice_increment_should_be_none_at_10() {
+        assert_eq!(nice_increment(10), None);
+    }
+
+    #[test]
+    fn nice_increment_should_be_none_above_10() {
+        assert_eq!(nice_increment(15), None);
     }
 }

@@ -1,6 +1,6 @@
 //! A stand-in for `HoverAim.Sim` that the process tests start. It speaks `--serve` and
 //! `--defaults`, and picks what to do from the request's log file name:
-//! `ok.haim` writes 3 samples, `reject.haim` answers an error, `hang.haim` sleeps,
+//! `ok.haim` writes 3 samples, `reject.haim` leaves an empty out file and answers an error, `hang.haim` sleeps,
 //! `crash.haim` writes `boom` to stderr and exits 3, `usage.haim` exits 2.
 
 use std::error::Error;
@@ -36,7 +36,11 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
                 write_samples(Path::new(out))?;
                 println!("ok 3");
             }
-            Some("reject.haim") => println!("error bad request"),
+            Some("reject.haim") => {
+                // As the real sim can when it fails after opening its out file.
+                fs::write(out, b"")?;
+                println!("error bad request");
+            }
             Some("hang.haim") => thread::sleep(Duration::from_secs(60)),
             Some("crash.haim") => {
                 eprintln!("boom");
