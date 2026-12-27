@@ -2,7 +2,10 @@
 for each section. Pure Python; the page's script draws the charts from this."""
 from __future__ import annotations
 
+import math
 import warnings
+from functools import cached_property
+from operator import attrgetter
 
 import numpy as np
 
@@ -35,8 +38,19 @@ def _clean(obj):
     if isinstance(obj, dict):
         return {str(k): _clean(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [_clean(v) for v in obj]
+        out = []
+        for v in obj:  # plain floats and ints are most of what there is: no call for them
+            t = type(v)
+            if t is float:
+                out.append(v if math.isfinite(v) else None)
+            elif t is int:
+                out.append(v)
+            else:
+                out.append(_clean(v))
+        return out
     if isinstance(obj, np.ndarray):
+        if obj.dtype.kind in "iub" or (obj.dtype.kind == "f" and np.isfinite(obj).all()):
+            return obj.tolist()
         return _clean(obj.tolist())
     if isinstance(obj, (bool, np.bool_)):
         return bool(obj)
@@ -71,22 +85,76 @@ def _of(res, kind):
     return [m for m in res.movements if m.kind == kind]
 
 
-def summary(res) -> dict:
+class _Cols:
+    """The movements' fields as arrays, made once (on first use) for a whole report."""
+
+    def __init__(self, movements):
+        self.movs = movements
+
+    def _col(self, name: str) -> np.ndarray:
+        return np.fromiter(map(attrgetter(name), self.movs), float, len(self.movs))
+
+    @cached_property
+    def kind(self) -> np.ndarray:
+        return np.array(list(map(attrgetter("kind"), self.movs)), dtype=str)
+
+    def is_kind(self, *kinds) -> np.ndarray:
+        return np.isin(self.kind, kinds)
+
+    @cached_property
+    def along(self): return self._col("along")
+
+    @cached_property
+    def across(self): return self._col("across")
+
+    @cached_property
+    def distance(self): return self._col("distance_osupx")
+
+    @cached_property
+    def gap(self): return self._col("gap_ms")
+
+    @cached_property
+    def play(self): return self._col("play")
+
+    @cached_property
+    def radius(self): return self._col("radius_osupx")
+
+    @cached_property
+    def err_x(self): return self._col("err_osu_x")
+
+    @cached_property
+    def err_y(self): return self._col("err_osu_y")
+
+    @cached_property
+    def hover(self) -> np.ndarray:
+        """Pen hover per movement, NaN where the tablet doesn't report it."""
+        return _known_hover(self._col("hover"))
+
+    @cached_property
+    def landing(self) -> np.ndarray:
+        return np.hypot(self.along, self.across)  # Movement.landing_osupx, for all of them
+
+
+def _cols(res, cols=None) -> _Cols:
+    return cols if cols is not None else _Cols(res.movements)
+
+
+def summary(res, cols=None, share=None) -> dict:
     good = res.good_plays
-    jumps = _of(res, "jump")
-    streams = _of(res, "stream")
+    c = _cols(res, cols)
+    jump, stream = c.is_kind("jump"), c.is_kind("stream")
     sh = res.shake or {}
     return {
         "plays": len(good), "hours": res.hours_logged,
         "tosu": sum(p.source == "tosu" for p in good), "failed": sum(p.failed for p in good),
         "flagged": sum(not p.sync.ok for p in res.plays), "skipped": len(res.skipped),
         "movements": len(res.movements),
-        "jumps": len(jumps),
-        "jump_centre_osupx": _med([m.landing_osupx for m in jumps]),
-        "jump_along_osupx": _med([m.along for m in jumps]),
-        "pen_jump": _med(_known_hover([m.hover for m in jumps])),
-        "pen_stream": _med(_known_hover([m.hover for m in streams])),
-        "touch_share": touch_share(res),
+        "jumps": int(jump.sum()),
+        "jump_centre_osupx": _med(c.landing[jump]),
+        "jump_along_osupx": _med(c.along[jump]),
+        "pen_jump": _med(c.hover[jump]),
+        "pen_stream": _med(c.hover[stream]),
+        "touch_share": touch_share(res) if share is None else share,
         "shake_hold_mm": sh.get("hold", float("nan")), "shake_stream_mm": sh.get("stream", float("nan")),
     }
 
@@ -104,13 +172,16 @@ def _bands(x: np.ndarray, y: np.ndarray, bins: int = 10) -> list:
     return out
 
 
-def aim(res) -> dict:
-    jumps = _of(res, "jump")
-    radius = _med([m.radius_osupx for m in res.movements])
-    if not jumps:
+def aim(res, cols=None) -> dict:
+    c = _cols(res, cols)
+    jump = c.is_kind("jump")
+    radius = _med(c.radius)
+    if not jump.any():
         return {"points": [], "total": 0, "radius": radius, "bands": {"distance": [], "speed": []}}
-    rows = np.array([[m.distance_osupx, m.distance_osupx / m.gap_ms * 1000.0 if m.gap_ms > 0 else np.nan,
-                      m.along, m.play] for m in jumps], float)
+    dist, gap = c.distance[jump], c.gap[jump]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        speed = np.where(gap > 0, dist / gap * 1000.0, np.nan)
+    rows = np.column_stack([dist, speed, c.along[jump], c.play[jump]])
     rows = rows[np.isfinite(rows[:, 0]) & np.isfinite(rows[:, 2])]
     pts = _cap(rows)
     pts = np.column_stack([np.round(pts[:, 0], 1), np.round(pts[:, 1], 0), np.round(pts[:, 2], 2), pts[:, 3]])
@@ -119,13 +190,13 @@ def aim(res) -> dict:
             "bands": {"distance": _bands(rows[:, 0], rows[:, 2]), "speed": _bands(rows[fin, 1], rows[fin, 2])}}
 
 
-def circle(res) -> dict:
+def circle(res, cols=None) -> dict:
+    c = _cols(res, cols)
     out = {}
     for k in CIRCLE_KINDS:
-        rows = np.array([[m.along / m.radius_osupx, m.across / m.radius_osupx, m.err_osu_x / m.radius_osupx,
-                          m.err_osu_y / m.radius_osupx] for m in _of(res, k)
-                         if np.isfinite(m.err_osu_x) and np.isfinite(m.err_osu_y)
-                         and np.isfinite(m.radius_osupx) and m.radius_osupx > 0], float).reshape(-1, 4)
+        use = (c.kind == k) & np.isfinite(c.err_x) & np.isfinite(c.err_y) & np.isfinite(c.radius) & (c.radius > 0)
+        r = c.radius[use]
+        rows = np.column_stack([c.along[use] / r, c.across[use] / r, c.err_x[use] / r, c.err_y[use] / r])
         rows = rows[np.all(np.isfinite(rows), axis=1)]
         mean = rows.mean(axis=0) if len(rows) else np.full(4, np.nan)
         out[k] = {"points": np.round(_cap(rows), 3).tolist(), "total": len(rows),
@@ -133,10 +204,11 @@ def circle(res) -> dict:
     return out
 
 
-def sideways(res) -> dict:
+def sideways(res, cols=None) -> dict:
     from scipy.stats import gaussian_kde
-    radius = _med([m.radius_osupx for m in res.movements])
-    groups = {k: np.array([m.across for m in _of(res, k) if np.isfinite(m.across)], float) for k in CIRCLE_KINDS}
+    c = _cols(res, cols)
+    radius = _med(c.radius)
+    groups = {k: c.across[(c.kind == k) & np.isfinite(c.across)] for k in CIRCLE_KINDS}
     groups = {k: v for k, v in groups.items() if len(v) >= MIN_CURVE_NOTES}
     out: dict = {"radius": radius}
     if not groups:
@@ -156,17 +228,16 @@ def sideways(res) -> dict:
     return out
 
 
-def touch_share(res) -> float:
+def touch_share(res, windows: dict | None = None) -> float:
     """Share of raw pen samples with pressure > 0 while synced plays ran (0.0 when there are none)."""
     total = touched = 0
     for p in res.good_plays:
         raw = p.log.raw
         if not len(raw) or not p.beatmap.objects:
             continue
-        lo, hi = play_window(p)
-        inside = (raw["t"] >= lo) & (raw["t"] <= hi)
-        total += int(inside.sum())
-        touched += int((inside & (raw["pressure"] > 0)).sum())
+        inside = _in_window(p, windows)
+        total += int(inside.sum()) if isinstance(inside, np.ndarray) else len(range(*inside.indices(len(raw))))
+        touched += int(np.count_nonzero(raw["pressure"][inside] > 0))
     return touched / total if total else 0.0
 
 
@@ -177,7 +248,8 @@ def play_window(play) -> tuple[float, float]:
     return float(a), float(b)
 
 
-def pen(res) -> dict:
+def pen(res, cols=None, share=None) -> dict:
+    c = _cols(res, cols)
     kinds = {}
     for k in KINDS:
         rows = res.hover_profiles.get(k)
@@ -194,36 +266,49 @@ def pen(res) -> dict:
         # the tablet reports whole steps, so the median sits on one step for long stretches; the mean shows the
         # drift between steps and is what the chart and the answer use
         kinds[k] = {"mean": np.round(mean, 3), "median": med, "q1": q1, "q3": q3, "n": len(rows)}
-    groups: dict[int, list[float]] = {}
-    for m in res.movements:
-        h = float(_known_hover([m.hover])[0])
-        if m.kind in CIRCLE_KINDS and np.isfinite(h):
-            groups.setdefault(int(h) // HOVER_BUCKET * HOVER_BUCKET, []).append(m.landing_osupx)
+    hov = c.hover
+    use = c.is_kind(*CIRCLE_KINDS) & np.isfinite(hov)
+    bucket = hov[use].astype(np.int64) // HOVER_BUCKET * HOVER_BUCKET
+    landing = c.landing[use]
     accuracy = []
-    for lo, v in sorted(groups.items()):
+    for lo in np.unique(bucket):
+        v = landing[bucket == lo]
         if len(v) >= 10:
             q1, med, q3 = np.percentile(v, [25, 50, 75])
-            accuracy.append([lo, lo + HOVER_BUCKET - 1, med, q1, q3, len(v)])
+            accuracy.append([int(lo), int(lo) + HOVER_BUCKET - 1, med, q1, q3, len(v)])
     by_hover = (res.shake or {}).get("by_hover", {})
     shake_rows = [[int(b), v] for b, v in sorted(by_hover.items()) if int(b) < HOVER_UNKNOWN - 1]
     # the closest reading the tablet gave in any profile: its limit near the surface for anyone who gets that low
     known = [np.nanmax(r) for r in (_known_hover(v) for v in res.hover_profiles.values())
              if np.size(r) and np.isfinite(r).any()]
-    known += [float(h) for h in _known_hover([m.hover for m in res.movements]) if np.isfinite(h)]
+    seen = hov[np.isfinite(hov)]  # the extreme of these is the extreme of them all
+    if len(seen):
+        known.append(float(seen.max() if HOVER_LARGER_IS_CLOSER else seen.min()))
     limit = (max(known) if HOVER_LARGER_IS_CLOSER else min(known)) if known else None
-    has_hover = bool(kinds) or bool(accuracy) or any(
-        np.isfinite(_known_hover([m.hover])[0]) for m in res.movements)
+    has_hover = bool(kinds) or bool(accuracy) or bool(len(seen))
     return {"has_hover": bool(has_hover), "larger_is_closer": HOVER_LARGER_IS_CLOSER, "limit": limit, "offsets": OFFSETS_MS,
-            "kinds": kinds, "accuracy": accuracy, "shake": shake_rows, "touch_share": touch_share(res)}
+            "kinds": kinds, "accuracy": accuracy, "shake": shake_rows,
+            "touch_share": touch_share(res) if share is None else share}
 
 
-def _in_window(play) -> np.ndarray:
+def _in_window(play, memo: dict | None = None):
+    """Where in the play's raw log the play ran: a slice (the log is in time order, so two searches find it) or,
+    for a log that somehow isn't, a boolean mask. Either indexes raw. memo: one report's answers, by play."""
+    if memo is not None and id(play) in memo:
+        return memo[id(play)]
     lo, hi = play_window(play)
-    t = play.log.raw["t"]
-    return (t >= lo) & (t <= hi)
+    t = np.ascontiguousarray(play.log.raw["t"])  # a field of the records is strided; searching it copies each time
+    if len(t) < 2 or bool(np.all(t[1:] >= t[:-1])):
+        a, b = int(np.searchsorted(t, lo, side="left")), int(np.searchsorted(t, hi, side="right"))
+        found = slice(a, max(a, b))
+    else:
+        found = (t >= lo) & (t <= hi)
+    if memo is not None:
+        memo[id(play)] = found
+    return found
 
 
-def tablet(res) -> list:
+def tablet(res, windows: dict | None = None) -> list:
     """One entry per tablet in the history (name and digitizer size), most recently used first: where the pen was
     during plays (1 mm cells, row 0 = digitizer y 0), every play area used on it, aim by spot on the main area and
     where that area should sit."""
@@ -239,13 +324,10 @@ def tablet(res) -> list:
             continue
         key = (str(h.get("TabletName") or "Tablet"), w_mm, h_mm)
         cols, rows = max(int(round(w_mm)), 1), max(int(round(h_mm)), 1)
-        g = groups.setdefault(key, {"grid": np.zeros((rows, cols), np.int64), "areas": {}, "last": -np.inf,
+        g = groups.setdefault(key, {"grid": None, "xy": [], "areas": {}, "last": -np.inf,
                                     "plays_of": {}, "pf_of": {}})
-        raw = p.log.raw[_in_window(p)]
-        x = np.clip(raw["x"] / ux, 0, w_mm * (1 - 1e-9))
-        y = np.clip(raw["y"] / uy, 0, h_mm * (1 - 1e-9))
-        hist, _, _ = np.histogram2d(y, x, bins=[rows, cols], range=[[0, h_mm], [0, w_mm]])
-        g["grid"] += hist.astype(np.int64)
+        raw = p.log.raw[_in_window(p, windows)]
+        g["xy"].append((np.clip(raw["y"] / uy, 0, h_mm * (1 - 1e-9)), np.clip(raw["x"] / ux, 0, w_mm * (1 - 1e-9))))
         g["last"] = max(g["last"], play_window(p)[1])
         try:
             am = area_from_header(h)
@@ -256,6 +338,11 @@ def tablet(res) -> list:
         g["areas"][ak] = g["areas"].get(ak, 0) + 1
         g["plays_of"].setdefault(ak, set()).add(pi)
         g["pf_of"][ak] = _playfield_in_area(am, p.sync.pf)
+    for (_, w_mm, h_mm), g in groups.items():  # one count per tablet over all its plays (the counts add up exactly)
+        y, x = (np.concatenate(v) for v in zip(*g.pop("xy")))
+        g["grid"], _, _ = np.histogram2d(y, x, bins=[max(int(round(h_mm)), 1), max(int(round(w_mm)), 1)],
+                                         range=[[0, h_mm], [0, w_mm]])
+        g["grid"] = g["grid"].astype(np.int64)
     out = []
     ia = getattr(res, "ideal_area", None) or {}
     sized_area = None
@@ -340,27 +427,27 @@ def spot_errors(movs, area: dict) -> list[list[dict]]:
     """The playfield cut into 3 x 3 spots by where each jump's circle was (row 0 = top). Per spot: the mean reach
     error in tablet mm (+ = overshoot, - = stopped short), its spread, the jump count, and where you land on
     average (osu!px on the screen axes, for the arrow). Only jumps played on an area of this size count."""
-    cells = [[[] for _ in range(3)] for _ in range(3)]
-    for m in movs:
-        if m.kind != "jump" or not (np.isfinite(m.target_x) and np.isfinite(m.target_y) and np.isfinite(m.along_mm)):
-            continue
-        if (np.isfinite(m.area_w_mm) and abs(m.area_w_mm - area["w"]) > SAME_AREA_MM) or \
-                (np.isfinite(m.area_h_mm) and abs(m.area_h_mm - area["h"]) > SAME_AREA_MM):
-            continue
-        r = min(max(int(m.target_y / 384.0 * 3), 0), 2)
-        c = min(max(int(m.target_x / 512.0 * 3), 0), 2)
-        cells[r][c].append(m)
+    cols = _Cols(list(movs))
+    tx, ty, along = cols._col("target_x"), cols._col("target_y"), cols._col("along_mm")
+    aw, ah = cols._col("area_w_mm"), cols._col("area_h_mm")
+    err_x, err_y, play = cols.err_x, cols.err_y, cols.play
+    use = (cols.kind == "jump") & np.isfinite(tx) & np.isfinite(ty) & np.isfinite(along)
+    use &= ~(np.isfinite(aw) & (np.abs(aw - area["w"]) > SAME_AREA_MM))
+    use &= ~(np.isfinite(ah) & (np.abs(ah - area["h"]) > SAME_AREA_MM))
+    row = np.clip(np.where(use, ty / 384.0 * 3, 0.0).astype(np.int64), 0, 2)
+    col = np.clip(np.where(use, tx / 512.0 * 3, 0.0).astype(np.int64), 0, 2)
     out = []
-    for row in cells:
+    for r in range(3):
         line = []
-        for ms in row:
-            e = np.array([m.along_mm for m in ms], float)
-            land = [_mean_finite([m.err_osu_x for m in ms]), _mean_finite([m.err_osu_y for m in ms])]
+        for c in range(3):
+            pick = use & (row == r) & (col == c)
+            e = along[pick]
+            land = [_mean_finite(err_x[pick]), _mean_finite(err_y[pick])]
             per_play: dict[int, list] = {}
-            for m in ms:
-                pp = per_play.setdefault(int(m.play), [0, 0.0])
+            for pl, v in zip(play[pick].astype(np.int64).tolist(), e.tolist()):
+                pp = per_play.setdefault(pl, [0, 0.0])
                 pp[0] += 1
-                pp[1] += float(m.along_mm)
+                pp[1] += v
             line.append({"err_mm": float(e.mean()) if len(e) else float("nan"),
                          "sd_mm": float(e.std()) if len(e) else float("nan"), "n": int(len(e)), "land": land,
                          "plays": per_play})
@@ -532,10 +619,9 @@ def _area_use(grid: np.ndarray, area: dict) -> dict:
     return {"area_used": used, "hand_at": [("top", "centre", "bottom")[r], ("left", "centre", "right")[k]]}
 
 
-def playfield(res) -> dict:
+def playfield(res, windows: dict | None = None) -> dict:
     """Where the cursor (raw pen, through each play's sync) and the circles were on the 512 x 384 playfield."""
-    cursor = np.zeros((48, 64), np.int64)
-    circles = np.zeros((48, 64), np.int64)
+    seen, placed = [], []
     rng_ = [[0, 384], [0, 512]]
     for p in res.good_plays:
         if not p.beatmap.objects:
@@ -544,12 +630,15 @@ def playfield(res) -> dict:
             am = area_from_header(p.log.header)
         except (ValueError, KeyError, TypeError):
             continue
-        raw = p.log.raw[_in_window(p)]
+        raw = p.log.raw[_in_window(p, windows)]
         osu = screen_to_osu(p.sync.pf, tablet_to_screen(am, np.column_stack([raw["x"], raw["y"]])))
-        cursor += np.histogram2d(osu[:, 1], osu[:, 0], bins=[48, 64], range=rng_)[0].astype(np.int64)
-        ob = np.array([[o.x, o.y] for o in p.beatmap.objects], float)
-        circles += np.histogram2d(ob[:, 1], ob[:, 0], bins=[48, 64], range=rng_)[0].astype(np.int64)
-    return {"cursor": cursor, "circles": circles}
+        seen.append(osu)
+        placed.append(np.array([[o.x, o.y] for o in p.beatmap.objects], float))
+
+    def grid(points) -> np.ndarray:  # one count over every play's points: the same as adding up one count per play
+        xy = np.concatenate(points) if points else np.zeros((0, 2))
+        return np.histogram2d(xy[:, 1], xy[:, 0], bins=[48, 64], range=rng_)[0].astype(np.int64)
+    return {"cursor": grid(seen), "circles": grid(placed)}
 
 
 # ---- answer sentences -------------------------------------------------------------------------------------------
@@ -673,8 +762,11 @@ def answers(data: dict) -> dict[str, str]:
 
 
 def build(res) -> dict:
-    data = _clean({"summary": summary(res), "aim": aim(res), "circle": circle(res), "sideways": sideways(res),
-                   "pen": pen(res), "tablet": tablet(res), "playfield": playfield(res),
+    windows = {}  # where each play sits in its log, found once
+    cols, share = _Cols(res.movements), touch_share(res, windows)  # made once, used by several sections
+    data = _clean({"summary": summary(res, cols, share), "aim": aim(res, cols), "circle": circle(res, cols),
+                   "sideways": sideways(res, cols), "pen": pen(res, cols, share), "tablet": tablet(res, windows),
+                   "playfield": playfield(res, windows),
                    "maps": [p.name for p in res.good_plays]})
     data["answers"] = answers(data)
     return data

@@ -1,4 +1,6 @@
 import json
+import json as _json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -498,3 +500,75 @@ def test_a_bigger_suggested_size_is_kept_on_the_tablet():
     t = tablet(_with_suggestion(_res([], plays=[_synced_play()]), w=85.0, h=70.0))[0]
     sg = t["suggested"]
     assert sg["y"] + sg["h"] / 2 <= t["h_mm"] + 1e-9 and sg["y"] - sg["h"] / 2 >= -1e-9
+
+
+# ---- the chart data stays the same when it is built faster -----------------------------------------------------------
+
+REFERENCE = Path(__file__).parent / "data" / "report_data_reference.json"
+
+
+def reference_result(n_plays=6, per_play=150):
+    """A made-up result with every kind of movement, two tablets, two areas, pressure, hover profiles and shake."""
+    import copy
+    import json as _json
+    from dataclasses import replace as dc_replace
+
+    base = _synced_play("base")
+    rng = np.random.default_rng(42)
+    plays, movs = [], []
+    for i in range(n_plays):
+        log = copy.copy(base.log)
+        log.raw = base.log.raw.copy()
+        shift = 3600.0 * i
+        log.raw["t"] += shift
+        log.raw["pressure"] = rng.choice([0, 0, 4], len(log.raw))
+        header = dict(base.log.header)
+        if i >= n_plays // 2:
+            header["TabletName"] = "Other Tablet"
+        if i % 3 == 2:
+            otd = _json.loads(header["OtdSettingsJson"])
+            otd["Profiles"][0]["AbsoluteModeSettings"]["Tablet"]["X"] += 2.0
+            header["OtdSettingsJson"] = _json.dumps(otd)
+        log.header = header
+        sync = dc_replace(base.sync, start_wall=base.sync.start_wall + shift)
+        plays.append(dc_replace(base, log=log, sync=sync, label=f"p{i}"))
+        for j in range(per_play):
+            kind = ("jump", "stream", "spaced_stream", "slider", "other")[int(rng.integers(0, 5))]
+            m = Movement(j, kind, float(rng.uniform(20, 500)), float(rng.uniform(1, 30)), float(rng.uniform(1, 20)),
+                         float(rng.uniform(80, 500)), float(rng.normal(-2, 6)), float(rng.normal(0, 5)),
+                         float(rng.normal()), float(rng.normal()),
+                         hover=float(rng.choice([255, 255, 20, 24, 28, 31])), area_w_mm=85.0, area_h_mm=58.0,
+                         err_osu_x=float(rng.normal(0, 8)), err_osu_y=float(rng.normal(0, 8)),
+                         radius_osupx=float(rng.choice([30.0, 36.0])), target_x=float(rng.uniform(0, 512)),
+                         target_y=float(rng.uniform(0, 384)), along_mm=float(rng.normal(-0.5, 1.0)), play=i)
+            if j % 29 == 0:
+                m.err_osu_x = float("nan")
+            movs.append(m)
+    res = _res(movs, plays=plays)
+    res.hours_logged = 3.5
+    res.shake = {"hold": 0.21, "stream": 0.33, "by_hover": {0: 0.2, 4: 0.25, 20: 0.3, 28: 0.35, 254: 0.4}}
+    res.ideal_area = {"n": 120, "width_mm": 80.3, "height_mm": 55.2}
+    for k in ("jump", "stream", "spaced_stream", "slider"):
+        rows = rng.choice([255.0, 20.0, 24.0, 28.0, 31.0], (40, len(OFFSETS_MS)))
+        res.hover_profiles[k] = rows
+    return res
+
+
+def _close(a, b, path="root"):
+    if isinstance(a, dict):
+        assert isinstance(b, dict) and a.keys() == b.keys(), path
+        for k in a:
+            _close(a[k], b[k], f"{path}.{k}")
+    elif isinstance(a, list):
+        assert isinstance(b, list) and len(a) == len(b), path
+        for i, (x, y) in enumerate(zip(a, b)):
+            _close(x, y, f"{path}[{i}]")
+    elif isinstance(a, float) or isinstance(b, float):
+        assert a is not None and b is not None and np.isclose(a, b, rtol=1e-9, atol=1e-9), (path, a, b)
+    else:
+        assert a == b, (path, a, b)
+
+
+def test_build_matches_reference():
+    got = _json.loads(_json.dumps(build(reference_result()), allow_nan=False))
+    _close(_json.loads(REFERENCE.read_text()), got)
