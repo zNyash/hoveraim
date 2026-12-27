@@ -507,10 +507,13 @@ def _tune(args) -> int:
         return 1
     from . import history
     from .analysis_cache import code_version
-    from .fit import tune_input_key
+    import json
+
+    from .fit import sim_stamp, tune_input_key
     fits_dir = args.fits_dir or history.DEFAULT_FITS
     options = {"only": sorted(set(args.preset or [])), "no_braking": bool(args.no_braking),
-               "no_stream": bool(args.no_stream), "sim": [sim.name, *_file_stamp(sim)]}
+               "no_stream": bool(args.no_stream), "sim": sim_stamp(sim),
+               "base": json.dumps(base, sort_keys=True, default=str)}
     input_key = tune_input_key(res.good_plays, options, code_version())
     if not args.fresh:
         fits = history.load_fits(fits_dir)
@@ -553,14 +556,6 @@ def _tune(args) -> int:
     print(f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n")
     print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
     return 0
-
-
-def _file_stamp(p: Path) -> list:
-    try:
-        st = Path(p).stat()
-        return [st.st_size, st.st_mtime_ns]
-    except OSError:
-        return [None, None]
 
 
 def _show_tune_again(res, args, base: dict, fit: dict) -> int:

@@ -119,3 +119,43 @@ def test_changed_code_tunes_again(tune, monkeypatch):
     monkeypatch.setattr(ac, "_source_hash", lambda: "some other code")
     rc, out = tune()
     assert tune.calls["fit"] == 2 and "Nothing changed" not in out
+
+
+def test_tune_input_key_sees_the_sync():
+    from types import SimpleNamespace
+
+    from hoveraim.fit import tune_input_key
+    from hoveraim.mapping import Playfield
+
+    def play(pf):
+        sync = SimpleNamespace(pf=pf, offset_s=0.1, speed=1.0, drift=0.0)
+        return SimpleNamespace(tosu=None, replay=None, replay_path="a.osr", log=SimpleNamespace(paths=[]), sync=sync)
+    a = tune_input_key([play(Playfield())], {}, "1")
+    assert a == tune_input_key([play(Playfield())], {}, "1")
+    assert a != tune_input_key([play(Playfield(2.0, 384.0, 126.0))], {}, "1")  # another osu! resolution
+
+
+def test_sim_stamp_covers_every_dll_and_json_next_to_it(tmp_path):
+    import os
+
+    from hoveraim.fit import sim_stamp
+    sim = tmp_path / "HoverAim.Sim"
+    sim.write_bytes(b"apphost")
+    (tmp_path / "HoverAim.Core.dll").write_bytes(b"core")
+    (tmp_path / "HoverAim.Sim.runtimeconfig.json").write_text("{}")
+    a = sim_stamp(sim)
+    assert a == sim_stamp(sim)
+    (tmp_path / "HoverAim.Core.dll").write_bytes(b"core, rebuilt")
+    b = sim_stamp(sim)
+    assert b != a
+    (tmp_path / "HoverAim.Sim.runtimeconfig.json").write_text('{"x": 1}')
+    assert sim_stamp(sim) != b
+
+
+def test_other_simulator_defaults_tune_again(tune, monkeypatch):
+    import hoveraim.fit as fit_mod
+    tune()
+    real = fit_mod.sim_defaults
+    monkeypatch.setattr(fit_mod, "sim_defaults", lambda sim: dict(real(sim), GapResetMs=99.0))
+    rc, out = tune()
+    assert tune.calls["fit"] == 2 and "Nothing changed" not in out

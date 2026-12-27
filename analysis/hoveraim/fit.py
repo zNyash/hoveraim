@@ -68,10 +68,28 @@ DOTNET_HINT = f"HoverAim needs the .NET 8 runtime (OpenTabletDriver needs it too
 SIM_ENV = "HOVERAIM_SIM"
 
 
+def sim_stamp(sim: Path) -> list:
+    """Name, size and mtime of the simulator and of every .dll and .json next to it (a rebuild changes them)."""
+    sim = Path(sim)
+    files = {sim}
+    try:
+        files |= {f for f in sim.parent.iterdir() if f.suffix.lower() in (".dll", ".json")}
+    except OSError:
+        pass
+    out = []
+    for f in sorted(files):
+        try:
+            st = f.stat()
+            out.append([f.name, st.st_size, st.st_mtime_ns])
+        except OSError:
+            out.append([f.name, None, None])
+    return out
+
+
 def tune_input_key(plays, options: dict, version: str) -> str:
     """Everything a tune's result depends on: the tool version, each play's files (the same key the analysis
-    cache uses, without the playfield) and the options that change the result (presets chosen, --no-braking,
-    --no-stream-steadiness, the simulator file). Same key, same tune."""
+    cache uses, with how each play was synced) and the options that change the result (presets chosen,
+    --no-braking, --no-stream-steadiness, the simulator's files and defaults). Same key, same tune."""
     import hashlib
 
     from .analysis_cache import play_cache_key
@@ -82,7 +100,10 @@ def tune_input_key(plays, options: dict, version: str) -> str:
             src, md5 = tosu, tosu.md5
         else:
             src, md5 = getattr(p, "replay_path", None) or repr(p), (replay.beatmap_md5 if replay is not None else "")
-        keys.append(play_cache_key(src, getattr(getattr(p, "log", None), "paths", []), md5, version))
+        sync = getattr(p, "sync", None)
+        # how the play was matched up too: another osu! resolution gives another playfield, so another tune
+        extra = repr([getattr(sync, k, None) for k in ("pf", "offset_s", "speed", "drift")])
+        keys.append(play_cache_key(src, getattr(getattr(p, "log", None), "paths", []), md5, version, extra))
     text = json.dumps([version, sorted(keys), sorted((str(k), repr(v)) for k, v in options.items())])
     return hashlib.sha256(text.encode()).hexdigest()
 
