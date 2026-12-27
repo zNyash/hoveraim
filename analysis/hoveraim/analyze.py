@@ -17,6 +17,7 @@ from .numeric import finite_median
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .parallel import pmap
+from .pen import forget_pen
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync, scale_range
 from .tosu import TosuPlay, fine_sync_objects, read_tosu_plays, tosu_sync
 
@@ -137,9 +138,18 @@ def analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ext
     return res
 
 
-def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
-             skip=None, covered=(), measure: bool = True, threads: int = 1,
-             cache: AnalysisCache | None = None) -> AnalysisResult:
+def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, **kw) -> AnalysisResult:
+    """_analyze_pass, then the pen tracks it built are dropped: the plays keep their own measures."""
+    touched: list[HaimLog] = []
+    try:
+        return _analyze_pass(osu_dir, logs_dir, plays_dir, _touched=touched, **kw)
+    finally:
+        forget_pen(touched)
+
+
+def _analyze_pass(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, extra_logs_dirs=(),
+                  skip=None, covered=(), measure: bool = True, threads: int = 1,
+                  cache: AnalysisCache | None = None, _touched: list) -> AnalysisResult:
     """skip(key) -> bool is asked before a replay is read (key = file name) and before a tosu play is synced
     (key = TosuPlay.key); skipped plays are left out of res.plays and res.skipped. covered: extra
     (start, end) wall ranges of plays already known, so tosu plays they cover are not counted twice.
@@ -166,6 +176,7 @@ def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ex
             res.hours_logged += (log.span[1] - log.span[0]) / 3600.0
             logs.append(log)
     tracks = join_tracks(logs)
+    _touched += logs + tracks
 
     rdir = Path(osu_dir) / "Data" / "r"
     cands = _candidates(rdir, tracks)

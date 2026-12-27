@@ -14,8 +14,30 @@ FIXTURE = Path(__file__).parent / "data" / "cli_output_reference.json"
 
 
 def _norm(text: str, tmp: Path) -> str:
-    text = re.sub(r"fits\d?/\d{4}-\d\d-\d\d_\d+(-\d+)?\.json", "fits/<tune>.json", text.replace(str(tmp), "<tmp>"))  # -1: same second
+    for root in {str(tmp), str(tmp.resolve())}:  # Windows may name the folder in its short 8.3 form
+        text = text.replace(root, "<tmp>")
+    text = text.replace("\\", "/")  # Windows prints backslashes; the fixture has forward slashes
+    text = re.sub(r"fits\d?[/\\]\d{4}-\d\d-\d\d_\d+(-\d+)?\.json", "fits/<tune>.json", text)  # -1: same second
     return re.sub(r"\d", "#", text)
+
+
+class _WinTmp:
+    def __init__(self, s):
+        self.s = s
+
+    def __str__(self):
+        return self.s
+
+    def resolve(self):
+        return self
+
+
+def test_norm_reads_windows_paths_like_posix_ones():
+    posix = _norm("saved /tmp/pytest-1/t0/fits2/2026-01-02_030405-1.json and /tmp/pytest-1/t0/r.html", Path("/tmp/pytest-1/t0"))
+    root = r"C:\Users\x\AppData\Local\Temp\pytest-1\t0"
+    win = _norm(f"saved {root}\\fits2\\2026-01-02_030405-1.json and {root}\\r.html", _WinTmp(root))
+    assert posix == "saved <tmp>/fits/<tune>.json and <tmp>/r.html"
+    assert win == posix
 
 
 def _scenarios(tmp_path, monkeypatch, capsys):

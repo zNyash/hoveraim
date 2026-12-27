@@ -15,6 +15,7 @@ from .haimlog import read_haim
 from .parallel import context, lower_priority
 from .paths import process_priority
 from .progress_line import Progress
+from .pen import forget_pen
 from .score import OFF_PREFIX, Metrics, PlayPre, _LogPre, _mean_metrics, score
 from .settings import LAG_KEYS, PASSTHROUGH, STEADY_KEYS
 from .sim import SimServer, default_sim
@@ -203,12 +204,16 @@ class Evaluator:
                  progress: Progress | None = None):
         self.progress = progress if progress is not None else Progress(out=None)
         self.plays = list(plays)
-        log_pres: dict[int, _LogPre] = {}
-        for p in self.plays:
-            if id(p.log) not in log_pres:
-                log_pres[id(p.log)] = _LogPre(p.log)
-        pres = [PlayPre(p, log_pres[id(p.log)]) for p in self.plays]
-        del log_pres
+        pres: list[PlayPre | None] = [None] * len(self.plays)
+        by_log: dict[int, list[int]] = {}
+        for i, p in enumerate(self.plays):
+            by_log.setdefault(id(p.log), []).append(i)
+        for idx in by_log.values():  # one log at a time: its pen track is dropped once its plays have what they need
+            log = self.plays[idx[0]].log
+            log_pre = _LogPre(log)
+            for i in idx:
+                pres[i] = PlayPre(self.plays[i], log_pre)
+            forget_pen([log])
         self.groups = _groups(self.plays)
         # results go back in the order score() always used: by track, then by play
         rank: dict[Path, int] = {}

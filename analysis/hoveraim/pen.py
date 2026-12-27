@@ -85,3 +85,11 @@ def pen_of(log: HaimLog) -> PenTrack:
     track = PenTrack(log)
     log.__dict__["_pen"] = (log.raw, log.header, track)
     return track
+
+
+def forget_pen(logs) -> None:
+    """Drop the pen tracks `pen_of` kept on these logs, when a phase is done with them (the next `pen_of` rebuilds).
+    A track holds several arrays per sample, so keeping every one until exit would multiply the memory a long
+    history takes."""
+    for log in logs:
+        log.__dict__.pop("_pen", None)

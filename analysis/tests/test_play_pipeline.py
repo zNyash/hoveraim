@@ -26,9 +26,18 @@ def _play(p):
             "replay": p.replay_path is not None and Path(p.replay_path).name.endswith(".osr")}
 
 
+def _text(s, tmp: Path) -> str:
+    """s with the temp folder as <tmp> and forward slashes (Windows prints backslashes, and may name the folder in
+    its short 8.3 form where the code prints the resolved one)."""
+    out = str(s)
+    for root in {str(tmp), str(tmp.resolve())}:
+        out = out.replace(root, "<tmp>")
+    return out.replace("\\", "/")
+
+
 def _snapshot(res, tmp: Path, cache_dir: Path | None = None) -> dict:
     def text(s):
-        return str(s).replace(str(tmp), "<tmp>")
+        return _text(s, tmp)
     out = {
         "plays": [_play(p) for p in res.plays],
         "skipped": [text(s) for s in res.skipped],
@@ -156,3 +165,42 @@ def test_the_scenarios_cover_what_they_claim(tmp_path, monkeypatch):
     assert got["raises_replay"]["sync_failed"][0]["beatmap_is_none"] is False
     assert got["raises_tosu"]["sync_failed"][0]["beatmap_is_none"] is True
     assert len(got["transient_tosu_again"]["plays"]) == 1 and not got["transient_tosu"]["plays"]
+
+
+class _WinTmp:
+    """A temp folder as Windows names it (no Windows needed to run the normaliser on it)."""
+
+    def __init__(self, s):
+        self.s = s
+
+    def __str__(self):
+        return self.s
+
+    def resolve(self):
+        return _WinTmp(self.s.replace("RUNNER~1", "runneradmin"))
+
+
+def test_text_normaliser_reads_windows_paths_like_posix_ones():
+    posix = _text("/tmp/pytest-1/t0/osu/Songs/f/map.osu", Path("/tmp/pytest-1/t0"))
+    win = _text(r"C:\Users\runneradmin\AppData\Local\Temp\pytest-1\t0\osu\Songs\f\map.osu",
+                _WinTmp(r"C:\Users\runneradmin\AppData\Local\Temp\pytest-1\t0"))
+    short = _text(r"C:\Users\runneradmin\AppData\Local\Temp\pytest-1\t0\osu\Songs\f\map.osu",
+                  _WinTmp(r"C:\Users\RUNNER~1\AppData\Local\Temp\pytest-1\t0"))
+    assert posix == "<tmp>/osu/Songs/f/map.osu"
+    assert win == posix
+    assert short == posix
+
+
+def test_analyze_and_evaluator_drop_the_pen_tracks(tmp_path, monkeypatch):
+    import hoveraim.evaluator as evaluator
+    from hoveraim.pen import pen_of
+    osu, logs = _osu_dir(tmp_path, tosu=True)
+    res = an.analyze(osu, logs, tmp_path / "plays", threads=1)
+    assert res.good_plays
+    assert all("_pen" not in p.log.__dict__ for p in res.plays)
+    for p in res.good_plays:
+        pen_of(p.log)
+        assert "_pen" in p.log.__dict__
+    monkeypatch.setattr(evaluator, "_Workers", lambda *a, **k: None)
+    evaluator.Evaluator(res.good_plays, sim_path=tmp_path / "sim")
+    assert all("_pen" not in p.log.__dict__ for p in res.good_plays)
