@@ -50,11 +50,8 @@ def _mtime(p: Path | None) -> float | None:
 
 
 def _open_in_browser(path: Path) -> None:
-    import webbrowser
-    try:
-        webbrowser.open(path.resolve().as_uri())
-    except Exception:  # no browser here: the path was printed already
-        pass
+    from . import browser
+    browser.open_in_browser(path)
 
 
 def _ask(input_fn, prompt: str) -> str:
@@ -199,11 +196,13 @@ def _apply(input_fn, apply_fn, question: str, names: list[str]) -> None:
 
 
 def run_menu(dispatch: Callable[[list[str]], int] | None = None, input_fn: Callable[[str], str] = input,
-             open_report: Callable[[Path], None] = _open_in_browser,
+             open_report: Callable[[Path], None] | None = None,
              apply_fn: Callable[..., int] | None = None) -> int:
     """Shows the menu until the player quits (q, Ctrl+C or end of input at a prompt). Returns 0."""
     if dispatch is None:
         from .cli import main as dispatch
+    if open_report is None:
+        open_report = _open_in_browser  # the commands don't open reports while the menu runs: it does
     if apply_fn is None:
         from .cli import apply_preset as apply_fn
     from . import update

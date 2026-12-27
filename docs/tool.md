@@ -48,13 +48,17 @@ To turn the check off, put `"auto_update": false` in `settings.json` in your Hov
 
 1. **Record while you play.** Keep HoverAim Logger on in OTD, and run `hoveraim record` in a terminal while you
    play, so your failed and quit plays count too.
-2. **Tune.** After a session (or a few), run `hoveraim tune`. It shows you three presets and writes a report you
-   can open in your browser.
+2. **Tune.** After a session (or a few), run `hoveraim tune`. It shows you three presets and writes a report,
+   which opens in your browser on its own.
 3. **Apply.** `hoveraim apply balanced` puts that preset into OpenTabletDriver for you, and makes a backup first.
 4. **Check the report.** `hoveraim report` and `hoveraim progress` show how you aim and how that changes over
    time.
 
 Keep the Logger on after you apply a preset. That way the next tunes learn from your new plays too.
+
+`tune`, `report` and `progress` open the report they wrote in your default browser by themselves. They only do
+that when you run them in a terminal, never from scripts. Don't want that? Add `--no-open`, or set
+`HOVERAIM_NO_OPEN=1` in your environment to turn it off for good. The path is always printed either way.
 
 Don't feel like typing commands? Just run `hoveraim` with nothing after it, or on Windows open **HoverAim** from
 the Start menu, and pick from [the numbered menu](#menu).
@@ -213,8 +217,8 @@ hoveraim report
 hoveraim report --out ~/report.html
 ```
 
-What you'll see: a line like `42 plays used, 3 flagged, 5 skipped. Report: <path>`. Open the file in your browser.
-From the menu, it opens on its own.
+What you'll see: a line like `42 plays used, 3 flagged, 5 skipped. Report: <path>`, and the report opens in your
+browser (`--no-open` stops that).
 
 ### presets
 

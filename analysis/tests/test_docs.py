@@ -73,3 +73,8 @@ def test_docs_explain_update_checks_and_how_to_turn_them_off():
     faq = (ROOT / "docs" / "faq.md").read_text(encoding="utf-8")
     assert "## Updates" in tool and "auto_update" in tool and "HOVERAIM_NO_UPDATE_CHECK" in tool
     assert "### How do I turn off update checks?" in faq and "update checks" in faq
+
+
+def test_tool_doc_says_the_report_opens_on_its_own_and_how_to_stop_it():
+    t = (ROOT / "docs" / "tool.md").read_text(encoding="utf-8")
+    assert "--no-open" in t and "HOVERAIM_NO_OPEN=1" in t

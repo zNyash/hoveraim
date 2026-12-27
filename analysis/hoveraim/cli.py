@@ -116,6 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="tosu recordings (hoveraim record)")
         p.add_argument("--out", type=Path, default=out_default, metavar="FILE", help=out_help)
         p.add_argument("--threads", type=_threads, default="half", metavar="N", help=THREADS_HELP)
+        p.add_argument("--no-open", action="store_true",
+                       help="don't open the report in your browser (HOVERAIM_NO_OPEN=1 does the same)")
 
     fits_help = f"where every tune is saved (default: {DATA / 'fits'})"
     t = cmd("tune", "hoveraim tune", "hoveraim tune --preset balanced --no-braking")
@@ -273,6 +275,26 @@ def _interactive() -> bool:
         return False
 
 
+def _tty() -> bool:
+    try:
+        return bool(sys.stdin is not None and sys.stdin.isatty() and sys.stdout is not None and sys.stdout.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+def _open_report(args, out: Path) -> None:
+    """Opens the written report in the default browser, only for someone at a terminal: never in scripts or
+    pipes, with --no-open or HOVERAIM_NO_OPEN, or inside the menu (it opens reports itself)."""
+    import os
+
+    from . import browser, menu
+    if getattr(args, "no_open", False) or os.environ.get("HOVERAIM_NO_OPEN", "").strip() not in ("", "0"):
+        return
+    if menu.running or not _tty():
+        return
+    browser.open_in_browser(out)
+
+
 def _set_osu(path: Path | None) -> int:
     from . import picker
     if path is not None:
@@ -351,6 +373,7 @@ def _progress(args) -> int:
     if "res" in st:
         _mark_unused(args.logs, st["res"])
     out = write_progress(records, args.out)
+    _open_report(args, out)
     if not records and "res" in st:
         from .analyze import explain_no_plays
         print(explain_no_plays(st["res"], st.get("cached_failed", 0)))
@@ -386,6 +409,7 @@ def _report(args) -> int:
     res = analyze(args.osu, args.logs, args.plays, threads=args.threads, cache=_analysis_cache(args))
     _mark_unused(args.logs, res)
     out = write_report(res, args.out, _latest_presets_section(args.fits_dir))
+    _open_report(args, out)
     if not res.good_plays:
         from .analyze import explain_no_plays
         print(explain_no_plays(res))
@@ -516,6 +540,7 @@ def _tune(args) -> int:
     timings = progress.timings()
     notes = {n: notes.get(n, []) for n in presets}
     out = write_report(res, args.out, presets_section(base, presets, timings, notes))
+    _open_report(args, out)
     print(f"Tuned on {len(res.good_plays)} plays:\n")
     print(format_presets(presets))
     if _notes_text(notes):
@@ -546,6 +571,7 @@ def _show_tune_again(res, args, base: dict, fit: dict) -> int:
     notes = {n: preset_notes(fit).get(n, []) for n in presets}
     print(f"Nothing changed since your tune of {when_label(fit)}: showing it again (use --fresh for a new run).")
     out = write_report(res, args.out, presets_section(base, presets, fit.get("timings"), notes))
+    _open_report(args, out)
     print(f"Tuned on {len(res.good_plays)} plays:\n")
     print(format_presets(presets))
     if _notes_text(notes):
