@@ -36,6 +36,7 @@ import hoveraim.logclean  # noqa: E402
 import hoveraim.osudb  # noqa: E402
 import hoveraim.paths  # noqa: E402
 import hoveraim.recorder  # noqa: E402
+import hoveraim.sim  # noqa: E402
 import synth  # noqa: E402,F401
 from conftest import _str, frames_text, to_ticks, write_haim, write_osr, write_osudb  # noqa: E402,F401
 
@@ -50,7 +51,8 @@ GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_h
                                                  "tool_settings": lambda directory: gen_tool_settings(directory),
                                                  "install_state": lambda directory: gen_install_state(directory),
                                                  "history": lambda directory: gen_history(directory),
-                                                 "paths": lambda directory: gen_paths(directory)}
+                                                 "paths": lambda directory: gen_paths(directory),
+                                                 "sim_run": lambda directory: gen_sim_run(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
@@ -66,6 +68,7 @@ READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_
                                                     "history_load": lambda p, a: history_load_case(p, a),
                                                     "history_save": lambda p, a: history_save_case(p, a),
                                                     "paths": lambda p, a: paths_case(p, a),
+                                                    "sim_run": lambda p, a: sim_run_case(p, a),
                                                     "literal": lambda p, a: a["value"]}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
@@ -576,6 +579,39 @@ def gen_history(directory: Path) -> None:
                oracle="analysis/hoveraim/history.py:126")
 
 
+def sim_run_case(path: Path, args: dict) -> dict:
+    """What Python's SimServer returns for the log with these params and window, as t/x/y columns."""
+    sim = hoveraim.sim.find_sim()
+    if sim is None:
+        raise RuntimeError("no simulator built: dotnet build src/HoverAim.Sim -c Release")
+    with tempfile.TemporaryDirectory() as out_dir:
+        server = hoveraim.sim.SimServer(sim, Path(out_dir))
+        try:
+            t, xy = server.run(path, args["params"], args["from"], args["to"])
+        finally:
+            server.close()
+    return {"t": t, "x": xy[:, 0], "y": xy[:, 1]}
+
+
+# case name -> (params, window start and end in seconds after the first sample)
+SIM_RUN_CASES = {
+    "defaults_window": ({}, 0.5, 1.5),
+    "streamy_window": ({"ShakeSmoothingHz": 4, "SpeedRelease": 0.5, "BrakingWeight": 1.5, "StreamSteadiness": 0.8,
+                        "PredictionEnabled": True, "PredictionMs": 4, "GapResetMs": 40}, 0.2, 0.7),
+}
+
+
+def gen_sim_run(directory: Path) -> None:
+    raw = synth.make_play(length_ms=1000)[0].raw
+    records = haim_records(raw)
+    write_haim(directory / "play.haim", records, {**HAIM_HEADER, "StartUtcTicks": records[0][0]})
+    first = float(raw["t"][0])
+    for name, (params, start, end) in SIM_RUN_CASES.items():
+        write_case("sim_run", name, reader="sim_run", input="play.haim",
+                   args={"params": params, "from": first + start, "to": first + end},
+                   oracle="analysis/hoveraim/sim.py:143")
+
+
 def json_safe(x):
     """Make a reader result JSON-able: NaN/inf become null, tuples lists, numpy values plain."""
     if isinstance(x, dict):
@@ -630,6 +666,9 @@ def check(fixtures: Path = FIXTURES) -> list[str]:
     for path in sorted(fixtures.glob("*/*.json")):
         label = f"{path.parent.name}/{path.stem}"
         case = json.loads(path.read_text(encoding="utf-8"))
+        if case["reader"] == "sim_run" and hoveraim.sim.find_sim() is None:
+            print(f"{label}: no simulator built, skipped", file=sys.stderr)
+            continue
         try:
             fresh = run_reader(path.parent, case["reader"], case["input"], case["args"])
         except Exception as exc:  # noqa: BLE001 - a reader that now fails unexpectedly is a mismatch

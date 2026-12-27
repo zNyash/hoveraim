@@ -61,11 +61,17 @@ jobs:
       - name: cargo fmt
         working-directory: tool
         run: cargo fmt --check
+      # The simulator is embedded in the binary and also named for the real-simulator test.
       - name: cargo clippy
         working-directory: tool
+        env:
+          HOVERAIM_SIM_EMBED: ${{ github.workspace }}/${{ matrix.sim }}
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: cargo test
         working-directory: tool
+        env:
+          HOVERAIM_SIM_EMBED: ${{ github.workspace }}/${{ matrix.sim }}
+          HOVERAIM_SIM_AOT: ${{ github.workspace }}/${{ matrix.sim }}
         run: cargo test --locked
 
   # The installers, run for real in a temp profile whose folder names have a space and non-ASCII letters (like many
