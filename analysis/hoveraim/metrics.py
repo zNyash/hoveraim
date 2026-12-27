@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.ndimage import uniform_filter1d
 from scipy.signal import savgol_filter
 
 from .beatmap import Beatmap
@@ -213,10 +214,8 @@ def motion_axis_normal(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
     """Unit normal to the local motion axis (sign-free orientation averaged over ~100 ms)."""
     v = _smooth(t, np.asarray(xy, float), deriv=1)
     w = _window(t, AXIS_WINDOW_S)
-    k = np.ones(w) / w
-    mxx = np.convolve(v[:, 0] * v[:, 0], k, mode="same")
-    mxy = np.convolve(v[:, 0] * v[:, 1], k, mode="same")
-    myy = np.convolve(v[:, 1] * v[:, 1], k, mode="same")
+    mxx, mxy, myy = (uniform_filter1d(a, w, mode="constant", cval=0.0)  # the same box mean as np.convolve(a, 1/w, "same")
+                     for a in (v[:, 0] * v[:, 0], v[:, 0] * v[:, 1], v[:, 1] * v[:, 1]))
     th = 0.5 * np.arctan2(2 * mxy, mxx - myy)
     return np.column_stack([-np.sin(th), np.cos(th)])
 

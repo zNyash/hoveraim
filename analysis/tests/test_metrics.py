@@ -146,3 +146,27 @@ def test_movement_knows_its_target_and_reach_error_in_mm():
     assert (m.target_x, m.target_y) == (100.0, 50.0)
     # in tablet mm the jump is (10, 10) and the miss (-1, -1): sqrt(2) mm short
     assert m.along_mm == pytest.approx(-np.sqrt(2))
+
+
+def test_box_mean_matches_convolve():
+    from scipy.ndimage import uniform_filter1d
+    rng = np.random.default_rng(5)
+    for n, w in ((300, 27), (61, 5), (1000, 101), (27, 27), (28, 5)):
+        x = rng.normal(size=n)
+        old = np.convolve(x, np.ones(w) / w, mode="same")
+        new = uniform_filter1d(x, w, mode="constant", cval=0.0)
+        assert np.allclose(new, old, rtol=0, atol=1e-12)
+
+
+def test_motion_axis_normal_matches_the_convolve_version():
+    from hoveraim.metrics import AXIS_WINDOW_S, _smooth, _window, motion_axis_normal
+    rng = np.random.default_rng(6)
+    t = np.arange(2000) / 266.0
+    xy = np.cumsum(rng.normal(size=(2000, 2)), axis=0) * 0.1
+    v = _smooth(t, xy, deriv=1)
+    w = _window(t, AXIS_WINDOW_S)
+    k = np.ones(w) / w
+    mxx, mxy, myy = (np.convolve(a, k, mode="same") for a in (v[:, 0] * v[:, 0], v[:, 0] * v[:, 1], v[:, 1] * v[:, 1]))
+    th = 0.5 * np.arctan2(2 * mxy, mxx - myy)
+    old = np.column_stack([-np.sin(th), np.cos(th)])
+    assert np.allclose(motion_axis_normal(t, xy), old, rtol=0, atol=1e-9)

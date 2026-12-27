@@ -136,7 +136,7 @@ def _metrics_equal(a, b):
     b = {k: v for k, v in b.items() if k not in new}
     assert a.keys() == b.keys()
     for k in a:
-        assert a[k] == b[k] or (np.isnan(a[k]) and np.isnan(b[k])), k
+        assert np.isclose(a[k], b[k], rtol=0, atol=1e-9, equal_nan=True), k  # box means differ by ~1e-16
 
 
 def test_stop_errors_match_reference():
