@@ -14,7 +14,8 @@ FIXTURE = Path(__file__).parent / "data" / "cli_output_reference.json"
 
 
 def _norm(text: str, tmp: Path) -> str:
-    return re.sub(r"\d", "#", text.replace(str(tmp), "<tmp>"))
+    text = re.sub(r"fits\d?/\d{4}-\d\d-\d\d_\d+(-\d+)?\.json", "fits/<tune>.json", text.replace(str(tmp), "<tmp>"))  # -1: same second
+    return re.sub(r"\d", "#", text)
 
 
 def _scenarios(tmp_path, monkeypatch, capsys):
@@ -82,8 +83,10 @@ def test_tune_presets_and_apply_print_what_they_printed(tmp_path, monkeypatch, c
     want = json.loads(FIXTURE.read_text(encoding="utf-8"))
     got = json.loads(json.dumps(got, sort_keys=True))
     assert sorted(got) == sorted(want)
+    import difflib
     for name in want:
-        assert got[name] == want[name], name
+        diff = "\n".join(difflib.unified_diff(str(want[name]).splitlines(), str(got[name]).splitlines(), lineterm=""))
+        assert got[name] == want[name], f"{name}\n{diff}"
 
 
 def test_the_scenarios_print_what_they_claim(tmp_path, monkeypatch, capsys):
