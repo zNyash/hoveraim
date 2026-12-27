@@ -328,37 +328,6 @@ def _set_osu(path: Path | None) -> int:
     return 0
 
 
-def format_presets(presets: dict) -> str:
-    """Plain-text table: one column per preset, slider values first, then what they measured."""
-    names = list(presets)
-    w = 24
-    lines = ["".ljust(w) + "".join(n.ljust(w) for n in names)]
-    for rows, src in ((PRESET_ROWS, 0), (METRIC_ROWS, 1)):
-        for key, label, fmt in rows:
-            cells = []
-            for n in names:
-                params, metrics = presets[n]
-                if params is None:
-                    cells.append("–*".ljust(w))
-                    continue
-                v = (params, metrics)[src].get(key)
-                ok = isinstance(v, (int, float)) and v == v
-                cells.append((fmt.format(v) if ok else "–").ljust(w))
-            lines.append(label.ljust(w) + "".join(cells))
-        if src == 0:
-            lines.append("")
-    if any(p is None for p, _ in presets.values()):
-        lines += ["", "* no setting met this budget"]
-    return "\n".join(lines)
-
-
-def _preset_values(params: dict | None) -> str:
-    if params is None:
-        return "–"
-    return "/".join(fmt.format(params[k]) if isinstance(params.get(k), (int, float)) else "–"
-                    for k, _, fmt in PRESET_ROWS)
-
-
 def _progress(args) -> int:
     from .playrecord import PlayCache
     from .progress import collect, write_progress
@@ -416,269 +385,32 @@ def _report(args) -> int:
     return 0
 
 
-def _notes_text(notes: dict[str, list[str]]) -> str:
-    lines = [f"  {name}: {n}" for name, ns in notes.items() for n in ns]
-    return ("Notes:\n" + "\n".join(lines)) if lines else ""
-
-
-def _apply_hint(names: list[str]) -> str:
-    """"To use one: hoveraim apply balanced (or responsive, stable)" for the presets that have a setting."""
-    if not names:
-        return "No preset met its lag budget, so there is nothing to apply."
-    first = "balanced" if "balanced" in names else names[0]
-    others = [n for n in names if n != first]
-    return f"To use one: hoveraim apply {first}" + (f" (or {', '.join(others)})" if others else "")
-
-
 def _presets(args) -> int:
-    from . import history
-    from .history import as_presets, latest_presets, load_fits, play_entries, when_label
+    from .commands.presets import presets
+    return presets(args)
 
-    fits = load_fits(args.fits_dir or history.DEFAULT_FITS)
-    if not fits:
-        print("No tunes yet: run hoveraim tune first.")
-        return 0
-    if args.all:
-        for f in fits:
-            cells = "  ".join(f"{name} {_preset_values(p)}" for name, (p, _) in as_presets(f).items())
-            print(f"{when_label(f)}  {len(play_entries(f))} plays  {cells}")
-        return 0
-    latest = latest_presets(fits)
-    if not latest:
-        f = fits[-1]
-        print(f"Tune from {when_label(f)} on {len(play_entries(f))} plays:\n")
-        print(format_presets(as_presets(f)))
-        return 0
-    sources = {f["path"]: f for _, _, _, f in latest.values()}
-    if len(sources) == 1:
-        (f,) = sources.values()
-        print(f"Tune from {when_label(f)} on {len(play_entries(f))} plays:\n")
-    else:
-        print("Each preset comes from the newest tune that has it:")
-        for name, (_, _, _, f) in latest.items():
-            print(f"  {name}: tune from {when_label(f)} on {len(play_entries(f))} plays")
-        print()
-    print(format_presets({n: (p, m) for n, (p, m, _, _) in latest.items()}))
-    notes = _notes_text({n: ns for n, (_, _, ns, _) in latest.items()})
-    if notes:
-        print("\n" + notes)
-    print("\n" + _apply_hint(list(latest)))
-    return 0
+
+def _tune(args) -> int:
+    from .commands.tune import tune
+    return tune(args)
+
+
+def apply_preset(*args, **kwargs) -> int:
+    """commands.apply.apply_preset, imported when it runs."""
+    from .commands.apply import apply_preset as run
+    return run(*args, **kwargs)
+
+
+def format_presets(presets: dict) -> str:
+    """The saved presets as a text table (commands.presets.format_presets)."""
+    from .commands.presets import format_presets as run
+    return run(presets)
 
 
 def _play_entries(plays) -> list[dict]:
     from .playrecord import play_key
     return [{"key": play_key(p), "logs": [Path(lp).name for lp in p.log.paths]} for p in plays]
 
-
-def _tune(args) -> int:
-    import subprocess
-
-    from .fit import DOTNET_HINT, default_sim, fit_presets, make_evaluator, sim_defaults, sim_start_error
-    from .progress_line import Progress, format_timings
-    from .report import presets_section, write_report
-
-    sim = args.sim or default_sim()
-    if not sim.exists():
-        print(f"HoverAim.Sim not found at {sim}. Build it: dotnet build -c Release (or set HOVERAIM_SIM)")
-        return 1
-    try:
-        base = sim_defaults(sim)
-    except subprocess.CalledProcessError as e:
-        print(sim_start_error(e.stderr or "") or f"HoverAim.Sim failed to start (exit code {e.returncode}): "
-              f"{(e.stderr or '').strip()[-300:]}")
-        return 1
-    except OSError as e:
-        print(f"HoverAim.Sim could not start ({e}). {DOTNET_HINT}")
-        return 1
-    note = f", {args.threads.note}" if getattr(args.threads, "note", "") else ""
-    print(f"Using {args.threads} worker{'s' if args.threads != 1 else ''} at low priority (--threads{note}).")
-    progress = Progress()
-    progress.phase("analyze")
-    res = analyze(args.osu, args.logs, args.plays, threads=args.threads, cache=_analysis_cache(args))
-    _mark_unused(args.logs, res)
-    if not res.good_plays:
-        progress.finish()
-        from .analyze import explain_no_plays
-        print(explain_no_plays(res))
-        _open_report(args, write_report(res, args.out))
-        return 1
-    from . import history
-    from .analysis_cache import code_version
-    import json
-
-    from .fit import sim_stamp, tune_input_key
-    fits_dir = args.fits_dir or history.DEFAULT_FITS
-    options = {"only": sorted(set(args.preset or [])), "no_braking": bool(args.no_braking),
-               "no_stream": bool(args.no_stream), "sim": sim_stamp(sim),
-               "base": json.dumps(base, sort_keys=True, default=str)}
-    input_key = tune_input_key(res.good_plays, options, code_version())
-    if not args.fresh:
-        fits = history.load_fits(fits_dir)
-        if fits and fits[-1].get("input_key") == input_key:
-            progress.finish()
-            return _show_tune_again(res, args, base, fits[-1])
-    progress.phase("loading plays", plays=len(res.good_plays))
-    notes: dict[str, list[str]] = {}
-    # one set of simulators for every preset
-    ev = make_evaluator(res.good_plays, sim, args.threads, progress=progress)
-    try:
-        presets = fit_presets(res.good_plays, base, evaluate=ev, sim_path=sim, threads=args.threads,
-                              progress=progress, no_braking=args.no_braking, no_stream=args.no_stream,
-                              only=args.preset, notes=notes)
-    except KeyboardInterrupt:
-        ev.terminate()
-        progress.finish()
-        print("\nStopped: nothing was saved.")
-        return 130
-    except BaseException:
-        ev.terminate()
-        progress.finish()
-        raise
-    finally:
-        ev.close()
-    progress.finish()
-    timings = progress.timings()
-    notes = {n: notes.get(n, []) for n in presets}
-    out = write_report(res, args.out, presets_section(base, presets, timings, notes))
-    print(f"Tuned on {len(res.good_plays)} plays:\n")
-    print(format_presets(presets))
-    if _notes_text(notes):
-        print("\n" + _notes_text(notes))
-    print(f"\nReport: {out}")
-    print("\nTime per phase:\n" + format_timings(timings))
-    from datetime import datetime
-    saved = history.save_fit(fits_dir, presets, _play_entries(res.good_plays), out,
-                             datetime.now(), timings=timings, notes=notes, input_key=input_key)
-    print(f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n")
-    print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
-    _open_report(args, out)
-    return 0
-
-
-def _show_tune_again(res, args, base: dict, fit: dict) -> int:
-    """The newest saved tune had exactly these inputs: write the report with its presets and print them again."""
-    from .history import as_presets, preset_notes, when_label
-    from .report import presets_section, write_report
-    presets = as_presets(fit)
-    notes = {n: preset_notes(fit).get(n, []) for n in presets}
-    print(f"Nothing changed since your tune of {when_label(fit)}: showing it again (use --fresh for a new run).")
-    out = write_report(res, args.out, presets_section(base, presets, fit.get("timings"), notes))
-    print(f"Tuned on {len(res.good_plays)} plays:\n")
-    print(format_presets(presets))
-    if _notes_text(notes):
-        print("\n" + _notes_text(notes))
-    print(f"\nReport: {out}")
-    print(f"\nThis tune is saved in {fit['path']} (see it again any time with: hoveraim presets)\n")
-    print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
-    _open_report(args, out)
-    return 0
-
-
-APPLIED = {
-    "applied live": "OpenTabletDriver is using them now (applied live).",
-    "restarted the OTD service": "OpenTabletDriver is using them now (restarted the OTD service).",
-    "restarted the OTD daemon": "OpenTabletDriver is using them now (restarted the OTD daemon).",
-    "not running": "OpenTabletDriver isn't running; it will use these when it starts.",
-}
-UX_STALE = "OpenTabletDriver's window still shows the old values: reopen it before pressing Save there."
-
-
-def _pick_preset(name: str, fit_file: Path | None, fits_dir: Path | None, say) -> tuple[dict, dict] | None:
-    """(params, the saved tune it comes from) for `name`, or None after saying why."""
-    import json
-
-    from . import history
-    if fit_file is not None:
-        try:
-            fit = json.loads(Path(fit_file).read_text(encoding="utf-8"))
-            params = history.as_presets(fit).get(name, (None, {}))[0]
-            history.when_label(fit)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            say(f"Can't read the saved tune {fit_file}.")
-            return None
-        if params is None:
-            say(f"The tune {fit_file} has no {name} preset.")
-            return None
-        fit["path"] = str(fit_file)
-        return params, fit
-    latest = history.latest_presets(history.load_fits(fits_dir or history.DEFAULT_FITS))
-    if name not in latest:
-        say(f"No saved tune has the {name} preset. Run: hoveraim tune")
-        return None
-    params, _, _, fit = latest[name]
-    return params, fit
-
-
-def apply_preset(name: str | None, *, undo: bool = False, fit_file: Path | None = None,
-                 settings: Path | None = None, runner=None, out=None, fits_dir: Path | None = None) -> int:
-    """Puts a tuned preset into OpenTabletDriver's settings (after a backup) and makes OTD use it; undo=True steps
-    back one apply instead. Prints what it did to `out`. Returns the exit code."""
-    from datetime import datetime
-
-    from . import history, otd_apply, otd_process
-    out = out if out is not None else sys.stdout
-
-    def say(*a):
-        print(*a, file=out)
-    settings = Path(settings) if settings is not None else paths.otd_settings()
-    now = datetime.now()
-
-    def failed(e: BaseException) -> str:
-        return str(e) if isinstance(e, otd_apply.ApplyError) else f"Something went wrong: {e}"
-    # 1. change the file; a failure here leaves the old file (and no backup) behind
-    try:
-        if undo:
-            restored = otd_apply.undo(settings, now)
-            if restored is None:
-                say("Nothing to undo: hoveraim hasn't changed OpenTabletDriver's settings since the last undo.")
-                return 0
-            backup = None
-        else:
-            picked = _pick_preset(name, fit_file, fits_dir, say)
-            if picked is None:
-                return 1
-            params, fit = picked
-            say(f"{name.capitalize()} preset from the tune of {history.when_label(fit)}.")
-            entry = (fit.get("presets") or {}).get(name)
-            if isinstance(entry, dict) and "notes" not in entry and params.get("BrakingWeight", 0) > 0:
-                # a tune from before tunes tested braking never decided it earns its place
-                params = dict(params, BrakingWeight=0.0)
-                say("That tune was made before tunes tested braking, so Braking weight is set to 0. "
-                    "Run hoveraim tune to find out whether braking helps you.")
-            backup, _ = otd_apply.write_preset(settings, params, now)
-    except (otd_apply.ApplyError, OSError) as e:
-        say(failed(e))
-        return 1
-    # 2. the file is changed: say what is in it, then make OTD use it
-    try:
-        if undo:
-            say("Put back OpenTabletDriver's settings from before the last apply.")
-            paths.update_settings(last_apply=None)
-        else:
-            paths.update_settings(last_apply={"preset": name, "when": now.isoformat(timespec="seconds"),
-                                              "fit": str(fit.get("path", ""))})
-        say(f"Written to {settings}:")
-        for tablet, vals in otd_apply.read_back(settings):
-            cells = ", ".join(f"{label} {fmt.format(vals[k]) if isinstance(vals.get(k), (int, float)) else '–'}"
-                              for k, label, fmt in APPLY_ROWS)
-            say(f"  {tablet}: {cells}")
-        how = otd_process.apply_live(settings, runner)
-    except (otd_apply.ApplyError, OSError) as e:
-        say(failed(e))
-        if backup is not None:
-            say(f"The new values are in {settings}. Your old settings are in {backup}.\n"
-                "To put them back: hoveraim apply --undo")
-        else:
-            say(f"Your settings from before the last apply are back in {settings}; restart OpenTabletDriver to "
-                "use them.")
-        return 1
-    say(APPLIED[how])
-    if how != "not running" and otd_process.ux_running(runner):
-        say(UX_STALE)
-    if backup is not None:
-        say(f"Your old settings are kept in {backup.name}. To step back: hoveraim apply --undo")
-    return 0
 
 if __name__ == "__main__":
     raise SystemExit(main())

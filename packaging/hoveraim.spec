@@ -32,7 +32,8 @@ a = Analysis(
     binaries=sim_files,
     # the report's style, script and font, read with importlib.resources
     datas=copy_metadata("hoveraim") + [(str(ROOT / "analysis" / "hoveraim" / "report_assets"), "hoveraim/report_assets")],
-    hiddenimports=["hoveraim.doctor", "hoveraim.recorder", "hoveraim.progress", "hoveraim.report", "hoveraim.report_data", "hoveraim.fit"],
+    # commands and the split fit modules are imported when a command runs, so the bundler is told about all of them
+    hiddenimports=collect_submodules("hoveraim"),
     excludes=EXCLUDES,
     noarchive=False,
 )
