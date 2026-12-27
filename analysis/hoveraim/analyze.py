@@ -17,7 +17,6 @@ from .numeric import finite_median
 from .osr import Replay, filetime_from_name, read_osr
 from .osudb import load_osudb
 from .parallel import pmap
-from .paths import data_dir
 from .sync import MATCH_SLACK_S, PlaySync, coarse_start, fine_sync, scale_range
 from .tosu import TosuPlay, fine_sync_objects, read_tosu_plays, tosu_sync
 
@@ -97,9 +96,6 @@ def _best_track(start: float, end: float, tracks: list[HaimLog]) -> tuple[HaimLo
         if f > frac:
             best, frac = tr, min(f, 1.0)
     return best, frac
-
-
-DEFAULT_PLAYS = data_dir() / "plays"
 
 
 class _Memo:

@@ -350,7 +350,12 @@ class PlayCache:
              "record": record.to_json()}
         fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".tmp")  # its own name: two runs at once never share a file
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            try:
+                f = os.fdopen(fd, "w", encoding="utf-8")
+            except BaseException:
+                os.close(fd)  # not wrapped in a file, so nothing else will close it
+                raise
+            with f:
                 f.write(json.dumps(d))
             for attempt in range(5):
                 try:

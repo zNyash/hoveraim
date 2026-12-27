@@ -273,3 +273,20 @@ def test_save_gives_up_quietly_when_the_file_stays_locked(tmp_path, monkeypatch)
     monkeypatch.setattr(pr.time, "sleep", lambda s: None)
     cache.put(rec, play_sources(p))
     assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_save_closes_its_temp_file_when_opening_it_fails(tmp_path, monkeypatch):
+    import tempfile
+    p, _, _ = _play(tmp_path)
+    rec = measure_play(p)
+    cache = PlayCache(tmp_path / "cache")
+    fds = []
+    real = tempfile.mkstemp
+    monkeypatch.setattr(pr.tempfile, "mkstemp", lambda *a, **k: (fds.append(real(*a, **k)), fds[-1])[1])
+    monkeypatch.setattr(pr.os, "fdopen", lambda *a, **k: (_ for _ in ()).throw(OSError("no handles")))
+    with pytest.raises(OSError):
+        cache.put(rec, play_sources(p))
+    (fd, _), = fds
+    with pytest.raises(OSError):
+        os.close(fd)  # already closed by put
+    assert [f for f in (tmp_path / "cache").iterdir() if f.suffix == ".tmp"] == []

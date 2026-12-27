@@ -18,7 +18,7 @@ DEFAULT_LOGS = DATA / "logs"
 DEFAULT_REPORT = DATA / "report.html"
 DEFAULT_PROGRESS = DATA / "progress.html"
 DEFAULT_CACHE = DATA / "cache" / "plays"
-DEFAULT_PLAYS = DATA / "plays"  # the same folder as analyze.DEFAULT_PLAYS, without importing numpy for -h
+DEFAULT_PLAYS = DATA / "plays"
 OSU_HELP = "your osu! folder, the one with osu!.db in it (default: found on its own)"
 SHELLS = ("bash", "zsh", "fish", "powershell")
 

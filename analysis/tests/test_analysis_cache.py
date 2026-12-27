@@ -1,6 +1,8 @@
 """The per-play analysis cache: plays read once, the same numbers with and without it."""
 import os
 
+import pytest
+
 import hoveraim
 import hoveraim.analyze as an
 from hoveraim.analysis_cache import AnalysisCache, play_cache_key
@@ -307,3 +309,19 @@ def test_an_entry_holding_a_list_of_movements_is_measured_again(tmp_path, monkey
     again = an.analyze(osu, logs, cache=AnalysisCache(cache_dir))
     assert seen["measure"] >= 1 and seen["sync"] == 0
     _same(an.analyze(osu, logs), again)
+
+
+def test_save_closes_its_temp_file_when_opening_it_fails(tmp_path, monkeypatch):
+    import tempfile
+    from hoveraim import analysis_cache
+    fds = []
+    real = tempfile.mkstemp
+    monkeypatch.setattr(analysis_cache.tempfile, "mkstemp", lambda *a, **k: (fds.append(real(*a, **k)), fds[-1])[1])
+    monkeypatch.setattr(analysis_cache.os, "fdopen", lambda *a, **k: (_ for _ in ()).throw(OSError("no handles")))
+    cache = AnalysisCache(tmp_path / "cache")
+    cache.put("k", {"sync": "x"})  # silent, as always: a failed save only costs speed
+    (fd, _), = fds
+    with pytest.raises(OSError):
+        os.close(fd)
+    assert [f for f in (tmp_path / "cache").iterdir() if f.suffix == ".tmp"] == []
+    assert cache.get("k") is None
