@@ -1,0 +1,1 @@
+{"oracle":"analysis/hoveraim/osudb.py:38","python_version":"0.2.5","reader":"osudb","input":"v20191105.db","args":{},"expected":{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":["Songs","Folder A2","a2.osu"],"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb":["Songs","Jöhn's maps","b [Hard].osu"]}}

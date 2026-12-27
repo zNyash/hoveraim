@@ -3,3 +3,4 @@
 mod bytes;
 pub mod haim;
 pub mod osr;
+pub mod osudb;

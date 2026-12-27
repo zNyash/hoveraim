@@ -28,6 +28,7 @@ sys.path.insert(0, str(ANALYSIS))
 sys.path.insert(0, str(ANALYSIS / "tests"))
 
 import hoveraim  # noqa: E402
+import hoveraim.osudb  # noqa: E402
 import synth  # noqa: E402,F401
 from conftest import _str, frames_text, to_ticks, write_haim, write_osr, write_osudb  # noqa: E402,F401
 
@@ -35,12 +36,14 @@ FIXTURES = ANALYSIS.parent / "tool" / "fixtures"
 
 # module name -> writes that module's inputs and cases into FIXTURES/<module>/
 GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_haim(directory),
-                                                 "osr": lambda directory: gen_osr(directory)}
+                                                 "osr": lambda directory: gen_osr(directory),
+                                                 "osudb": lambda directory: gen_osudb(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
                                                     "osr": lambda p, a: read_osr_case(p, a),
-                                                    "osr_filetime": lambda p, a: osr_filetime_case(p, a)}
+                                                    "osr_filetime": lambda p, a: osr_filetime_case(p, a),
+                                                    "osudb": lambda p, a: read_osudb_case(p, a)}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
 ERROR_KINDS: dict[type[BaseException] | str, str] = {
@@ -166,6 +169,59 @@ def gen_osr(directory: Path) -> None:
              "c" * 32 + "-132123456789012345.osr", "nodash.osr"]
     write_case("osr", "filetimes", reader="osr_filetime", input=None, args={"names": names},
                oracle="analysis/hoveraim/osr.py:121")
+
+
+def read_osudb_case(path: Path, args: dict) -> dict[str, list[str]]:
+    """md5 -> the .osu path as parts below the db's folder (a Path would carry the machine's separator)."""
+    return {md5: list(osu.relative_to(path.parent).parts) for md5, osu in hoveraim.osudb.load_osudb(path).items()}
+
+
+OSUDB_MAPS = [("a" * 32, "Folder A", "a.osu"), ("", "Empty", "x.osu"), ("b" * 32, "Jöhn's maps", "b [Hard].osu"),
+              ("a" * 32, "Folder A2", "a2.osu")]
+
+
+def osudb_entry(md5: str | None, folder: str | None, osu: str, version: int) -> bytes:
+    """One beatmap entry, field by field as osudb.py reads it (the sizes of the numbers depend on the version)."""
+    b = b"".join(_str(s) for s in ["a", "a", "t", "t", "c", "d", "audio.mp3"])  # artist, artist U, title, title U, creator, difficulty, audio
+    b += _str(md5) + _str(osu)
+    b += struct.pack("<B3Hq", 4, 1, 1, 0, 0)  # ranked status, circles, sliders, spinners, last modified
+    b += struct.pack("<4B", 9, 4, 5, 8) if version < 20140609 else struct.pack("<4f", 9, 4, 5, 8)  # AR CS HP OD
+    b += struct.pack("<d", 1.4)  # slider velocity
+    if version >= 20140609:
+        stars = struct.pack("<f", 5.0) if version >= 20250107 else struct.pack("<d", 5.0)
+        stars_marker = b"\x0c" if version >= 20250107 else b"\x0d"
+        for _mode in range(4):  # star ratings per mode: count, then (0x08, mods, 0x0c/0x0d, rating)
+            b += struct.pack("<i", 1) + b"\x08" + struct.pack("<i", 0) + stars_marker + stars
+    b += struct.pack("<3i", 1000, 1000, 0)  # drain, total, preview
+    b += struct.pack("<i", 1) + struct.pack("<dd?", 300.0, 0.0, True)  # timing points: count, 17 bytes each
+    b += struct.pack("<3i4BHfB", 1, 1, 0, 9, 9, 9, 9, 0, 0.7, 0)  # beatmap id, set id, thread id, grades, local offset, stack leniency, mode
+    b += _str("") + _str("") + struct.pack("<H", 0) + _str("")  # source, tags, online offset, title font
+    b += struct.pack("<?q?", False, 0, False) + _str(folder) + struct.pack("<q", 0)  # unplayed, last played, osz2, folder, last checked
+    b += struct.pack("<5?", False, False, False, False, False)  # ignore sound/skin, disable storyboard/video, visual override
+    if version < 20140609:
+        b += struct.pack("<H", 0)
+    return b + struct.pack("<iB", 0, 0)  # last modification time, mania scroll speed
+
+
+def osudb_bytes(maps: list[tuple[str | None, str | None, str]], version: int) -> bytes:
+    """A minimal osu!.db of the given version: header, entries, trailing account flags."""
+    b = struct.pack("<ii?q", version, 1, True, 0) + _str("NYASH") + struct.pack("<i", len(maps))
+    for md5, folder, osu in maps:
+        entry = osudb_entry(md5, folder, osu, version)
+        b += (struct.pack("<i", len(entry)) if version < 20191106 else b"") + entry  # older files lead each entry with its size
+    return b + struct.pack("<i", 0)
+
+
+def gen_osudb(directory: Path) -> None:
+    files = {f"v{version}": osudb_bytes(OSUDB_MAPS, version)
+             for version in (20140608, 20191105, 20191106, 20250106, 20250107, 20261118)}
+    # a 2-byte ULEB128 length (200-byte folder), then an absent folder (flag 0x00) and an absent md5
+    files["long_and_absent"] = osudb_bytes([("c" * 32, "f" * 200, "c.osu"), ("d" * 32, None, "d.osu"),
+                                            (None, "G", "g.osu")], 20261118)
+    files["truncated"] = files["v20261118"][:-8]  # inside the last entry's flags
+    for name, data in files.items():
+        (directory / f"{name}.db").write_bytes(data)
+        write_case("osudb", name, reader="osudb", input=f"{name}.db", args={}, oracle="analysis/hoveraim/osudb.py:38")
 
 
 def json_safe(x):
