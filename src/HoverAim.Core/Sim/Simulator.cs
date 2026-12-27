@@ -1,7 +1,8 @@
+using HoverAim.Core.Filter;
 using System.Numerics;
 using System.Runtime.InteropServices;
 
-namespace HoverAim.Core.Filter;
+namespace HoverAim.Core.Sim;
 
 /// <summary>One simulated output sample, laid out exactly as the Sim's .bin records: float64 t, float32 x, float32 y.</summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]

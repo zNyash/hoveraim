@@ -1,7 +1,8 @@
+using HoverAim.Core.Filter;
 using System.Numerics;
 using HoverAim.Core.Log;
 
-namespace HoverAim.Core.Filter;
+namespace HoverAim.Core.Sim;
 
 /// <summary>
 /// A log's raw pen reports, ready to simulate: UTC unix seconds and tablet-mm positions in two arrays, built once

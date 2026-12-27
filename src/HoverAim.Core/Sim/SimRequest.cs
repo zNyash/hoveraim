@@ -1,9 +1,10 @@
+using HoverAim.Core.Filter;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using HoverAim.Core.Log;
 
-namespace HoverAim.Core.Filter;
+namespace HoverAim.Core.Sim;
 
 /// <summary>One simulator job: run Params over Log between From and To (UTC unix s) at Hz, write the samples to Out.</summary>
 public sealed record SimRequest(string Log, FilterParams Params, double From, double To, double Hz, string Out)

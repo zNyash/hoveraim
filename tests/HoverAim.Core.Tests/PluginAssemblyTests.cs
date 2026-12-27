@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
@@ -10,15 +11,10 @@ namespace HoverAim.Core.Tests;
 /// </summary>
 public class PluginAssemblyTests
 {
-    private static string PluginDll()
-    {
-        // .../tests/HoverAim.Core.Tests/bin/<Config>/net8.0/
-        var here = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
-        var tfm = here.Name;
-        var config = here.Parent!.Name;
-        var root = here.Parent!.Parent!.Parent!.Parent!.Parent!.FullName;
-        return Path.Combine(root, "src", "HoverAim.Plugin", "bin", config, tfm, "HoverAim.dll");
-    }
+    // The path comes from MSBuild (see the AssemblyMetadata item in the test csproj), not from counting directories.
+    private static string PluginDll() =>
+        typeof(PluginAssemblyTests).Assembly.GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>()
+            .Single(a => a.Key == "PluginDll").Value!;
 
     private static MetadataReader Open(out PEReader pe)
     {
@@ -53,6 +49,19 @@ public class PluginAssemblyTests
             Assert.Contains("HoverAim.Plugin.HoverAimLogger", names);
             Assert.Contains("HoverAim.Core.Filter.AimFilter", names);
             Assert.Contains("HoverAim.Core.Log.LogWriter", names);
+        }
+    }
+
+    [Fact]
+    public void PluginLeavesOutTheSimulator()
+    {
+        var md = Open(out var pe);
+        using (pe)
+        {
+            var sim = md.TypeDefinitions.Select(h => md.GetTypeDefinition(h))
+                .Where(t => md.GetString(t.Namespace) == "HoverAim.Core.Sim")
+                .Select(t => md.GetString(t.Name)).ToList();
+            Assert.Empty(sim);
         }
     }
 

@@ -16,8 +16,8 @@
 
   <ItemGroup>
     <!-- HoverAim.Core's sources compiled in (not a project reference), so the plugin is one file. HoverAim.Sim builds
-         HoverAim.Core from the same files, so tuning runs the exact filter code. -->
-    <Compile Include="..\HoverAim.Core\**\*.cs" Exclude="..\HoverAim.Core\obj\**;..\HoverAim.Core\bin\**" LinkBase="Core" />
+         HoverAim.Core from the same files, so tuning runs the exact filter code. The simulator (Core/Sim) is left out: only the Sim and the tests use it. -->
+    <Compile Include="..\HoverAim.Core\**\*.cs" Exclude="..\HoverAim.Core\obj\**;..\HoverAim.Core\bin\**;..\HoverAim.Core\Sim\**" LinkBase="Core" />
   </ItemGroup>
 
 </Project>

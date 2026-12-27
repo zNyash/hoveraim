@@ -5,6 +5,7 @@
 //   can run hundreds of parameter sets without starting a process or reading a log each time. Ends on EOF.
 // Output: little-endian records of float64 t (UTC unix s), float32 x, float32 y (tablet units).
 using HoverAim.Core.Filter;
+using HoverAim.Core.Sim;
 using HoverAim.Core.Log;
 
 if (args is ["--defaults"])

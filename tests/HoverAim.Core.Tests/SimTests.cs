@@ -1,5 +1,6 @@
 using System.Numerics;
 using HoverAim.Core.Filter;
+using HoverAim.Core.Sim;
 using HoverAim.Core.Log;
 
 namespace HoverAim.Core.Tests;

@@ -25,6 +25,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\HoverAim.Core\HoverAim.Core.csproj" />
+    <!-- Built first (so dotnet test has a plugin to inspect) but not referenced: the plugin carries its own copy of Core. -->
+    <ProjectReference Include="..\..\src\HoverAim.Plugin\HoverAim.Plugin.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Where the plugin build lands for this configuration; PluginAssemblyTests reads it back. -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>PluginDll</_Parameter1>
+      <_Parameter2>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', '..', 'src', 'HoverAim.Plugin', 'bin', '$(Configuration)', '$(TargetFramework)', 'HoverAim.dll'))</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
 </Project>
