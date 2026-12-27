@@ -1,0 +1,622 @@
+{
+ "covered": {
+  "cache": [
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 3,
+   "replays_near": 3,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": false,
+    "label": "",
+    "name": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr",
+    "offset": 0.137,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.999945,
+     130.000086
+    ],
+    "replay": true,
+    "song_range": [
+     0.0,
+     59992.4
+    ],
+    "source": "replay"
+   }
+  ],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008579924000.osr: mode 1 is not osu!standard",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-134425008589924000.osr: beatmap xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx not in osu!.db"
+  ],
+  "sync_failed": [],
+  "why": {
+   "no_beatmap": 1,
+   "not_standard": 1
+  }
+ },
+ "covered_cached": {
+  "cache": [
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 3,
+   "replays_near": 3,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": false,
+    "label": "",
+    "name": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr",
+    "offset": 0.137,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.999945,
+     130.000086
+    ],
+    "replay": true,
+    "song_range": [
+     0.0,
+     59992.4
+    ],
+    "source": "replay"
+   }
+  ],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008579924000.osr: mode 1 is not osu!standard",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-134425008589924000.osr: beatmap xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx not in osu!.db"
+  ],
+  "sync_failed": [],
+  "why": {
+   "no_beatmap": 1,
+   "not_standard": 1
+  }
+ },
+ "file_missing_replay": {
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 1,
+   "replays_near": 1,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr: beatmap file missing (<tmp>/osu/Songs/f/map.osu)",
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): beatmap mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm not found"
+  ],
+  "sync_failed": [],
+  "why": {
+   "no_beatmap": 2
+  }
+ },
+ "file_missing_tosu": {
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): beatmap mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm not found"
+  ],
+  "sync_failed": [],
+  "why": {
+   "no_beatmap": 1
+  }
+ },
+ "not_logged": {
+  "found": {
+   "logs": 1,
+   "overlapped": 0,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 3,
+   "replays_near": 3,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008579924000.osr: mode 1 is not osu!standard",
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr: only 25% of the play was logged",
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-134425008589924000.osr: only 27% of the play was logged",
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): only 75% of the play was logged"
+  ],
+  "sync_failed": [],
+  "why": {
+   "not_logged": 3,
+   "not_standard": 1
+  }
+ },
+ "raises_replay": {
+  "cache": [
+   false,
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 1,
+   "replays_near": 1,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": true,
+    "label": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "name": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "offset": -0.03,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.998509,
+     130.018964
+    ],
+    "replay": false,
+    "song_range": [
+     0.0,
+     57900.0
+    ],
+    "source": "tosu"
+   }
+  ],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr: sync failed (boom)"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": false,
+    "end": 1798027259.992,
+    "failed": false,
+    "key": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "replay",
+    "sources": [
+     "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr",
+     "s.haim"
+    ],
+    "start": 1798027200.0
+   }
+  ],
+  "why": {
+   "sync": 1
+  }
+ },
+ "raises_tosu": {
+  "cache": [
+   false
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): could not be synced (boom)"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": true,
+    "end": 1798027258.067,
+    "failed": true,
+    "key": "tosu:tosu-2026-12-23.jsonl@1798027200-57900",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "tosu",
+    "sources": [
+     "tosu",
+     "s.haim"
+    ],
+    "start": 1798027200.167
+   }
+  ],
+  "why": {
+   "sync": 1
+  }
+ },
+ "raises_tosu_again": {
+  "cache": [
+   false
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): could not be synced (boom)"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": true,
+    "end": 1798027258.067,
+    "failed": true,
+    "key": "tosu:tosu-2026-12-23.jsonl@1798027200-57900",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "tosu",
+    "sources": [
+     "tosu",
+     "s.haim"
+    ],
+    "start": 1798027200.167
+   }
+  ],
+  "why": {
+   "sync": 1
+  }
+ },
+ "replay_then_tosu": {
+  "cache": [
+   true,
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 1,
+   "replays_near": 1,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": false,
+    "label": "",
+    "name": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008199864000.osr",
+    "offset": 0.137,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.99994,
+     129.999959
+    ],
+    "replay": true,
+    "song_range": [
+     0.0,
+     19986.4
+    ],
+    "source": "replay"
+   },
+   {
+    "failed": true,
+    "label": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "name": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "offset": -0.03,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.99994,
+     129.999959
+    ],
+    "replay": false,
+    "song_range": [
+     0.0,
+     57900.0
+    ],
+    "source": "tosu"
+   }
+  ],
+  "skipped": [],
+  "sync_failed": [],
+  "why": {}
+ },
+ "tosu_failed": {
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": true,
+    "label": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "name": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "offset": -0.03,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.98566,
+     130.008601
+    ],
+    "replay": false,
+    "song_range": [
+     0.0,
+     29850.0
+    ],
+    "source": "tosu"
+   }
+  ],
+  "skipped": [],
+  "sync_failed": [],
+  "why": {}
+ },
+ "tosu_only": {
+  "cache": [
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": true,
+    "label": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "name": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "offset": -0.03,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.998509,
+     130.018964
+    ],
+    "replay": false,
+    "song_range": [
+     0.0,
+     57900.0
+    ],
+    "source": "tosu"
+   }
+  ],
+  "skipped": [],
+  "sync_failed": [],
+  "why": {}
+ },
+ "transient_replay": {
+  "cache": [
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 1,
+   "replays_near": 1,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": true,
+    "label": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "name": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "offset": -0.03,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.998509,
+     130.018964
+    ],
+    "replay": false,
+    "song_range": [
+     0.0,
+     57900.0
+    ],
+    "source": "tosu"
+   }
+  ],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr: sync failed (disk went away)"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": false,
+    "end": 1798027259.992,
+    "failed": false,
+    "key": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "replay",
+    "sources": [
+     "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr",
+     "s.haim"
+    ],
+    "start": 1798027200.0
+   }
+  ],
+  "why": {
+   "sync": 1
+  }
+ },
+ "transient_tosu": {
+  "cache": [],
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): could not be synced (disk went away)"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": true,
+    "end": 1798027258.067,
+    "failed": true,
+    "key": "tosu:tosu-2026-12-23.jsonl@1798027200-57900",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "tosu",
+    "sources": [
+     "tosu",
+     "s.haim"
+    ],
+    "start": 1798027200.167
+   }
+  ],
+  "why": {
+   "sync": 1
+  }
+ },
+ "transient_tosu_again": {
+  "cache": [
+   true
+  ],
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [
+   {
+    "failed": true,
+    "label": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "name": "tosu tosu-2026-12-23.jsonl@1798027200 (failed)",
+    "offset": -0.03,
+    "ok": true,
+    "pf": [
+     2.25,
+     383.998509,
+     130.018964
+    ],
+    "replay": false,
+    "song_range": [
+     0.0,
+     57900.0
+    ],
+    "source": "tosu"
+   }
+  ],
+  "skipped": [],
+  "sync_failed": [],
+  "why": {}
+ },
+ "unreadable_replay": {
+  "found": {
+   "logs": 1,
+   "overlapped": 2,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 1,
+   "replays_near": 1,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm-134425008599924000.osr: beatmap could not be read (could not convert string to float: 'abc')",
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): could not be synced (could not convert string to float: 'abc')"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": true,
+    "end": 1798027258.067,
+    "failed": true,
+    "key": "tosu:tosu-2026-12-23.jsonl@1798027200-57900",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "tosu",
+    "sources": [
+     "tosu",
+     "s.haim"
+    ],
+    "start": 1798027200.167
+   }
+  ],
+  "why": {
+   "no_beatmap": 1,
+   "sync": 1
+  }
+ },
+ "unreadable_tosu": {
+  "found": {
+   "logs": 1,
+   "overlapped": 1,
+   "plays_dir": "<tmp>/plays",
+   "recordings": 1,
+   "replay_dir": "<tmp>/osu/Data/r",
+   "replays": 0,
+   "replays_near": 0,
+   "tosu_plays": 1
+  },
+  "plays": [],
+  "skipped": [
+   "tosu tosu-2026-12-23.jsonl@1798027200 (failed): could not be synced (could not convert string to float: 'abc')"
+  ],
+  "sync_failed": [
+   {
+    "beatmap_is_none": true,
+    "end": 1798027258.067,
+    "failed": true,
+    "key": "tosu:tosu-2026-12-23.jsonl@1798027200-57900",
+    "md5": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+    "mods": 0,
+    "source": "tosu",
+    "sources": [
+     "tosu",
+     "s.haim"
+    ],
+    "start": 1798027200.167
+   }
+  ],
+  "why": {
+   "sync": 1
+  }
+ }
+}
