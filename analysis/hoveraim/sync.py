@@ -21,7 +21,7 @@ SNAP_SCALE = 0.01        # a fitted scale this close to the config's is the conf
 COARSE_STEPS = 5         # the first look at the offsets: every 5th step of the 5 ms grid (25 ms)...
 COARSE_FRAME_STRIDE = 4  # ...with every 4th replay frame (not for plays with fewer than COARSE_MIN_FRAMES frames)
 COARSE_MIN_FRAMES = 800
-COARSE_KEEP = 3          # offsets looked at closely: the best three of the first look
+COARSE_KEEP = 5          # offsets looked at closely: the best five of the first look (a loop every 0.6 s has seven peaks)
 REFINE_STEPS = 6         # each looked at 6 steps (30 ms) either side, on the 5 ms grid, with every frame
 SYNC_VERSION = 2         # bumped when sync can match plays it could not before: cached failures are tried again
 

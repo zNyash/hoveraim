@@ -158,9 +158,9 @@ import hoveraim.sync as sync_mod  # noqa: E402
 def _both(monkeypatch, log, rep, *args):
     """(new scan, the old full scan) for the same play."""
     new = fine_sync(log, rep, coarse_start(rep), *args)
-    monkeypatch.setattr(sync_mod, "find_playfield", ref.find_playfield)
-    old = fine_sync(log, rep, coarse_start(rep), *args)
-    monkeypatch.undo()
+    with monkeypatch.context() as m:  # undoes only this patch, not the conftest safety patches
+        m.setattr(sync_mod, "find_playfield", ref.find_playfield)
+        old = fine_sync(log, rep, coarse_start(rep), *args)
     return new, old
 
 
@@ -201,11 +201,11 @@ def test_coarse_to_fine_same_offset_on_a_short_play(monkeypatch):
     _same_sync(new, old)
 
 
-@pytest.mark.parametrize("period, wobble", [(0.6, 0.1), (0.9, 0.02), (1.2, 0.1), (1.5, 0.02)])
+@pytest.mark.parametrize("period, wobble", [(0.6, 0.02), (0.6, 0.1), (0.9, 0.02), (1.2, 0.1), (1.5, 0.02)])
 def test_coarse_to_fine_on_a_looping_stream_map(monkeypatch, period, wobble):
     """The same loop all the way through: the offsets a loop apart fit almost as well as the right one, so the
-    coarse scan has near-tied peaks and has to keep more than one. (Seven peaks within 2% of each other, a loop
-    every 0.6 s with a 2% wobble, is more than the three kept can sort out: not asserted.)"""
+    coarse scan has near-tied peaks and has to keep several. A loop every 0.6 s with a 2% wobble makes seven
+    peaks within +-2 s, more than three kept candidates sort out."""
     import synth
 
     def loop(song_ms):
@@ -225,5 +225,6 @@ def test_coarse_to_fine_does_a_fraction_of_the_work(monkeypatch):
     real = sync_mod._free_residual
     monkeypatch.setattr(sync_mod, "_free_residual", lambda *a, **k: (calls.append(len(a[2])), real(*a, **k))[1])
     fine_sync(log, rep, coarse_start(rep))
-    assert len(calls) <= 161 + 3 * 13  # 25 ms steps over +-2 s, then 13 steps around each of 3 candidates
+    # 25 ms steps over +-2 s, then 13 steps around each kept candidate
+    assert len(calls) <= 161 + sync_mod.COARSE_KEEP * 13
     assert sum(calls) < 0.25 * 801 * len(rep.frames)
