@@ -1,0 +1,1 @@
+{"oracle":"analysis/hoveraim/beatmap.py:38","python_version":"0.2.5","reader":"beatmap","input":"empty.osu","args":{},"expected":{"objects":[],"cs":5.0,"od":5.0,"title":"","version":"","radius_osupx":31.999999999999996,"mods":{"0":{"objects":[],"cs":5.0,"od":5.0},"2":{"objects":[],"cs":2.5,"od":2.5},"16":{"objects":[],"cs":6.5,"od":7.0},"18":{"objects":[],"cs":3.25,"od":3.5}}}}

@@ -1,0 +1,31 @@
+osu file format v14
+
+// a comment before any section
+[General]
+AudioFilename: a.mp3
+
+[Metadata]
+Title:Jöhn's Song
+  Version: Hard 
+   
+[Difficulty]
+HPDrainRate:5
+CircleSize: 4.2
+OverallDifficulty:8
+
+[Events]
+//Background and Video events
+0,0,"bg.jpg",0,0
+
+[HitObjects]
+256,192,3000,5,0
+64,96,1000,1,0
+10,20,1000,1,0
+  100.5,-8.5e1,1500,2,0,B|200:200|300:100,1,150
+// a comment between objects
+
+256,192,2000,12,0,4000
+1,2,3
+300,50,2500,128,0,2800:0:0:0:0:
+70,80,3500,6,0
+5,6,4000,1

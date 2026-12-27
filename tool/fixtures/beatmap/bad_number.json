@@ -1,0 +1,1 @@
+{"oracle":"analysis/hoveraim/beatmap.py:38","python_version":"0.2.5","reader":"beatmap","input":"bad_number.osu","args":{},"expected_error":"bad_line"}

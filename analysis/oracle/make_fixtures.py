@@ -28,6 +28,7 @@ sys.path.insert(0, str(ANALYSIS))
 sys.path.insert(0, str(ANALYSIS / "tests"))
 
 import hoveraim  # noqa: E402
+import hoveraim.beatmap  # noqa: E402
 import hoveraim.osudb  # noqa: E402
 import synth  # noqa: E402,F401
 from conftest import _str, frames_text, to_ticks, write_haim, write_osr, write_osudb  # noqa: E402,F401
@@ -37,18 +38,21 @@ FIXTURES = ANALYSIS.parent / "tool" / "fixtures"
 # module name -> writes that module's inputs and cases into FIXTURES/<module>/
 GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_haim(directory),
                                                  "osr": lambda directory: gen_osr(directory),
-                                                 "osudb": lambda directory: gen_osudb(directory)}
+                                                 "osudb": lambda directory: gen_osudb(directory),
+                                                 "beatmap": lambda directory: gen_beatmap(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
                                                     "osr": lambda p, a: read_osr_case(p, a),
                                                     "osr_filetime": lambda p, a: osr_filetime_case(p, a),
-                                                    "osudb": lambda p, a: read_osudb_case(p, a)}
+                                                    "osudb": lambda p, a: read_osudb_case(p, a),
+                                                    "beatmap": lambda p, a: read_beatmap_case(p, a)}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
 ERROR_KINDS: dict[type[BaseException] | str, str] = {
     "not a HoverAim log": "not_a_log", "truncated header": "truncated_header",
-    "unsupported log version": "unsupported_version", struct.error: "truncated"}
+    "unsupported log version": "unsupported_version", "bad line": "bad_line",
+    struct.error: "truncated"}
 
 
 def columns(records) -> dict[str, list]:
@@ -222,6 +226,77 @@ def gen_osudb(directory: Path) -> None:
     for name, data in files.items():
         (directory / f"{name}.db").write_bytes(data)
         write_case("osudb", name, reader="osudb", input=f"{name}.db", args={}, oracle="analysis/hoveraim/osudb.py:38")
+
+
+def beatmap_json(bm) -> dict:
+    return {"objects": [{"time_ms": o.time_ms, "x": o.x, "y": o.y, "kind": o.kind} for o in bm.objects],
+            "cs": bm.cs, "od": bm.od}
+
+
+def read_beatmap_case(path: Path, args: dict) -> dict:
+    try:
+        bm = hoveraim.beatmap.parse_osu(path)
+    except ValueError as exc:  # float()/int() on a bad number; the message names the number, not a kind
+        raise ValueError(f"{path}: bad line ({exc})") from exc
+    out = {**beatmap_json(bm), "title": bm.title, "version": bm.version, "radius_osupx": bm.radius_osupx,
+           "mods": {str(mods): beatmap_json(hoveraim.beatmap.apply_mods(bm, mods)) for mods in (0, 2, 16, 18)}}
+    if "speed_of" in args:
+        out["speed_of"] = [hoveraim.beatmap.speed_of(mods) for mods in args["speed_of"]]
+    return out
+
+
+BEATMAP_BASIC = """osu file format v14
+
+// a comment before any section
+[General]
+AudioFilename: a.mp3
+
+[Metadata]
+Title:Jöhn's Song
+  Version: Hard 
+   
+[Difficulty]
+HPDrainRate:5
+CircleSize: 4.2
+OverallDifficulty:8
+
+[Events]
+//Background and Video events
+0,0,"bg.jpg",0,0
+
+[HitObjects]
+256,192,3000,5,0
+64,96,1000,1,0
+10,20,1000,1,0
+  100.5,-8.5e1,1500,2,0,B|200:200|300:100,1,150
+// a comment between objects
+
+256,192,2000,12,0,4000
+1,2,3
+300,50,2500,128,0,2800:0:0:0:0:
+70,80,3500,6,0
+5,6,4000,1
+"""
+
+
+def gen_beatmap(directory: Path) -> None:
+    basic = BEATMAP_BASIC.encode()
+    bom = b"\xef\xbb\xbf"  # Python keeps the BOM, so a first line "[Metadata]" is no section header
+    files = {
+        "basic": basic,
+        "crlf": basic.replace(b"\n", b"\r\n"),
+        "bom": bom + b"[Metadata]\nTitle:Lost\n[Difficulty]\nCircleSize:3\n[HitObjects]\n1,2,3,1\n",
+        "invalid_utf8": b"[Metadata]\nTitle:T\xff\xfeX\n[HitObjects]\n1,2,3,1\n",
+        "defaults": b"[HitObjects]\n10,20,30,1\n",
+        "empty": b"",
+        "bad_number": b"[Difficulty]\nCircleSize:abc\n",
+        "bad_type": b"[HitObjects]\n1,2,3,1.5\n",
+    }
+    for name, data in files.items():
+        (directory / f"{name}.osu").write_bytes(data)
+        args = {"speed_of": [0, 64, 256, 320, 512]} if name == "basic" else {}
+        write_case("beatmap", name, reader="beatmap", input=f"{name}.osu", args=args,
+                   oracle="analysis/hoveraim/beatmap.py:38")
 
 
 def json_safe(x):
