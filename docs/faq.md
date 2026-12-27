@@ -21,8 +21,8 @@ this.
 
 ### Is it vibecoded?
 
-Yeah. I designed it and I know how it works, but Claude (Anthropic's AI) wrote the code and the docs, and I didn't
-read the code line by line. I test it on my own tablet and plays, and the tests have to pass before a release. More
+Yeah. I designed it and I know how it works, but Claude wrote the code, and I didn't read it line by line. The
+README, this FAQ and How it works are mostly mine, the other docs Claude wrote from how I explained things. I test it on my own tablet and plays, and the tests have to pass before a release. More
 in the README's [Made with AI](../README.md#made-with-ai) part.
 
 ### Does it work with osu!lazer?
