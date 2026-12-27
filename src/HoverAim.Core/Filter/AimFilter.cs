@@ -75,15 +75,14 @@ public sealed class AimFilter
             fc /= 1 + _p.BrakingWeight * Math.Clamp(-_accel / _p.BrakingRefAccel, 0, 1);
         }
 
-        var k = StreamLikeness(t, x, s);
-        double fcAcross;
+        var k = _stream.Evaluate(t, _vel, x, s);
 
         var am = Alpha(AxisCutoffHz, dt);
         _mxx += am * (_vel.X * _vel.X - _mxx);
         _mxy += am * (_vel.X * _vel.Y - _mxy);
         _myy += am * (_vel.Y * _vel.Y - _myy);
         var (axis, coherence) = MotionAxis();
-        fcAcross = fc * (1 - _p.StreamSteadiness * k * coherence);
+        var fcAcross = fc * (1 - _p.StreamSteadiness * k * coherence);
 
         var posPrev = _pos;
         var d = x - _pos;
@@ -110,17 +109,14 @@ public sealed class AimFilter
         return (new Vector2((float)Math.Cos(theta), (float)Math.Sin(theta)), root / tr);
     }
 
-    /// <summary>0..1: small back-and-forth movement (reversals) or steady-speed movement both count as stream-like.</summary>
-    private double StreamLikeness(double t, Vector2 x, double s) => _stream.Evaluate(t, _vel, x, s);
+    /// <summary>The smoothed point at the latest report: what the glide in <see cref="Sample"/> heads to.</summary>
+    public Vector2 FilteredPosition => _pos;
 
     /// <summary>
     /// Output between reports: glide in a straight line from where the cursor was when the latest report
     /// arrived to the new filtered point, over about one report gap. Never overshoots and never stops dead
     /// mid-move; costs about half a report gap of delay compared with jumping to each report.
     /// </summary>
-    /// <remarks>FilteredPosition, below, is the smoothed point at the latest report (what the glide heads to).</remarks>
-    public Vector2 FilteredPosition => _pos;
-
     public Vector2 Sample(double t)
     {
         if (!_started) return Vector2.Zero;
@@ -173,6 +169,7 @@ internal sealed class StreamDetector
 
     private static bool Reverses(Vector2 a, Vector2 b) => Vector2.Dot(a, b) < -0.5f;
 
+    /// <summary>0..1: small back-and-forth movement (reversals) or steady-speed movement both count as stream-like.</summary>
     public double Evaluate(double t, Vector2 vel, Vector2 x, double s)
     {
         if (s >= MovingSpeedMmS) Enqueue(t, vel / (float)s, x, s);

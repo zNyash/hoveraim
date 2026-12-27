@@ -15,10 +15,8 @@ public static class OsuProcess
     public static IOsuProcess ForThisOs() =>
         OperatingSystem.IsWindows() ? new WindowsOsuProcess() : new LinuxOsuProcess();
 
-    /// <summary>A process name that is osu! stable: "osu!.exe" (under Wine) or "osu!". Not tosu, not osu-winello.</summary>
-    public static bool IsOsuName(string name) => name.Trim() is "osu!.exe" or "osu!";
-
-    /// <summary>The same check on the raw bytes of a comm file (ASCII), without making a string.</summary>
+    /// <summary>A process name that is osu! stable, on the raw bytes of a comm file (ASCII, no string made):
+    /// "osu!.exe" (under Wine) or "osu!". Not tosu, not osu-winello.</summary>
     public static bool IsOsuComm(ReadOnlySpan<byte> comm)
     {
         var s = comm;
@@ -27,7 +25,7 @@ public static class OsuProcess
         return s.SequenceEqual("osu!.exe"u8) || s.SequenceEqual("osu!"u8);
     }
 
-    private static bool IsSpace(byte b) => b is (byte)' ' or (byte)'\n' or (byte)'\r' or (byte)'\t';
+    private static bool IsSpace(byte b) => b is (byte)' ' or (byte)'\n' or (byte)'\r' or (byte)'\t' or (byte)'\v' or (byte)'\f';
 }
 
 /// <summary>Windows: asks for processes named "osu!" (names only; no handle to osu! is opened).</summary>

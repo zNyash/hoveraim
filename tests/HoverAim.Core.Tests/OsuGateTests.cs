@@ -85,11 +85,14 @@ public class OsuGateTests
     [InlineData("osu!.exe", true)]
     [InlineData("osu!", true)]
     [InlineData("osu!.exe\n", true)]
+    [InlineData(" osu!.exe\n", true)]
+    [InlineData("\tosu!\r\n", true)]
+    [InlineData("\vosu!\f", true)]
     [InlineData("osu-winello", false)]
     [InlineData("tosu", false)]
     [InlineData("osu", false)]
     [InlineData("", false)]
-    public void LinuxNameMatcher(string comm, bool expected) => Assert.Equal(expected, OsuProcess.IsOsuName(comm));
+    public void LinuxNameMatcher(string comm, bool expected) => Assert.Equal(expected, OsuProcess.IsOsuComm(System.Text.Encoding.ASCII.GetBytes(comm)));
 
     [Fact]
     public void LinuxScanReadsOnlyCommNames()

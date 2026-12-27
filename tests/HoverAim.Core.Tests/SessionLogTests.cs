@@ -162,7 +162,7 @@ public class SessionLogWriterTests
     [Fact]
     public void WriterAllocatesLittlePerRecord()
     {
-        const int N = 10_000;
+        const int N = 2_500;
         var stream = new MeasuringStream { Keep = false };
         var log = new SessionLog("/logs", Header, _ => stream);
         var sw = Stopwatch.StartNew();

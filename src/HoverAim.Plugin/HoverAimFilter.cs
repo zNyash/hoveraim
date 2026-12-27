@@ -15,7 +15,6 @@ namespace HoverAim.Plugin;
 [PluginName("HoverAim Filter")]
 public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceReport>, IDisposable
 {
-    private static readonly FilterParams D = new();
     private AimFilter? _filter;
     private FilterParams? _params;
     private long _lastLogTicks;
