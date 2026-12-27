@@ -253,7 +253,7 @@ def test_measuring_errors_are_never_cached(tmp_path, monkeypatch):
         raise RuntimeError("out of memory, maybe")
     monkeypatch.setattr(an, "movements", boom)
     cache = AnalysisCache(tmp_path / "cache")
-    assert an.analyze(osu, logs, cache=cache).movements == []
+    assert len(an.analyze(osu, logs, cache=cache).movements) == 0
     monkeypatch.setattr(an, "movements", real)
     seen = _count(monkeypatch)
     assert an.analyze(osu, logs, cache=cache).movements
@@ -274,3 +274,36 @@ def test_old_entries_are_pruned_and_used_ones_kept(tmp_path):
     an.analyze(osu, logs, cache=AnalysisCache(folder))
     assert not old.exists()
     assert all(f.exists() and f.stat().st_mtime > long_ago + 86400 for f in used)  # touched on use
+
+
+def test_schema_1_entries_miss(tmp_path, monkeypatch):
+    from hoveraim import analysis_cache
+    osu, logs = _osu_dir(tmp_path)
+    cache = AnalysisCache(tmp_path / "cache")
+    monkeypatch.setattr(analysis_cache, "CACHE_SCHEMA", 1)
+    an.analyze(osu, logs, cache=cache)  # stored under the schema-1 keys
+    monkeypatch.setattr(analysis_cache, "CACHE_SCHEMA", 2)
+    seen = _count(monkeypatch)
+    again = an.analyze(osu, logs, cache=AnalysisCache(tmp_path / "cache"))
+    assert seen["sync"] == 1 and seen["measure"] >= 1  # not used: the play is read again
+    _same(an.analyze(osu, logs), again)
+
+
+def test_an_entry_holding_a_list_of_movements_is_measured_again(tmp_path, monkeypatch):
+    import pickle
+    osu, logs = _osu_dir(tmp_path)
+    cache_dir = tmp_path / "cache"
+    an.analyze(osu, logs, cache=AnalysisCache(cache_dir))
+    changed = 0
+    for f in cache_dir.glob("*.pkl"):
+        d = pickle.loads(f.read_bytes())
+        if isinstance(d["value"], dict) and "measured" in d["value"]:
+            movs, sh, prof = d["value"]["measured"]
+            d["value"]["measured"] = (list(movs), sh, prof)  # the old layout under a current key
+            f.write_bytes(pickle.dumps(d))
+            changed += 1
+    assert changed
+    seen = _count(monkeypatch)
+    again = an.analyze(osu, logs, cache=AnalysisCache(cache_dir))
+    assert seen["measure"] >= 1 and seen["sync"] == 0
+    _same(an.analyze(osu, logs), again)

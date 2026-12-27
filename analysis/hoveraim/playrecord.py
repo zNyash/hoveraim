@@ -163,8 +163,7 @@ def unsynced_record(play: Play) -> PlayRecord:
 def measure_play(play: Play) -> PlayRecord:
     log, sync, bm = play.log, play.sync, play.beatmap
     movs = movements(log, sync, bm)
-    jumps = [m for m in movs if m.kind == "jump"]
-    streams = [m for m in movs if m.kind == "stream"]
+    jumps, streams = movs.of_kind("jump"), movs.of_kind("stream")
 
     w0, w1 = play.wall_range
     t, units = _raw_in(log, w0, w1)
@@ -189,13 +188,13 @@ def measure_play(play: Play) -> PlayRecord:
 
     return PlayRecord(
         **_base(play),
-        jump_along_mm_x=_mean([m.err_x_mm for m in jumps]), jump_along_mm_y=_mean([m.err_y_mm for m in jumps]),
-        jump_sd_mm_x=_sd([m.err_x_mm for m in jumps]), jump_sd_mm_y=_sd([m.err_y_mm for m in jumps]),
-        stream_across_sd_osupx=_sd([m.across for m in streams]),
+        jump_along_mm_x=_mean(jumps.err_x_mm), jump_along_mm_y=_mean(jumps.err_y_mm),
+        jump_sd_mm_x=_sd(jumps.err_x_mm), jump_sd_mm_y=_sd(jumps.err_y_mm),
+        stream_across_sd_osupx=_sd(streams.across),
         shake_hold_mm=float(shake_hold),
         stop_error_osupx=_stop_error(play, t, units),
-        stream_gap_ms=_median([m.gap_ms for m in streams]),
-        jump_dist_osupx=_median([m.distance_osupx for m in jumps]),
+        stream_gap_ms=_median(streams.gap_ms),
+        jump_dist_osupx=_median(jumps.distance_osupx),
         results=results,
     )
 

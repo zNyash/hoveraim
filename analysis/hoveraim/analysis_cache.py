@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 PRUNE_DAYS = 30  # an entry not used for this long is deleted
-CACHE_SCHEMA = 1  # bump by hand when what is cached changes shape without the code hash noticing
+CACHE_SCHEMA = 2  # bump by hand when what is cached changes shape without the code hash noticing
 
 
 @functools.lru_cache(maxsize=1)

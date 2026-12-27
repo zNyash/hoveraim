@@ -1,10 +1,9 @@
 """Where the play area should sit: aim by spot on the playfield, and how far to move the area."""
 from __future__ import annotations
 
-from operator import attrgetter
-
 import numpy as np
 
+from .metrics import as_table
 from .numeric import finite_mean
 
 MIN_SPOT_JUMPS = 50     # jumps on each compared side (top/bottom row, left/right column) before a move is suggested
@@ -54,16 +53,11 @@ def spot_errors(movs, area: dict) -> list[list[dict]]:
     """The playfield cut into 3 x 3 spots by where each jump's circle was (row 0 = top). Per spot: the mean reach
     error in tablet mm (+ = overshoot, - = stopped short), its spread, the jump count, and where you land on
     average (osu!px on the screen axes, for the arrow). Only jumps played on an area of this size count."""
-    movs = list(movs)
-
-    def col(name: str) -> np.ndarray:
-        return np.fromiter(map(attrgetter(name), movs), float, len(movs))
-
-    tx, ty, along = col("target_x"), col("target_y"), col("along_mm")
-    aw, ah = col("area_w_mm"), col("area_h_mm")
-    err_x, err_y, play = col("err_osu_x"), col("err_osu_y"), col("play")
-    kind = np.array(list(map(attrgetter("kind"), movs)), dtype=str)
-    use = (kind == "jump") & np.isfinite(tx) & np.isfinite(ty) & np.isfinite(along)
+    movs = as_table(movs)
+    tx, ty, along = movs.target_x, movs.target_y, movs.along_mm
+    aw, ah = movs.area_w_mm, movs.area_h_mm
+    err_x, err_y, play = movs.err_osu_x, movs.err_osu_y, movs.play.astype(float)
+    use = (movs.kind == "jump") & np.isfinite(tx) & np.isfinite(ty) & np.isfinite(along)
     use &= ~(np.isfinite(aw) & (np.abs(aw - area["w"]) > SAME_AREA_MM))
     use &= ~(np.isfinite(ah) & (np.abs(ah - area["h"]) > SAME_AREA_MM))
     row = np.clip(np.where(use, ty / 384.0 * 3, 0.0).astype(np.int64), 0, 2)

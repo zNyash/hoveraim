@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import warnings
 from functools import cached_property
-from operator import attrgetter
 
 import numpy as np
 
 from .mapping import area_from_header, screen_to_osu
-from .metrics import HOVER_BUCKET, OFFSETS_MS
+from .metrics import HOVER_BUCKET, OFFSETS_MS, MovementTable, as_table
 from .pen import pen_of
 from .numeric import finite_mean, finite_median, json_safe
 from .placement import (FINE, MAPS_NOTE, MAX_MOVE_MM, MIN_MOVE_MM, MIN_PLACEMENT_PLAYS, MIN_SPOT_JUMPS,  # noqa: F401
@@ -59,14 +58,14 @@ class _Cols:
     """The movements' fields as arrays, made once (on first use) for a whole report."""
 
     def __init__(self, movements):
-        self.movs = movements
+        self.movs = as_table(movements)
 
     def _col(self, name: str) -> np.ndarray:
-        return np.fromiter(map(attrgetter(name), self.movs), float, len(self.movs))
+        return np.asarray(getattr(self.movs, name), dtype=float)
 
     @cached_property
     def kind(self) -> np.ndarray:
-        return np.array(list(map(attrgetter("kind"), self.movs)), dtype=str)
+        return self.movs.kind
 
     def is_kind(self, *kinds) -> np.ndarray:
         return np.isin(self.kind, kinds)
@@ -313,15 +312,19 @@ def tablet(res, windows: dict | None = None) -> list:
     sized_area = None
     if ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0:
         sized_area = (round(float(ia["width_mm"]), 1), round(float(ia["height_mm"]), 1))
-    jumps_of: dict[int, list] = {}
-    for m in res.movements:
-        if m.kind == "jump":
-            jumps_of.setdefault(m.play, []).append(m)
+    all_jumps = as_table(res.movements).of_kind("jump")
+    by_play = np.argsort(all_jumps.play, kind="stable")  # each play's jumps together, in their original order
+    sorted_play = all_jumps.play[by_play]
+    jumps_of: dict[int, MovementTable] = {}
+    for pi in np.unique(sorted_play).tolist():
+        lo, hi = np.searchsorted(sorted_play, [pi, pi + 1], side="left")
+        jumps_of[pi] = all_jumps[by_play[lo:hi]]
     for (name, w_mm, h_mm), g in sorted(groups.items(), key=lambda kv: -kv[1]["last"]):
         order = sorted(g["areas"].items(), key=lambda kv: -kv[1])
         areas = []
         for a, n in order:
-            aim_mm = _mean_finite([m.along_mm for pi in g["plays_of"][a] for m in jumps_of.get(pi, [])])
+            aim_mm = _mean_finite(np.concatenate([jumps_of[pi].along_mm for pi in g["plays_of"][a] if pi in jumps_of]
+                                                 or [np.zeros(0)]))
             areas.append({"w": a[0], "h": a[1], "x": a[2], "y": a[3], "rotation": a[4], "plays": n, "aim_mm": aim_mm})
         for a in areas[1:]:
             a["label"] = area_label(a, areas[0])
@@ -329,7 +332,7 @@ def tablet(res, windows: dict | None = None) -> list:
         entry.update(_area_use(g["grid"], areas[0]) if areas else {"area_used": None, "hand_at": None})
         if areas:
             main = order[0][0]
-            movs = [m for pi in g["plays_of"][main] for m in jumps_of.get(pi, [])]
+            movs = MovementTable.concat(jumps_of[pi] for pi in g["plays_of"][main] if pi in jumps_of)
             entry["spots"] = spot_errors(movs, areas[0])
             size = sized_area if not out and sized_area is not None else None  # the suggestion is for the tablet in use
             entry["placement"] = placement(entry["spots"], areas[0], w_mm, h_mm, size=size)

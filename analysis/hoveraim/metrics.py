@@ -1,7 +1,7 @@
 """Aim measurements: over/underaim per movement, shake, and the informational ideal area."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from scipy.ndimage import uniform_filter1d
@@ -52,6 +52,123 @@ class Movement:
         return float(np.hypot(self.along, self.across))
 
 
+_COLUMN_NAMES = tuple(f.name for f in fields(Movement))
+_INT_COLUMNS = ("i", "play")
+
+
+@dataclass
+class MovementTable:
+    """Movements as columns: one numpy array per Movement field, same names. A play has hundreds of movements and a
+    history hundreds of thousands: as rows they are slow to build and to load from the analysis cache."""
+    i: np.ndarray
+    kind: np.ndarray
+    distance_osupx: np.ndarray
+    distance_mm_x: np.ndarray
+    distance_mm_y: np.ndarray
+    gap_ms: np.ndarray
+    along: np.ndarray
+    across: np.ndarray
+    err_x_mm: np.ndarray
+    err_y_mm: np.ndarray
+    hover: np.ndarray
+    area_w_mm: np.ndarray
+    area_h_mm: np.ndarray
+    err_osu_x: np.ndarray
+    err_osu_y: np.ndarray
+    radius_osupx: np.ndarray
+    target_x: np.ndarray
+    target_y: np.ndarray
+    along_mm: np.ndarray
+    play: np.ndarray
+
+    @classmethod
+    def from_columns(cls, cols: dict) -> "MovementTable":
+        out = {}
+        for name in _COLUMN_NAMES:
+            v = cols[name]
+            if name == "kind":
+                out[name] = np.array(list(v), dtype=str) if len(v) else np.zeros(0, dtype="<U1")
+            else:
+                out[name] = np.array(v, dtype=np.int64 if name in _INT_COLUMNS else np.float64)
+        return cls(**out)
+
+    @classmethod
+    def from_rows(cls, rows) -> "MovementTable":
+        rows = list(rows)
+        return cls.from_columns({n: [getattr(r, n) for r in rows] for n in _COLUMN_NAMES})
+
+    @classmethod
+    def empty(cls) -> "MovementTable":
+        return cls.from_columns({n: [] for n in _COLUMN_NAMES})
+
+    @classmethod
+    def concat(cls, tables) -> "MovementTable":
+        tables = list(tables)
+        if not tables:
+            return cls.empty()
+        return cls(**{n: np.concatenate([getattr(t, n) for t in tables]) for n in _COLUMN_NAMES})
+
+    def __getstate__(self) -> dict:
+        # Pickled small (this is what the analysis cache holds): a column with one value in it (the circle radius,
+        # the area, the play) is kept as that value, the kinds as codes, the counters in the smallest int that fits.
+        n = len(self)
+        state: dict = {"n": n}
+        for name in _COLUMN_NAMES:
+            col = getattr(self, name)
+            if name == "kind":
+                names, codes = np.unique(col, return_inverse=True)
+                state[name] = ("kind", names, codes.astype(np.uint8))
+            elif n and np.array_equal(col, np.full_like(col, col[0]), equal_nan=col.dtype.kind == "f"):
+                state[name] = ("same", col[:1].copy())
+            elif col.dtype == np.int64 and n and -(2**31) <= col.min() and col.max() < 2**31:
+                state[name] = ("int32", col.astype(np.int32))
+            else:
+                state[name] = ("array", col)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        n = state["n"]
+        for name in _COLUMN_NAMES:
+            how, *data = state[name]
+            if how == "kind":
+                col = data[0][data[1]] if n else np.zeros(0, dtype="<U1")
+            elif how == "same":
+                col = np.repeat(data[0], n)
+            elif how == "int32":
+                col = data[0].astype(np.int64)
+            else:
+                col = data[0]
+            setattr(self, name, col)
+
+    def __len__(self) -> int:
+        return len(self.i)
+
+    def _row(self, k: int) -> Movement:
+        return Movement(**{n: getattr(self, n)[k].item() for n in _COLUMN_NAMES})
+
+    def __iter__(self):
+        cols = [getattr(self, n).tolist() for n in _COLUMN_NAMES]
+        for vals in zip(*cols):
+            yield Movement(*vals)
+
+    def __getitem__(self, key):
+        if isinstance(key, (int, np.integer)):
+            return self._row(int(key))
+        return MovementTable(**{n: getattr(self, n)[key] for n in _COLUMN_NAMES})
+
+    def of_kind(self, *kinds: str) -> "MovementTable":
+        return self[np.isin(self.kind, kinds)]
+
+    def with_play(self, play: int) -> "MovementTable":
+        """The same movements, all marked as from this play (a new table; this one is left as it was)."""
+        return replace(self, play=np.full(len(self), play, dtype=np.int64))
+
+
+def as_table(movs) -> MovementTable:
+    """A MovementTable, from a table or from a list of Movement rows."""
+    return movs if isinstance(movs, MovementTable) else MovementTable.from_rows(movs)
+
+
 JUMP_MIN_DIAMETERS = 2.0  # a jump is farther than this many circle diameters (and slower than a stream)
 
 
@@ -83,10 +200,10 @@ def classify(gap_ms: float, dist: float, diameter: float) -> str:
 
 
 def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, radius: float,
-                   mm_per_osupx: np.ndarray, kinds: list[str] | None = None) -> list[Movement]:
+                   mm_per_osupx: np.ndarray, kinds: list[str] | None = None) -> MovementTable:
     """kinds: object kinds; a movement leaving a slider is measured from its head, so it gets kind "slider"
     and stays out of jump statistics."""
-    out = []
+    c: dict[str, list] = {n: [] for n in _COLUMN_NAMES}
     for i in range(1, len(targets)):
         if not np.all(np.isfinite(cursor[i])):
             continue
@@ -104,15 +221,27 @@ def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, r
             classify(float(times[i] - times[i - 1]), dist, 2 * radius)
         d_mm, e_mm = d * mm_per_osupx, e * mm_per_osupx
         n_mm = float(np.linalg.norm(d_mm))
-        along_mm = float(e_mm @ d_mm / n_mm) if n_mm > 0 else float("nan")
-        out.append(Movement(
-            i, kind, dist,
-            abs(d[0]) * mm_per_osupx[0], abs(d[1]) * mm_per_osupx[1], float(times[i] - times[i - 1]),
-            along, across,
-            e[0] * sx * mm_per_osupx[0], e[1] * sy * mm_per_osupx[1],
-            err_osu_x=float(e[0]), err_osu_y=float(e[1]), radius_osupx=float(radius),
-            target_x=float(targets[i][0]), target_y=float(targets[i][1]), along_mm=along_mm))
-    return out
+        c["i"].append(i)
+        c["kind"].append(kind)
+        c["distance_osupx"].append(dist)
+        c["distance_mm_x"].append(abs(d[0]) * mm_per_osupx[0])
+        c["distance_mm_y"].append(abs(d[1]) * mm_per_osupx[1])
+        c["gap_ms"].append(float(times[i] - times[i - 1]))
+        c["along"].append(along)
+        c["across"].append(across)
+        c["err_x_mm"].append(e[0] * sx * mm_per_osupx[0])
+        c["err_y_mm"].append(e[1] * sy * mm_per_osupx[1])
+        c["hover"].append(float("nan"))
+        c["area_w_mm"].append(float("nan"))
+        c["area_h_mm"].append(float("nan"))
+        c["err_osu_x"].append(float(e[0]))
+        c["err_osu_y"].append(float(e[1]))
+        c["radius_osupx"].append(float(radius))
+        c["target_x"].append(float(targets[i][0]))
+        c["target_y"].append(float(targets[i][1]))
+        c["along_mm"].append(float(e_mm @ d_mm / n_mm) if n_mm > 0 else float("nan"))
+        c["play"].append(-1)
+    return MovementTable.from_columns(c)
 
 
 def _mm_per_osupx(log: HaimLog, sync: PlaySync) -> np.ndarray:
@@ -125,19 +254,18 @@ def cursor_at(log: HaimLog, sync: PlaySync, song_ms: np.ndarray) -> np.ndarray:
     return pen_of(log).osu_at(sync, song_ms)
 
 
-def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
+def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> MovementTable:
     if not bm.objects:
-        return []
+        return MovementTable.empty()
     times = np.array([o.time_ms for o in bm.objects])
     targets = np.array([[o.x, o.y] for o in bm.objects])
     movs = movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync),
                           kinds=[o.kind for o in bm.objects])
-    if movs:
+    if len(movs):
         am = pen_of(log).area
-        hv = hover_at(log, sync.wall_of_song(np.array([times[m.i] for m in movs])))
-        for m, h in zip(movs, hv):
-            m.hover = float(h)
-            m.area_w_mm, m.area_h_mm = am.tablet_w_mm, am.tablet_h_mm
+        movs.hover = np.array(hover_at(log, sync.wall_of_song(times[movs.i])), dtype=np.float64)
+        movs.area_w_mm = np.full(len(movs), am.tablet_w_mm, dtype=np.float64)
+        movs.area_h_mm = np.full(len(movs), am.tablet_h_mm, dtype=np.float64)
     return movs
 
 
@@ -172,14 +300,14 @@ def hover_profile(log: HaimLog, sync: PlaySync, bm: Beatmap) -> dict[str, np.nda
     targets = np.array([[o.x, o.y] for o in bm.objects])
     movs = movements_from(targets, times, targets.copy(), bm.radius_osupx, np.ones(2),
                           kinds=[o.kind for o in bm.objects])
-    if not movs:
+    if not len(movs):
         return {}
     # every row in one lookup: the log is read once, not once per note
-    rows = _hover_lookup(*_hover_track(log), sync.wall_of_song(times[[m.i for m in movs]][:, None] + OFFSETS_MS))
+    rows = _hover_lookup(*_hover_track(log), sync.wall_of_song(times[movs.i][:, None] + OFFSETS_MS))
     out: dict[str, list[np.ndarray]] = {}
-    for m, row in zip(movs, rows):
+    for kind, row in zip(movs.kind.tolist(), rows):
         if np.isfinite(row).sum() >= len(row) // 2:
-            out.setdefault(m.kind, []).append(row)
+            out.setdefault(kind, []).append(row)
     return {k: np.vstack(v) for k, v in out.items()}
 
 
@@ -377,35 +505,32 @@ def shake(log: HaimLog, sync: PlaySync, bm: Beatmap, parts: dict | None = None) 
     return {"hold": _jitter_of(r, t, hold), "stream": _rms_valid(pt["across"], t, stream), "by_hover": by_hover}
 
 
-def ideal_area(movs: list[Movement], area_w_mm: float, area_h_mm: float) -> dict:
+def ideal_area(movs, area_w_mm: float, area_h_mm: float) -> dict:
     """Suggested area from jump over/underaim. Each jump is measured against the area it was played on
     (area_w_mm/area_h_mm are only for jumps that don't know theirs); each area's suggestion is weighted
-    by how much jump distance it has."""
-    jumps = [m for m in movs if m.kind == "jump"]
-
-    def area_of(m: Movement) -> tuple[float, float]:
-        w = m.area_w_mm if np.isfinite(m.area_w_mm) else area_w_mm
-        h = m.area_h_mm if np.isfinite(m.area_h_mm) else area_h_mm
-        return float(w), float(h)
-
-    groups: dict[tuple[float, float], list[Movement]] = {}
-    for m in jumps:
-        groups.setdefault(area_of(m), []).append(m)
+    by how much jump distance it has. movs: a MovementTable (or a list of Movement)."""
+    jumps = as_table(movs).of_kind("jump")
+    w = np.where(np.isfinite(jumps.area_w_mm), jumps.area_w_mm, area_w_mm)
+    h = np.where(np.isfinite(jumps.area_h_mm), jumps.area_h_mm, area_h_mm)
+    keys = list(zip(w.tolist(), h.tolist()))
+    groups: dict[tuple[float, float], list[int]] = {}
+    for k, key in enumerate(keys):
+        groups.setdefault(key, []).append(k)
 
     def axis(dist, err, size_of):
         """Pooled overaim factor and the distance-weighted suggested size along one axis."""
         sw = swk = sws = 0.0
-        for area, ms in groups.items():
-            d = np.array([dist(m) for m in ms])
-            e = np.array([err(m) for m in ms])
-            w = float(np.sum(d * d))
-            if w <= 0:
+        for area, idx in groups.items():
+            d = dist[idx]
+            e = err[idx]
+            wt = float(np.sum(d * d))
+            if wt <= 0:
                 continue
-            k = float(np.sum(d * e) / w)
-            sw, swk, sws = sw + w, swk + w * k, sws + w * size_of(area) * (1 + k)
-        return (swk / sw, sws / sw) if sw > 0 else (0.0, size_of(area_of(jumps[-1])) if jumps else 0.0)
+            k = float(np.sum(d * e) / wt)
+            sw, swk, sws = sw + wt, swk + wt * k, sws + wt * size_of(area) * (1 + k)
+        return (swk / sw, sws / sw) if sw > 0 else (0.0, size_of(keys[-1]) if len(jumps) else 0.0)
 
-    kx, width = axis(lambda m: m.distance_mm_x, lambda m: m.err_x_mm, lambda a: a[0])
-    ky, height = axis(lambda m: m.distance_mm_y, lambda m: m.err_y_mm, lambda a: a[1])
-    areas = [{"width_mm": a[0], "height_mm": a[1], "n": len(ms)} for a, ms in groups.items()]
+    kx, width = axis(jumps.distance_mm_x, jumps.err_x_mm, lambda a: a[0])
+    ky, height = axis(jumps.distance_mm_y, jumps.err_y_mm, lambda a: a[1])
+    areas = [{"width_mm": a[0], "height_mm": a[1], "n": len(idx)} for a, idx in groups.items()]
     return {"k_x": kx, "k_y": ky, "width_mm": width, "height_mm": height, "n": len(jumps), "areas": areas}

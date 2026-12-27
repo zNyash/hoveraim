@@ -11,7 +11,7 @@ from .analysis_cache import AnalysisCache, play_cache_key
 from .beatmap import Beatmap, apply_mods, parse_osu
 from .haimlog import HaimLog, join_tracks, read_haim
 from .mapping import Playfield, area_from_header, osu_resolution, playfield_guess
-from .metrics import Movement, hover_profile, ideal_area, movements, shake, shake_parts
+from .metrics import MovementTable, hover_profile, ideal_area, movements, shake, shake_parts
 from .osr import Replay, filetime_from_name, read_osr
 from .numeric import finite_median
 from .osudb import load_osudb
@@ -51,7 +51,7 @@ class Play:
 @dataclass
 class AnalysisResult:
     plays: list[Play] = field(default_factory=list)       # ok and flagged
-    movements: list[Movement] = field(default_factory=list)
+    movements: MovementTable | list = field(default_factory=list)  # a MovementTable once analyzed
     shake: dict = field(default_factory=dict)
     ideal_area: dict = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
@@ -257,7 +257,7 @@ def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ex
 
     shakes = []
     known = {id(p): memo.of_play[id(p)][1]["measured"] for p in res.good_plays
-             if "measured" in memo.of_play.get(id(p), ("", {}))[1]}
+             if _is_measured(memo.of_play.get(id(p), ("", {}))[1].get("measured"))}
     todo = [p for p in res.good_plays if id(p) not in known]
     _SHAKE_PARTS.clear()  # made here, before the workers start, so plays on one log share them
     for p in todo:
@@ -276,17 +276,17 @@ def _analyze(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, *, ex
             memo.put(key, dict(entry, measured=got))
         measured.append(got)
     profile_rows: dict = {}
+    parts: list[MovementTable] = []
     for pi, (p, got) in enumerate(zip(res.good_plays, measured)):
         if isinstance(got, str):
             res.skip("measure", f"{p.name}: measuring failed ({got})")
             continue
         movs, sh, prof = got
-        for m in movs:
-            m.play = pi
-        res.movements += movs
+        parts.append(movs.with_play(pi))
         shakes.append(sh)
         for k, rows in prof.items():
             profile_rows.setdefault(k, []).append(rows)
+    res.movements = MovementTable.concat(parts)
     res.hover_profiles = {k: rows[0] if len(rows) == 1 else np.vstack(rows) for k, rows in profile_rows.items()}
     res.shake = _merge_shake(shakes)
     if res.good_plays:
@@ -392,6 +392,11 @@ def _sync_replay(job):
 
 
 _SHAKE_PARTS: dict[int, dict] = {}
+
+
+def _is_measured(got) -> bool:
+    """A cached measurement of this layout: (MovementTable, shake, hover profile). Anything else is measured again."""
+    return isinstance(got, tuple) and len(got) == 3 and isinstance(got[0], MovementTable)
 
 
 def _measure(p: Play):
