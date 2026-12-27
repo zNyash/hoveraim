@@ -35,13 +35,7 @@ public static class LogReader
         {
             var n = ReadFully(s, buf);
             if (n < LogRecord.Size) break;
-            records.Add(new LogRecord(
-                BitConverter.ToInt64(buf, 0),
-                BitConverter.ToSingle(buf, 8),
-                BitConverter.ToSingle(buf, 12),
-                BitConverter.ToUInt16(buf, 16),
-                (RecordFlags)buf[18],
-                buf[19]));
+            records.Add(LogRecord.Decode(buf));
         }
         return (header, records);
     }

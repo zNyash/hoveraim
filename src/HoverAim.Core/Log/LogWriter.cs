@@ -20,12 +20,9 @@ public sealed class LogWriter : IDisposable
 
     public void Write(in LogRecord r)
     {
-        _w.Write(r.UtcTicks);
-        _w.Write(r.X);
-        _w.Write(r.Y);
-        _w.Write(r.Pressure);
-        _w.Write((byte)r.Flags);
-        _w.Write(r.HoverDistance);
+        Span<byte> buf = stackalloc byte[LogRecord.Size];
+        r.Encode(buf);
+        _w.Write(buf);
     }
 
     public void Flush() => _w.Flush();
