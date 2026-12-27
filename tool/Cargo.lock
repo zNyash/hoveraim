@@ -313,6 +313,7 @@ version = "0.2.5"
 dependencies = [
  "hoveraim-core",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 
