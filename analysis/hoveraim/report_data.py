@@ -251,7 +251,8 @@ def tablet(res) -> list:
             am = area_from_header(h)
         except (ValueError, KeyError, TypeError):
             continue
-        ak = (am.tablet_w_mm, am.tablet_h_mm, am.tablet_cx_mm, am.tablet_cy_mm, am.rotation_deg)
+        ak = _same_area(g["areas"], (am.tablet_w_mm, am.tablet_h_mm, am.tablet_cx_mm, am.tablet_cy_mm,
+                                     am.rotation_deg))
         g["areas"][ak] = g["areas"].get(ak, 0) + 1
         g["plays_of"].setdefault(ak, set()).add(pi)
         g["pf_of"][ak] = _playfield_in_area(am, p.sync.pf)
@@ -266,6 +267,8 @@ def tablet(res) -> list:
         for a, n in order:
             aim_mm = _mean_finite([m.along_mm for pi in g["plays_of"][a] for m in jumps_of.get(pi, [])])
             areas.append({"w": a[0], "h": a[1], "x": a[2], "y": a[3], "rotation": a[4], "plays": n, "aim_mm": aim_mm})
+        for a in areas[1:]:
+            a["label"] = area_label(a, areas[0])
         entry = {"name": name, "w_mm": w_mm, "h_mm": h_mm, "grid": g["grid"], "areas": areas}
         entry.update(_area_use(g["grid"], areas[0]) if areas else {"area_used": None, "hand_at": None})
         if areas:
@@ -277,11 +280,44 @@ def tablet(res) -> list:
             entry["playfield_mm"] = g["pf_of"][main]
         out.append(entry)
     ia = getattr(res, "ideal_area", None) or {}
-    if out and ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0:
-        # from how far you go on jumps (metrics.ideal_area); drawn on the tablet you play on now
-        out[0]["suggested"] = {"w": round(float(ia["width_mm"]), 1), "h": round(float(ia["height_mm"]), 1),
-                               "jumps": int(ia["n"])}
+    if out and out[0]["areas"]:
+        # one suggested area on the tablet you play on now: the size from how far you go on jumps
+        # (metrics.ideal_area), the centre from where you stop short (placement)
+        main, pl = out[0]["areas"][0], out[0].get("placement") or {}
+        sized = bool(ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0)
+        moved = bool(pl) and not pl.get("fine")
+        if sized or moved:
+            out[0]["suggested"] = {
+                "w": round(float(ia["width_mm"]), 1) if sized else main["w"],
+                "h": round(float(ia["height_mm"]), 1) if sized else main["h"],
+                "jumps": int(ia["n"]) if sized else 0,
+                "x": pl["x"] if moved else main["x"],
+                "y": pl["y"] if moved else main["y"]}
     return out
+
+
+def _same_area(seen: dict, key: tuple) -> tuple:
+    """An area already seen whose size and centre are each within SAME_AREA_MM (and the same turn), else key."""
+    for k in seen:
+        if k[4] == key[4] and all(abs(a - b) <= SAME_AREA_MM for a, b in zip(k[:4], key[:4])):
+            return k
+    return key
+
+
+def area_label(a: dict, main: dict) -> str:
+    """How another area differs from the main one, as you hold the tablet: "82.2 × 54.5 mm, 1.5 mm lower (26 plays)"."""
+    th = np.deg2rad(main["rotation"])
+    dx, dy = a["x"] - main["x"], a["y"] - main["y"]
+    hx = float(np.cos(th) * dx + np.sin(th) * dy)  # the tablet's axes -> as held
+    hy = float(-np.sin(th) * dx + np.cos(th) * dy)
+    bits = [f"{a['w']:.1f} × {a['h']:.1f} mm"]
+    if abs(hy) > SAME_AREA_MM:
+        bits.append(f"{abs(hy):.1f} mm {'lower' if hy > 0 else 'higher'}")
+    if abs(hx) > SAME_AREA_MM:
+        bits.append(f"{abs(hx):.1f} mm to the {'right' if hx > 0 else 'left'}")
+    if a["rotation"] != main["rotation"]:
+        bits.append(f"turned {a['rotation']:.0f}°")
+    return ", ".join(bits) + f" ({a['plays']} play{'s' if a['plays'] != 1 else ''})"
 
 
 def _mean_finite(v) -> float:
@@ -400,7 +436,7 @@ def placement(spots, area: dict, tablet_w_mm: float, tablet_h_mm: float) -> dict
         moves.append(f"{abs(ay):.1f} mm {'down' if ay > 0 else 'up'}")
     if ax != 0.0:
         moves.append(f"{abs(ax):.1f} mm {'right' if ax > 0 else 'left'}")
-    x, y = round(area["x"] + ddx, 3) + 0.0, round(area["y"] + ddy, 3) + 0.0
+    x, y = float(area["x"] + ddx) + 0.0, float(area["y"] + ddy) + 0.0
     reason = ", and ".join(why)
     words = f"Move your area {' and '.join(moves)} (OTD: X {x:.1f}, Y {y:.1f}): {reason}.{edge}"
     return {"move_x_mm": ax, "move_y_mm": ay, "x": x, "y": y, "reason": reason, "words": words,
@@ -562,7 +598,7 @@ def _tablet_answer(d: dict) -> str:
         (r if c == "centre" else c) if r != c else r
     s = f"You use about {round(100 * t['area_used'])}% of your play area; your hand sits most near the {where}."
     sg = t.get("suggested")
-    if sg and t["areas"]:
+    if sg and sg.get("jumps") and t["areas"]:
         a = t["areas"][0]
         s += (f" Your jumps suggest an area of {sg['w']:.1f} × {sg['h']:.1f} mm"
               f" (you play on {a['w']:.1f} × {a['h']:.1f} mm).")

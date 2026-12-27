@@ -54,6 +54,10 @@ To turn the check off, put `"auto_update": false` in `settings.json` in your Hov
 4. **Check the report.** `hoveraim report` and `hoveraim progress` show how you aim and how that changes over
    time.
 
+The tool remembers each play once it's read it (in `cache/analysis` in your HoverAim folder), so `tune`, `report`
+and `progress` only read new or changed plays. A log that's still being written counts as changed, so that play
+gets read again. Deleting the `cache` folder is always safe, it just makes the next run slower.
+
 Keep the Logger on after you apply a preset. That way the next tunes learn from your new plays too.
 
 `tune`, `report` and `progress` open the report they wrote in your default browser by themselves. They only do
@@ -122,6 +126,7 @@ Useful options:
 - `--no-stream-steadiness` tunes with Stream steadiness locked at 0.
 - `--preset NAME` tunes only that preset (`responsive`, `balanced` or `stable`). Repeat it for more than one. The
   other presets keep their values from your earlier tunes.
+- `--fresh` tunes again even if nothing changed, and reads every play again instead of using the cache.
 - `--threads N` sets how many workers it uses: `full`, `half` (the default), `quarter`, or a number. They run at low
   priority, so osu! comes first. Use `quarter` if you're playing while it runs.
 - `--osu FOLDER` uses this osu! folder for just this run (see [set-osu](#set-osu)).
@@ -133,6 +138,11 @@ hoveraim tune
 hoveraim tune --preset balanced --no-braking
 hoveraim tune --threads quarter
 ```
+
+**Nothing changed? Then it doesn't tune again.** Every tune remembers what it was made from (your plays, their
+logs, the options and the tool version). If you run `hoveraim tune` again and none of that changed, it just says
+`Nothing changed since your tune of <date>: showing it again (use --fresh for a new run).`, writes the report and
+shows the same presets right away, without running the simulator. Want a new run anyway? Use `--fresh`.
 
 What you'll see: a progress line that updates in place, like
 `balanced  ████████░░░░  62%  pass 2/3 · Shake smoothing  ~4:10 left`, and a `✓ balanced  3:42` line when each
@@ -208,7 +218,21 @@ The report answers stuff like: do you overshoot or fall short, where in the circ
 side in streams, how close to the tablet do you hold the pen, and where does your hand go. There's a Details
 section at the end listing the plays it left out and why.
 
-Useful options: `--out FILE` saves it somewhere else, and `--threads` and `--osu` work the same as for tune.
+The tablet picture has three view buttons:
+
+- **Where your hand goes:** where the pen was while you played, with your play area on it. Other areas you
+  played on are dashed, and named by how they differ from your main one, like `82.2 × 54.5 mm, 1.5 mm lower (26
+  plays)`. Areas that are within 0.5 mm of each other count as one.
+- **Aim by spot:** your area cut into 3 × 3 spots. Each spot shows how far you go on jumps to circles there, in mm
+  (minus is stopping short, plus is overshooting), with a little arrow for where you land on average.
+- **Suggested area:** your area, plus one pink dashed box with the size your jumps suggest and where it should sit.
+  If you stop short more on one side, it says to move the area away from that side, like
+  `Move your area 1.3 mm down (OTD: X 103.7, Y 59.8): you stop short on the top row by 1.3 mm more than on the
+  bottom.` It only says that when it's clear enough, otherwise it says your placement looks fine.
+  [How it works](how-it-works.md#where-your-area-should-sit) has the details.
+
+Useful options: `--out FILE` saves it somewhere else, `--fresh` reads every play again instead of using the cache,
+and `--threads` and `--osu` work the same as for tune.
 
 Examples:
 

@@ -255,6 +255,33 @@ way. That's why too much makes the cursor run past where you stop: when you stop
 
 Prediction is off by default, and a tune never changes it.
 
+## Where your area should sit
+
+This one isn't the filter, it's the [hoveraim tool](tool.md) looking at your plays. Besides the size of your area,
+it also checks where the area sits on your tablet.
+
+Basically it cuts the osu! playfield into 3 × 3 spots and sorts every jump by where its circle was. For each spot
+it takes how far you went on those jumps, in mm on your tablet: minus means you stopped short, plus means you
+overshot. Then it compares the top row with the bottom row, and the left column with the right one.
+
+Why? Because if your area sits too high on the tablet, the top of it ends up somewhere your hand doesn't like to
+go, and you stop short up there. So if you stop short on the top row more than on the bottom, it says to move the
+area down, by the difference. Same thing for left and right.
+
+It only says that when it's pretty sure:
+
+- both sides need at least 50 jumps
+- the difference has to be at least 0.5 mm
+- and at least 3 times bigger than the noise (3 standard errors), so a few bad jumps can't do it
+
+A move is never more than 5 mm, and the area always stays on the tablet. If it hits the edge, it tells you it moved
+less. Up, down, left and right are as you hold the tablet (so a tablet turned 180° works the right way round), and
+it gives you the new X and Y to type into OTD.
+
+Honest bit: your maps can cause this too. If the maps you play put their hardest jumps at the top, the top looks
+worse even with a perfect area. So take it as a hint, try it, and see how it feels. Once you have 10 or more plays on
+two different placements, the report also shows how you aimed on each one, so you can check if the move helped.
+
 ## The Logger
 
 The Logger is a separate part from the filter. It sits at the very start of OTD's chain (the Raw position), before

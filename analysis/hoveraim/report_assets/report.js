@@ -159,6 +159,16 @@ HA.segmented = function (container, label, options, current, onPick) {
 	return group;
 };
 
+/* Whether (x, y) is inside a polygon of [x, y] points (even-odd rule). */
+HA.inside = function (poly, x, y) {
+	var hit = false;
+	for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		var a = poly[i], b = poly[j];
+		if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) hit = !hit;
+	}
+	return hit;
+};
+
 /* Hover-to-front: raise one series group and dim its siblings (CSS does the 150 ms fade). */
 HA.front = function (svg, group) {
 	if (!group) {
@@ -920,11 +930,13 @@ HA.heatKey = function (g, x, y) {
 HA.handCharts = function (data) {
 	var sec = HA.section("hand");
 	if (!sec) return;
-	var tabs = data.tablet || [], pf = data.playfield || {}, cur = 0, pfMode = "cursor";
+	var tabs = data.tablet || [], pf = data.playfield || {}, cur = 0, pfMode = "cursor", tView = "hand";
 	var tNode = sec.chart("tablet"), pNode = sec.chart("playfield");
 	if (!tabs.length && !(pf.cursor && pf.cursor.some(function (r) { return r.some(function (v) { return v > 0; }); }))) { HA.emptySection(sec); return; }
 	if (tabs.length > 1) HA.segmented(sec.controls, "Tablet", tabs.map(function (t, i) { return { id: i, label: t.name }; }), 0,
 		function (i) { cur = i; drawTablet(); });
+	if (tabs.length) HA.segmented(sec.controls, "Tablet view", [{ id: "hand", label: "Where your hand goes" }, { id: "spots", label: "Aim by spot" },
+		{ id: "suggest", label: "Suggested area" }], tView, function (v) { tView = v; HA.tooltip.hide(); drawTablet(); });
 	var hasPf = pf.cursor && pf.cursor.some(function (r) { return r.some(function (v) { return v > 0; }); });
 	if (hasPf) HA.segmented(sec.controls, "Playfield shows", [{ id: "cursor", label: "Your cursor" }, { id: "circles", label: "The circles" }],
 		pfMode, function (v) { pfMode = v; drawPlayfield(); });
@@ -933,6 +945,10 @@ HA.handCharts = function (data) {
 			return [HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm", HA.fmt(a.x, 1) + ", " + HA.fmt(a.y, 1), HA.fmt(a.rotation, 0) + "\u00b0", String(a.plays)];
 		}), t.name + " (" + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm)" +
 			(t.area_used !== null ? ", " + Math.round(t.area_used * 100) + "% of the play area used" : ""));
+		if (t.spots && t.spots.some(function (r) { return r.some(function (c) { return c.n; }); }))
+			HA.numbers(sec.numbers, ["Playfield", "Left", "Centre", "Right"], ["Top", "Middle", "Bottom"].map(function (n, j) {
+				return [n].concat(t.spots[j].map(function (c) { return c.n ? HA.signed(c.err_mm, 2) + " mm (" + c.n + ")" : "–"; }));
+			}), "Reach on jumps by spot, " + t.name + " (mm on the tablet, minus = short; jumps in brackets)");
 	});
 	if (hasPf) {
 		var thirds = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], tot = 0;
@@ -947,55 +963,94 @@ HA.handCharts = function (data) {
 		if (!t) { HA.empty(tNode, "No tablet data yet."); return; }
 		var main = t.areas[0], rot = main ? main.rotation : 0, q = ((Math.round(rot / 90) % 4) + 4) % 4;
 		var VW = q % 2 ? t.h_mm : t.w_mm, VH = q % 2 ? t.w_mm : t.h_mm;
-		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + 48 + (q ? 16 : 0) + (t.areas.length > 1 ? 16 : 0) + (t.suggested ? 16 : 0); }, true);
+		var others = t.areas.slice(1), shown = others.slice(0, 3), sg = main ? t.suggested : null;
+		var lines = [t.name + ", active surface " + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm"];
+		if (q) lines.push("Drawn as you hold it (turned " + (q * 90) + "\u00b0)");
+		if (tView === "hand") {
+			shown.forEach(function (a, i) { lines.push((i ? "" : "Dashed: ") + (a.label || HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm")); });
+			if (others.length > shown.length) lines.push("and " + (others.length - shown.length) + " more (Show numbers lists them)");
+		}
+		var f = HA.frame(tNode, function (w) { return Math.round((w - 16) * VH / VW) + 48 + 16 * (lines.length - 1); }, true);
 		var pad = 8, k = (f.w - 2 * pad) / VW, top = 8;
 		var th = -q * Math.PI / 2, ct = Math.cos(th), st = Math.sin(th);
 		var T = function (x, y) { var dx = x - t.w_mm / 2, dy = y - t.h_mm / 2; return [pad + (ct * dx - st * dy + VW / 2) * k, top + (st * dx + ct * dy + VH / 2) * k]; };
 		var Tinv = function (X, Y) { var u = (X - pad) / k - VW / 2, v = (Y - top) / k - VH / 2; return [ct * u + st * v + t.w_mm / 2, -st * u + ct * v + t.h_mm / 2]; };
+		// a point given in mm from an area's centre, along that area's own axes (as you hold it), on the picture
+		var L = function (a, u, v) { var r = a.rotation * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return T(a.x + c * u - s * v, a.y + s * u + c * v); };
+		var box = function (a, cx, cy, w, h) {
+			var b = { x: cx, y: cy, rotation: a.rotation };
+			return [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(function (p) { return L(b, p[0], p[1]); });
+		};
+		var pts = function (ps) { return ps.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "); };
 		var heat = HA.heatImage(t.grid), ctx = f.ctx;
-		ctx.save();
-		ctx.imageSmoothingEnabled = false;
-		var o = T(0, 0);
-		ctx.translate(o[0], o[1]);
-		ctx.rotate(th);
-		ctx.scale(k * t.w_mm / t.grid[0].length, k * t.h_mm / t.grid.length);
-		ctx.drawImage(heat.canvas, 0, 0);
-		ctx.restore();
+		if (tView !== "spots") {
+			ctx.save();
+			ctx.imageSmoothingEnabled = false;
+			if (tView === "suggest") ctx.globalAlpha = 0.35;  // only for where you are: the boxes are what matters here
+			var o = T(0, 0);
+			ctx.translate(o[0], o[1]);
+			ctx.rotate(th);
+			ctx.scale(k * t.w_mm / t.grid[0].length, k * t.h_mm / t.grid.length);
+			ctx.drawImage(heat.canvas, 0, 0);
+			ctx.restore();
+		}
 		var g = HA.s("g");
 		g.appendChild(HA.s("rect", { x: pad, y: top, width: VW * k, height: VH * k, rx: 4, fill: "none", stroke: "var(--layer-4)", "stroke-width": 1.5 }));
-		t.areas.forEach(function (a, i) {
-			var hw = a.w / 2, hh = a.h / 2, r = a.rotation * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
-			var corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(function (p) { return T(a.x + c * p[0] - s * p[1], a.y + s * p[0] + c * p[1]); });
-			g.appendChild(HA.s("polygon", { points: corners.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "),
+		(tView === "hand" ? t.areas : t.areas.slice(0, 1)).forEach(function (a, i) {
+			var corners = box(a, a.x, a.y, a.w, a.h);
+			g.appendChild(HA.s("polygon", { points: pts(corners),
 				fill: "none", stroke: i === 0 ? "var(--text)" : "var(--text-muted)", "stroke-width": i === 0 ? 1.75 : 1.25, "stroke-dasharray": i === 0 ? null : "5 4" }));
-			if (i) return;  // other areas are named in the caption, so labels never pile up
+			if (i) return;  // other areas are named under the picture, so labels never pile up
 			var minX = Math.min.apply(null, corners.map(function (p) { return p[0]; })), minY = Math.min.apply(null, corners.map(function (p) { return p[1]; }));
-			g.appendChild(HA.s("text", { "class": "halo label-strong", x: minX + 2, y: minY - top >= 20 ? minY - 6 : minY + 16 },
-				"play area " + HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm" + (t.areas.length > 1 ? ", " + a.plays + " play" + (a.plays === 1 ? "" : "s") : "")));
+			var maxY = Math.max.apply(null, corners.map(function (p) { return p[1]; }));
+			// above the area; with no room there, under it on the spots view (the spots fill the inside), else inside
+			var ly = minY - top >= 20 ? minY - 6 : tView === "spots" && top + VH * k - maxY >= 20 ? maxY + 16 : minY + 16;
+			g.appendChild(HA.s("text", { "class": "halo label-strong", x: minX + 2, y: ly },
+				"play area " + HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm" + (tView === "hand" && others.length ? ", " + a.plays + " play" + (a.plays === 1 ? "" : "s") : "")));
 		});
-		if (t.suggested && main) {
-			// the suggested area from your jumps, same centre and turn as your play area
-			var sw = t.suggested.w / 2, sh = t.suggested.h / 2, sr = main.rotation * Math.PI / 180, sc = Math.cos(sr), ss = Math.sin(sr);
-			var sp = [[-sw, -sh], [sw, -sh], [sw, sh], [-sw, sh]].map(function (p) { return T(main.x + sc * p[0] - ss * p[1], main.y + ss * p[0] + sc * p[1]); });
-			g.appendChild(HA.s("polygon", { points: sp.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "),
-				fill: "none", stroke: "var(--accent-color)", "stroke-width": 1.75, "stroke-dasharray": "6 4" }));
-			var sMinX = Math.min.apply(null, sp.map(function (p) { return p[0]; })), sMaxY = Math.max.apply(null, sp.map(function (p) { return p[1]; }));
-			g.appendChild(HA.s("text", { "class": "halo label-strong", x: sMinX + 2, y: Math.min(sMaxY + 16, top + VH * k - 6), fill: "var(--accent-color)" },
-				"suggested " + HA.fmt(t.suggested.w, 1) + " \u00d7 " + HA.fmt(t.suggested.h, 1) + " mm"));
+		var notes = [], keys = [], cells = [];
+		if (tView === "spots" && main) drawSpots(t, main, g, L, cells, keys, notes);
+		if (tView === "suggest" && main) {
+			if (sg) {
+				var sp = box(main, sg.x, sg.y, sg.w, sg.h);
+				g.appendChild(HA.s("polygon", { points: pts(sp), fill: "none", stroke: "var(--accent-color)", "stroke-width": 1.75, "stroke-dasharray": "6 4" }));
+				var sMinX = Math.min.apply(null, sp.map(function (p) { return p[0]; })), sMaxY = Math.max.apply(null, sp.map(function (p) { return p[1]; }));
+				g.appendChild(HA.s("text", { "class": "halo label-strong", x: sMinX + 2, y: Math.min(sMaxY + 16, top + VH * k - 6), fill: "var(--accent-color)" },
+					"suggested " + HA.fmt(sg.w, 1) + " \u00d7 " + HA.fmt(sg.h, 1) + " mm"));
+				var c0 = T(sg.x, sg.y);
+				keys.push({ x: c0[0], y: c0[1], title: "Suggested area", rows: [
+					{ value: HA.fmt(sg.w, 1) + " \u00d7 " + HA.fmt(sg.h, 1) + " mm", label: "size" },
+					{ value: "X " + HA.fmt(sg.x, 1) + ", Y " + HA.fmt(sg.y, 1), label: "centre in OTD (mm)" }] });
+			}
+			var pl = t.placement || {};
+			notes.push(pl.words || "Your area's placement looks fine.");
+			if (pl.note && !pl.fine) notes.push(pl.note);
+			if (sg && sg.jumps) notes.push("The size comes from " + sg.jumps + " jumps: smaller if you stop short, bigger if you overshoot.");
+			else if (sg) notes.push("The size stays yours: there aren't enough jumps yet to suggest one.");
+			if (pl.check) notes.push(pl.check);
 		}
-		g.appendChild(HA.s("text", { x: pad, y: top + VH * k + 18 }, t.name + ", active surface " + HA.fmt(t.w_mm, 0) + " \u00d7 " + HA.fmt(t.h_mm, 0) + " mm"));
-		var below = top + VH * k + 18;
-		if (q) g.appendChild(HA.s("text", { x: pad, y: (below += 16) }, "Drawn as you hold it (turned " + (q * 90) + "\u00b0)"));
-		if (t.areas.length > 1) {
-			var others = t.areas.slice(1).map(function (a) { return HA.fmt(a.w, 1) + " \u00d7 " + HA.fmt(a.h, 1) + " mm (" + a.plays + " play" + (a.plays === 1 ? "" : "s") + ")"; });
-			g.appendChild(HA.s("text", { x: pad, y: (below += 16) }, "Dashed: other areas, " + others.join(", ")));
+		var y = top + VH * k + 18;
+		lines.forEach(function (ln, i) { g.appendChild(HA.s("text", { x: pad, y: y + 16 * i }, ln)); });
+		var keyY = y + 16 * (lines.length - 1) + 16;
+		if (tView === "hand") HA.heatKey(g, pad + VW * k - 110, keyY);
+		else if (tView === "spots") spotKey(g, pad + VW * k - 150, keyY);
+		else {
+			g.appendChild(HA.s("line", { x1: pad + VW * k - 168, x2: pad + VW * k - 150, y1: keyY, y2: keyY, stroke: "var(--accent-color)", "stroke-width": 1.75, "stroke-dasharray": "6 4" }));
+			g.appendChild(HA.s("text", { x: pad + VW * k - 144, y: keyY + 4 }, "suggested area"));
 		}
-		if (t.suggested && main) g.appendChild(HA.s("text", { x: pad, y: (below += 16) },
-			"Pink dashed: the area your jumps suggest (from " + t.suggested.jumps + " jumps). Smaller if you stop short, bigger if you overshoot."));
-		HA.heatKey(g, pad + VW * k - 110, below + 16);
 		f.svg.appendChild(g);
-		f.svg.setAttribute("aria-label", "Heatmap of where the pen was on your tablet during plays, with your play area drawn on it.");
+		f.svg.setAttribute("aria-label", tView === "spots" ? "Your play area cut into nine spots, each showing how far you go on jumps to circles there." :
+			tView === "suggest" ? "Your play area and the area your jumps suggest, drawn on your tablet." :
+			"Heatmap of where the pen was on your tablet during plays, with your play area drawn on it.");
+		notes.forEach(function (n) { tNode.appendChild(HA.el("p", { "class": "note" }, n)); });
 		var rows = t.grid.length, cols = t.grid[0].length;
+		if (tView === "spots") {
+			HA.interact(f, function (X, Y) {
+				var hit = cells.filter(function (c) { return HA.inside(c.poly, X, Y); })[0];
+				return hit ? { title: hit.title, rows: hit.rows } : null;
+			}, keys);
+			return;
+		}
 		HA.interact(f, function (X, Y) {
 			var p = Tinv(X, Y), i = Math.floor(p[0] / t.w_mm * cols), j = Math.floor(p[1] / t.h_mm * rows);
 			if (i < 0 || j < 0 || i >= cols || j >= rows) return null;
@@ -1003,9 +1058,58 @@ HA.handCharts = function (data) {
 			return { title: "Tablet at " + i + ", " + j + " mm", rows: [
 				{ value: heat.total ? (100 * v / heat.total).toFixed(2) + "%" : "\u2013", label: "of the time (1 mm square)" },
 				{ value: String(v), label: "pen reports" }] };
-		}, main ? [{ x: T(main.x, main.y)[0], y: T(main.x, main.y)[1], title: "Play area", rows: [
+		}, (main ? [{ x: T(main.x, main.y)[0], y: T(main.x, main.y)[1], title: "Play area", rows: [
 			{ value: HA.fmt(main.w, 1) + " \u00d7 " + HA.fmt(main.h, 1) + " mm", label: "size" },
-			{ value: t.area_used !== null ? Math.round(t.area_used * 100) + "%" : "\u2013", label: "of it used" }] }] : []);
+			{ value: t.area_used !== null ? Math.round(t.area_used * 100) + "%" : "\u2013", label: "of it used" }] }] : []).concat(keys));
+	}
+
+	// the playfield's part of the area in 3 x 3 spots: colour and number = how far you go on jumps to circles there
+	function drawSpots(t, main, g, L, cells, keys, notes) {
+		var pf = t.playfield_mm || [-main.w / 2, -main.h / 2, main.w / 2, main.h / 2], spots = t.spots || [];
+		var cw = (pf[2] - pf[0]) / 3, chh = (pf[3] - pf[1]) / 3, any = false;
+		var names = [["Top-left", "Top", "Top-right"], ["Left", "Middle", "Right"], ["Bottom-left", "Bottom", "Bottom-right"]];
+		for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) {
+			var sp = (spots[r] || [])[c] || { n: 0, err_mm: null };
+			var u0 = pf[0] + c * cw, v0 = pf[1] + r * chh;
+			var poly = [[u0, v0], [u0 + cw, v0], [u0 + cw, v0 + chh], [u0, v0 + chh]].map(function (p) { return L(main, p[0], p[1]); });
+			var ok = sp.n >= 10 && sp.err_mm !== null;
+			any = any || ok;
+			var cell = HA.s("polygon", { points: poly.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "),
+				fill: ok ? (sp.err_mm < 0 ? "var(--short)" : "var(--over)") : "none", "fill-opacity": ok ? Math.min(0.8, 0.15 + Math.abs(sp.err_mm) / 1.5).toFixed(2) : null,
+				stroke: "var(--layer-4)", "stroke-width": 1 });
+			g.appendChild(cell);
+			var cx = (poly[0][0] + poly[2][0]) / 2, cy = (poly[0][1] + poly[2][1]) / 2, ch = Math.abs(poly[2][1] - poly[0][1]);
+			var cwp = Math.abs(poly[2][0] - poly[0][0]);
+			// the number only where it fits: without "mm" in narrow spots, none in tiny ones (the tooltip has it)
+			if (cwp >= 30 && ch >= 16) g.appendChild(HA.s("text", { "class": "halo label-strong", x: cx, y: cy + (ch > 40 ? 0 : 4), "text-anchor": "middle" },
+				ok ? HA.signed(sp.err_mm, 1) + (cwp >= 60 ? " mm" : "") : "\u2013"));
+			var land = sp.land || [null, null];
+			if (ok && ch > 40 && cwp >= 30 && land[0] !== null && land[1] !== null && Math.hypot(land[0], land[1]) > 0.5) {
+				// where you land on average: osu!px on the screen are the area's axes as you hold it
+				var a = L(main, 0, 0), b = L(main, land[0], land[1]), dx = b[0] - a[0], dy = b[1] - a[1], n = Math.hypot(dx, dy) || 1;
+				var ux = dx / n, uy = dy / n, x0 = cx - ux * 7, y0 = cy + 12 - uy * 7, x1 = cx + ux * 7, y1 = cy + 12 + uy * 7;
+				g.appendChild(HA.s("path", { d: "M" + x0.toFixed(1) + "," + y0.toFixed(1) + "L" + x1.toFixed(1) + "," + y1.toFixed(1) +
+					"M" + (x1 - ux * 4 - uy * 3).toFixed(1) + "," + (y1 - uy * 4 + ux * 3).toFixed(1) + "L" + x1.toFixed(1) + "," + y1.toFixed(1) +
+					"L" + (x1 - ux * 4 + uy * 3).toFixed(1) + "," + (y1 - uy * 4 - ux * 3).toFixed(1),
+					fill: "none", stroke: "var(--text)", "stroke-width": 1.25, "stroke-linecap": "round" }));
+			}
+			var info = { poly: poly, title: names[r][c] + " of the playfield", rows: [
+				{ value: ok ? HA.signed(sp.err_mm, 2) + " mm" : "\u2013", label: ok ? (sp.err_mm < 0 ? "stopped short on average" : "overshot on average") : "not enough jumps" },
+				{ value: String(sp.n), label: "jump" + (sp.n === 1 ? "" : "s") }] };
+			cells.push(info);
+			keys.push({ x: cx, y: cy, title: info.title, rows: info.rows });
+		}
+		notes.push(any ? "Each spot is where on the playfield the circle was. The number is how far you go on jumps to it, in mm on your tablet: minus is stopping short, plus is overshooting. The arrow shows where you land on average." :
+			"Not enough jumps on this area yet: each spot needs 10.");
+		var pl = t.placement || {};
+		if (any) notes.push(pl.words || "Your area's placement looks fine.");
+	}
+
+	function spotKey(g, x, y) {
+		[["var(--short)", "short"], ["var(--over)", "over"]].forEach(function (kv, i) {
+			g.appendChild(HA.s("rect", { x: x + i * 70, y: y - 5, width: 10, height: 10, rx: 2, fill: kv[0], "fill-opacity": 0.7 }));
+			g.appendChild(HA.s("text", { x: x + i * 70 + 15, y: y + 4 }, kv[1]));
+		});
 	}
 
 	function drawPlayfield() {

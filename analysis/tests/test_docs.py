@@ -78,3 +78,11 @@ def test_docs_explain_update_checks_and_how_to_turn_them_off():
 def test_tool_doc_says_the_report_opens_on_its_own_and_how_to_stop_it():
     t = (ROOT / "docs" / "tool.md").read_text(encoding="utf-8")
     assert "--no-open" in t and "HOVERAIM_NO_OPEN=1" in t
+
+
+def test_docs_cover_the_cache_fresh_and_the_placement():
+    tool = (ROOT / "docs" / "tool.md").read_text(encoding="utf-8")
+    how = (ROOT / "docs" / "how-it-works.md").read_text(encoding="utf-8")
+    assert "--fresh" in tool and "cache" in tool and "Nothing changed since your tune" in tool
+    assert "Aim by spot" in tool and "Suggested area" in tool
+    assert "## Where your area should sit" in how

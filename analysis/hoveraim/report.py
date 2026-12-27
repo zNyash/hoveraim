@@ -75,8 +75,9 @@ SECTIONS = [
      "bottom line means at or very near the surface.", ["pen", "pen-accuracy", "pen-shake"]),
     ("hand", "Tablet", "Where does your hand go?",
      "Brighter means the pen was there more often while you played. Left: your whole tablet to scale, with the "
-     "play area you set in OpenTabletDriver drawn on it. Right: the osu! playfield, with where your cursor "
-     "went (or where the circles were).", ["tablet", "playfield"]),
+     "play area you set in OpenTabletDriver drawn on it; the view buttons switch it to how you aim on each spot "
+     "and to the suggested area. Right: the osu! playfield, with where your cursor went (or where the circles "
+     "were).", ["tablet", "playfield"]),
 ]
 CHART_TITLES = {"circle-along": "Along your jump", "circle-screen": "On screen",
                 "pen-accuracy": "How close to the centre you hit at each height",

@@ -107,3 +107,16 @@ def test_preset_cards_show_their_notes():
     html = presets_section({}, _presets(), notes=notes)
     assert "Braking off: it improved landing by only 0.1% (needs 2%)." in html
     assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html
+
+
+def test_page_carries_spots_placement_and_the_tablet_views(tmp_path):
+    from test_report_data import _rows, _synced_play
+    res = AnalysisResult()
+    res.plays = [_synced_play("a")]
+    res.movements = _rows(-1.0, -0.2, 0.0)
+    html = write_report(res, tmp_path / "r.html").read_text()
+    t = _blob(html)["tablet"][0]
+    assert len(t["spots"]) == 3 and t["placement"]["words"].startswith("Move your area")
+    assert t["suggested"]["x"] == t["placement"]["x"]
+    for label in ("Where your hand goes", "Aim by spot", "Suggested area"):
+        assert label in html

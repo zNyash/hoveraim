@@ -207,7 +207,9 @@ def _with_suggestion(res, w=84.0, h=57.0, n=50):
 def test_tablet_carries_the_suggested_area():
     from hoveraim.report_data import tablet
     t = tablet(_with_suggestion(_res([], plays=[_synced_play()])))[0]
-    assert t["suggested"] == {"w": 84.0, "h": 57.0, "jumps": 50}
+    assert {k: t["suggested"][k] for k in ("w", "h", "jumps")} == {"w": 84.0, "h": 57.0, "jumps": 50}
+    a = t["areas"][0]
+    assert (t["suggested"]["x"], t["suggested"]["y"]) == (a["x"], a["y"])  # placement fine: same centre
 
 
 def test_only_the_tablet_in_use_gets_the_suggestion():
@@ -388,3 +390,49 @@ def test_answer_line_includes_the_move_sentence():
     t = d["tablet"][0]
     assert not t["placement"].get("fine"), t["placement"]
     assert t["placement"]["words"] in d["answers"]["tablet"]
+
+
+# ---- area merging and labels ---------------------------------------------------------------------------------------
+
+def _play_on_area(name, dx=0.0, dy=0.0, dw=0.0, shift_s=0.0):
+    import json as _json
+    p = _synced_play(name, shift_s=shift_s)
+    otd = _json.loads(p.log.header["OtdSettingsJson"])
+    t = otd["Profiles"][0]["AbsoluteModeSettings"]["Tablet"]
+    t["X"] += dx
+    t["Y"] += dy
+    t["Width"] += dw
+    p.log.header = dict(p.log.header, OtdSettingsJson=_json.dumps(otd))
+    return p
+
+
+def test_areas_within_half_a_mm_are_one_area():
+    from hoveraim.report_data import tablet
+    res = _res([], plays=[_play_on_area("a"), _play_on_area("b", dx=0.3, dw=0.2), _play_on_area("c", dy=0.4)])
+    (a,) = tablet(res)[0]["areas"]
+    assert a["plays"] == 3
+
+
+def test_other_areas_are_named_by_how_they_differ():
+    from hoveraim.report_data import tablet
+    plays = [_play_on_area(str(i)) for i in range(3)] + [_play_on_area("low", dy=-1.5)]
+    areas = tablet(_res([], plays=plays))[0]["areas"]
+    assert [a["plays"] for a in areas] == [3, 1]
+    # the synthetic tablet is held turned 180°: a smaller OTD Y is further down as you hold it
+    assert areas[1]["label"] == "85.0 × 58.0 mm, 1.5 mm lower (1 play)"
+    assert "label" not in areas[0] or areas[0]["label"] is None
+
+
+def test_suggested_box_moves_with_the_placement():
+    res = _with_suggestion(_res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()]))
+    t = build(res)["tablet"][0]
+    assert (t["suggested"]["x"], t["suggested"]["y"]) == (t["placement"]["x"], t["placement"]["y"])
+    assert t["suggested"]["w"] == 84.0
+
+
+def test_placement_alone_still_gives_a_suggested_box():
+    res = _res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()])
+    t = build(res)["tablet"][0]
+    a = t["areas"][0]
+    assert t["suggested"]["w"] == a["w"] and t["suggested"]["jumps"] == 0
+    assert t["suggested"]["y"] == t["placement"]["y"]

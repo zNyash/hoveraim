@@ -20,3 +20,8 @@ test("pen height puts closer lower", () => {
 	assert.ok(HA.penY(31, false) > HA.penY(12, false));
 });
 test("pen height keeps unknown out", () => { assert.equal(HA.penY(null, true), null); assert.equal(HA.penY(255, true), null); });
+test("inside tells points in a polygon from points outside", () => {
+	const sq = [[0, 0], [10, 0], [10, 10], [0, 10]];
+	assert.equal(HA.inside(sq, 5, 5), true);
+	assert.equal(HA.inside(sq, 15, 5), false);
+});
