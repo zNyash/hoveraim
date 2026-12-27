@@ -1,0 +1,1 @@
+{"oracle":"analysis/hoveraim/haimlog.py:44","python_version":"0.2.5","reader":"haim","input":"header_too_long.haim","args":{},"expected_error":"truncated_header"}

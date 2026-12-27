@@ -1,0 +1,1 @@
+{"oracle":"analysis/hoveraim/haimlog.py:44","python_version":"0.2.5","reader":"haim","input":"bad_magic.haim","args":{},"expected_error":"not_a_log"}
