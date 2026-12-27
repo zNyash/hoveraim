@@ -505,13 +505,13 @@ def _tune(args) -> int:
         print(explain_no_plays(res))
         write_report(res, args.out)
         return 1
-    from . import __version__ as version
     from . import history
+    from .analysis_cache import code_version
     from .fit import tune_input_key
     fits_dir = args.fits_dir or history.DEFAULT_FITS
     options = {"only": sorted(set(args.preset or [])), "no_braking": bool(args.no_braking),
                "no_stream": bool(args.no_stream), "sim": [sim.name, *_file_stamp(sim)]}
-    input_key = tune_input_key(res.good_plays, options, version)
+    input_key = tune_input_key(res.good_plays, options, code_version())
     if not args.fresh:
         fits = history.load_fits(fits_dir)
         if fits and fits[-1].get("input_key") == input_key:

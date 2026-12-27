@@ -111,3 +111,11 @@ def test_report_has_fresh_too():
     from hoveraim.cli import build_parser
     assert build_parser().parse_args(["report", "--fresh"]).fresh
     assert build_parser().parse_args(["tune", "--fresh"]).fresh
+
+
+def test_changed_code_tunes_again(tune, monkeypatch):
+    import hoveraim.analysis_cache as ac
+    tune()
+    monkeypatch.setattr(ac, "_source_hash", lambda: "some other code")
+    rc, out = tune()
+    assert tune.calls["fit"] == 2 and "Nothing changed" not in out

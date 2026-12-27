@@ -105,8 +105,8 @@ class _Memo:
     play is measured, "measured": (movements, shake, hover profile) | error text. No cache: every call is a miss."""
 
     def __init__(self, cache: AnalysisCache | None):
-        import hoveraim  # read now, not at import: the version is part of every key
-        self.cache, self.version = cache, hoveraim.__version__
+        from .analysis_cache import code_version  # read now, not at import: it is part of every key
+        self.cache, self.version = cache, code_version()
         self.of_play: dict[int, tuple[str, dict]] = {}  # id(Play) -> (key, entry)
 
     def key(self, source, log: HaimLog, md5: str, extra) -> str | None:

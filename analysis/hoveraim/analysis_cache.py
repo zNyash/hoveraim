@@ -4,14 +4,43 @@ One pickle file per play in <data_dir>/cache/analysis/. The key holds everything
 version, the replay file (path, size, mtime) or the tosu record, every pen log of the play's track (name, size,
 mtime), the beatmap md5 and the starting playfield. Any change gives a new key, so the play is read again; old
 entries are just never asked for. A file that can't be read is ignored (and written again). Deleting the folder
-is always safe.
+is always safe. The pickles are the tool's own files in your own data folder; nothing else writes there.
+
+The "version" in every key is code_version(): the package version, CACHE_SCHEMA and a hash of the package's .py
+sources, so running from a git checkout with changed code never reuses old results.
 """
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import pickle
+import sys
 from pathlib import Path
+
+CACHE_SCHEMA = 1  # bump by hand when what is cached changes shape without the code hash noticing
+
+
+@functools.lru_cache(maxsize=1)
+def _source_hash() -> str:
+    """Hash of every .py file of the package (once per process). A frozen build has no sources to read: its
+    version says it all."""
+    if getattr(sys, "frozen", False):
+        return "frozen"
+    h = hashlib.sha256()
+    pkg = Path(__file__).resolve().parent
+    for f in sorted(pkg.rglob("*.py")):
+        try:
+            h.update(f.relative_to(pkg).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+        except OSError:
+            h.update(f.name.encode())
+    return h.hexdigest()[:24]
+
+
+def code_version() -> str:
+    """What every cache key and tune key carries: the version, the schema and the source hash."""
+    import hoveraim  # read now: the version can change under a test
+    return f"{hoveraim.__version__}+schema{CACHE_SCHEMA}+{_source_hash()}"
 
 
 def _stamp(p) -> list:

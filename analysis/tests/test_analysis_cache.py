@@ -170,3 +170,23 @@ def test_report_command_uses_the_cache_folder(tmp_path, monkeypatch, capsys):
     assert cli.main(args) == 0
     assert seen["sync"] == 0 and seen["measure"] == 0
     assert (tmp_path / "r.html").read_text() == first
+
+
+def test_changed_code_reads_every_play_again(tmp_path, monkeypatch):
+    import hoveraim.analysis_cache as ac
+    osu, logs = _osu_dir(tmp_path)
+    cache = AnalysisCache(tmp_path / "cache")
+    an.analyze(osu, logs, cache=cache)
+    seen = _count(monkeypatch)
+    monkeypatch.setattr(ac, "_source_hash", lambda: "some other code")
+    an.analyze(osu, logs, cache=cache)
+    assert seen["sync"] == 1 and seen["measure"] == 1
+
+
+def test_code_version_has_the_version_the_schema_and_the_sources(monkeypatch):
+    import hoveraim.analysis_cache as ac
+    v = ac.code_version()
+    assert hoveraim.__version__ in v and f"schema{ac.CACHE_SCHEMA}" in v and ac._source_hash() in v
+    assert len(ac._source_hash()) >= 16
+    monkeypatch.setattr(ac, "CACHE_SCHEMA", ac.CACHE_SCHEMA + 1)
+    assert ac.code_version() != v
