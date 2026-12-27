@@ -1,5 +1,7 @@
-//! Oracle helpers shared by the core test files: load a fixture case written by
-//! `analysis/oracle/make_fixtures.py` and compare JSON the way the oracle needs.
+//! Test support shared by every crate's oracle tests (dev-only, never shipped): load a fixture case
+//! written by `analysis/oracle/make_fixtures.py` and compare JSON the way the oracle needs.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
@@ -49,7 +51,7 @@ pub fn load_case_from(dir: PathBuf, name: &str) -> Result<Case, Box<dyn Error>> 
 /// How two floats are compared.
 #[derive(Clone, Copy)]
 pub enum Tolerance {
-    /// Bit-for-bit equal.
+    /// Equal under `==` (so `-0.0` equals `0.0`).
     Exact,
     /// `|a-b| <= r * max(|a|,|b|)`, or both below 1e-12.
     Relative(f64),

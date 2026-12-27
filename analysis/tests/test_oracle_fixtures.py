@@ -15,9 +15,10 @@ def test_committed_fixtures_match_the_python_readers():
 
 
 def test_check_reports_a_changed_expectation(tmp_path):
-    if not make_fixtures.GENERATORS:
+    with_result = [p for p in sorted(make_fixtures.FIXTURES.glob("*/*.json")) if "expected" in json.loads(p.read_text("utf-8"))]
+    if not with_result:
         pytest.skip("no cases yet")
-    case = next(p for p in sorted(make_fixtures.FIXTURES.glob("*/*.json")) if "expected" in json.loads(p.read_text("utf-8")))
+    case = with_result[0]
     copy = tmp_path / case.parent.name
     shutil.copytree(case.parent, copy)
     target = copy / case.name

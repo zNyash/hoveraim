@@ -1,7 +1,5 @@
-//! Tests for the oracle compare helper itself.
-mod common;
-
-use common::{Tolerance, assert_oracle, json_diff, load_case_from};
+//! Tests for the oracle helper itself.
+use hoveraim_oracle::{Tolerance, assert_oracle, json_diff, load_case_from};
 use serde_json::json;
 
 #[test]
@@ -50,7 +48,7 @@ fn json_diff_should_treat_null_as_only_equal_to_null() {
 
 #[test]
 fn load_case_should_fail_when_the_case_file_is_missing() {
-    assert!(common::load_case("no_such_module", "no_such_case").is_err());
+    assert!(hoveraim_oracle::load_case("no_such_module", "no_such_case").is_err());
 }
 
 #[test]

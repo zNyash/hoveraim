@@ -188,10 +188,18 @@ dependencies = [
 name = "hoveraim-core"
 version = "0.2.5"
 dependencies = [
+ "hoveraim-oracle",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "hoveraim-oracle"
+version = "0.2.5"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

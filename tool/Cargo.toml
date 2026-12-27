@@ -13,7 +13,7 @@ publish = false
 thiserror = "2.0.24"
 anyhow = "1.0.105"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = { version = "1.0.157", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "float_roundtrip"] }
 indexmap = { version = "2.15.0", features = ["serde"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 lzma-rs = "0.3.0"
@@ -21,6 +21,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 tempfile = "3.27.0"
 hoveraim-core = { path = "crates/core" }
 hoveraim-sim = { path = "crates/sim" }
+hoveraim-oracle = { path = "crates/oracle" }
 
 [profile.release]
 strip = true
