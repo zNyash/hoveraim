@@ -19,6 +19,12 @@ need to check for yourself, because I haven't asked osu! support yet. But I'm pr
 it's just filtering like any other OTD smoothing filter, as I said before. Once I check with support, I'll update
 this.
 
+### Is it vibecoded?
+
+Yeah. I designed it and I know how it works, but Claude (Anthropic's AI) wrote the code and the docs, and I didn't
+read the code line by line. I test it on my own tablet and plays, and the tests have to pass before a release. More
+in the README's [Made with AI](../README.md#made-with-ai) part.
+
 ### Does it work with osu!lazer?
 
 Not yet, only osu! stable for now. Lazer support is coming.

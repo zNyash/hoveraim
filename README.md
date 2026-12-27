@@ -78,6 +78,13 @@ commands.
 - [FAQ](docs/faq.md)
 - [Building from source](docs/building.md)
 
+## Made with AI
+
+Basically, this is vibecoded. I came up with the idea, decided how it should work and feel, and I know how it works,
+but Claude (Anthropic's AI) wrote the code, the tests and the docs (in my words), and I didn't read the code line by
+line. What I do is test it on my own tablet and plays, and every change has to pass the tests before a release. So
+it works for me, but if something looks off, open an issue and tell me.
+
 ## License
 
 MIT, see `LICENSE`.
