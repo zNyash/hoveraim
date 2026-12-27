@@ -5,10 +5,10 @@ import struct
 import numpy as np
 import pytest
 
-from hoveraim.fit import lag_fast_ms, lag_slow_ms
+from _test_only import across_jitter_rms, lag_fast_ms, lag_slow_ms
 from hoveraim.haimlog import read_haim
 from hoveraim.mapping import area_from_header
-from hoveraim.metrics import across_jitter_rms, jitter_rms, movements_from, still_mask
+from hoveraim.metrics import jitter_rms, movements_from, still_mask
 from synth import HEADER
 
 R = 1 / 133.0

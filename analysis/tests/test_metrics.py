@@ -116,7 +116,7 @@ def _line_with_sideways_sine(amp_mm, hz=30.0, speed=60.0, seconds=2.0):
 
 
 def test_stream_wobble_sees_fast_sideways_shake():
-    from hoveraim.metrics import stream_wobble_rms
+    from _test_only import stream_wobble_rms
     t, xy = _line_with_sideways_sine(0.02)
     mask = np.ones(len(t), bool)
     assert stream_wobble_rms(t, xy, mask) == pytest.approx(0.02 / np.sqrt(2), rel=0.25)
@@ -125,7 +125,7 @@ def test_stream_wobble_sees_fast_sideways_shake():
 
 
 def test_stream_wobble_nan_without_streams():
-    from hoveraim.metrics import stream_wobble_rms
+    from _test_only import stream_wobble_rms
     t, xy = _line_with_sideways_sine(0.02)
     assert np.isnan(stream_wobble_rms(t, xy, np.zeros(len(t), bool)))
 

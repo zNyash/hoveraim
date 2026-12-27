@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from .beatmap import speed_of
-from .haimlog import HaimLog, read_haim
+from .haimlog import HaimLog
 from .mapping import Playfield, osu_to_screen, screen_to_osu, tablet_to_screen
-from .osr import Replay, read_osr
+from .osr import Replay
 from .pen import pen_of
 
 MATCH_SLACK_S = 10.0
@@ -51,23 +51,6 @@ class PlaySync:
 
 def coarse_start(replay: Replay) -> float:
     return replay.end_utc.timestamp() - replay.song_length_ms / speed_of(replay.mods) / 1000.0
-
-
-def match_plays(log_paths: list[Path], replay_paths: list[Path]) -> list[tuple[Path, Path]]:
-    spans = []
-    for lp in log_paths:
-        log = read_haim(lp)
-        if len(log.raw):
-            spans.append((lp, *log.span))
-    pairs = []
-    for rp in replay_paths:
-        rep = read_osr(rp)
-        start, end = coarse_start(rep), rep.end_utc.timestamp()
-        for lp, s0, s1 in spans:
-            if s0 - MATCH_SLACK_S <= start and end <= s1 + MATCH_SLACK_S:
-                pairs.append((lp, rp))
-                break
-    return pairs
 
 
 def pen_track(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:

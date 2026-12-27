@@ -116,14 +116,15 @@ def test_jitter_and_wobble_match_reference():
     hold, stream = metrics.hold_stream_masks(t, s, bm)
     for m in (hold, stream, np.zeros(len(t), bool)):
         assert metrics.jitter_rms(t, mm, m) == ref.jitter_rms(t, mm, m) or np.isnan(ref.jitter_rms(t, mm, m))
-        a, b = metrics.across_jitter_rms(t, mm, m), ref.across_jitter_rms(t, mm, m)
+        a, b = across_jitter_rms(t, mm, m), ref.across_jitter_rms(t, mm, m)
         assert a == b or (np.isnan(a) and np.isnan(b))
-        a, b = metrics.stream_wobble_rms(t, mm, m), ref.stream_wobble_rms(t, mm, m)
+        a, b = stream_wobble_rms(t, mm, m), ref.stream_wobble_rms(t, mm, m)
         assert a == b or (np.isnan(a) and np.isnan(b))
 
 
 # ---------- fit ----------
 
+from _test_only import across_jitter_rms, run_sim, stream_wobble_rms  # noqa: E402
 from hoveraim import fit as fit_mod  # noqa: E402
 from hoveraim import tune as tune_mod  # noqa: E402
 
@@ -195,7 +196,7 @@ def test_sim_serve_gives_the_same_output_as_one_run_per_process(tmp_path):
     try:
         for p in params + params:  # the second round comes from the server's cached log
             a = srv.run(lp, p, span[0] + 3.0, span[1] - 2.0)
-            b = fit_mod.run_sim(fit_mod.DEFAULT_SIM, lp, p, span[0] + 3.0, span[1] - 2.0)
+            b = run_sim(fit_mod.DEFAULT_SIM, lp, p, span[0] + 3.0, span[1] - 2.0)
             _same(a[0], b[0])
             _same(a[1], b[1])
         with pytest.raises(RuntimeError):
@@ -216,7 +217,7 @@ def _old_evaluate(plays, params):
         for ps in by_log.values():
             w = [p.sync.wall_of_song(list(p.song_range)) for p in ps]
             t0, t1 = min(a for a, _ in w) - 1.0, max(b for _, b in w) + 1.0
-            parts = [fit_mod.run_sim(fit_mod.DEFAULT_SIM, fp, pr, t0, t1) for fp in ps[0].log.paths]
+            parts = [run_sim(fit_mod.DEFAULT_SIM, fp, pr, t0, t1) for fp in ps[0].log.paths]
             t = np.concatenate([pt for pt, _ in parts])
             units = np.concatenate([pu for _, pu in parts])
             order = np.argsort(t, kind="stable")

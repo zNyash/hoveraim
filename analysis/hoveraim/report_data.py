@@ -50,10 +50,6 @@ def _known_hover(h) -> np.ndarray:
     return np.where(h == HOVER_UNKNOWN, np.nan, h)
 
 
-def _of(res, kind):
-    return [m for m in res.movements if m.kind == kind]
-
-
 class _Cols:
     """The movements' fields as arrays, made once (on first use) for a whole report."""
 

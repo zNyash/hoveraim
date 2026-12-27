@@ -453,23 +453,3 @@ def fit_presets(plays: list[Play], base: dict, evaluate: Callable[[dict], Metric
     finally:
         if own:
             ev.close()
-
-
-def fit(plays: list[Play], base: dict, evaluate: Callable[[dict], Metrics] | None = None,
-        sim_path: Path | None = None, passes: int = 3, steps: int = 5,
-        threads: int = 1) -> tuple[dict, Metrics, Metrics]:
-    """The balanced preset alone. Returns (params, before, after); params = base if nothing met the budget."""
-    own = evaluate is None
-    ev = make_evaluator(plays, sim_path, threads) if own else evaluate
-    try:
-        run = _memo(ev)
-        before = run(dict(base))
-        params, after = _search(run, base, PRESETS["balanced"], passes, steps)
-        return (params, before, after) if params is not None else (dict(base), before, before)
-    except BaseException:
-        if own:
-            ev.terminate()  # Ctrl+C or an error: don't wait for the workers
-        raise
-    finally:
-        if own:
-            ev.close()

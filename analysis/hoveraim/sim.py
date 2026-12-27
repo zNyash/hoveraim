@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -87,18 +86,6 @@ SIM_DTYPE = np.dtype([("t", "<f8"), ("x", "<f4"), ("y", "<f4")])
 
 
 # ---------- running the simulator ----------
-
-def run_sim(sim_path: Path, log_path: Path, params: dict, t_from: float, t_to: float) -> tuple[np.ndarray, np.ndarray]:
-    """One simulator run in its own process (the fit keeps one SimServer per worker instead)."""
-    with tempfile.TemporaryDirectory() as d:
-        pp, op = Path(d) / "p.json", Path(d) / "o.bin"
-        pp.write_text(json.dumps(params))
-        subprocess.run([str(sim_path), "--log", str(log_path), "--params", str(pp), "--from", repr(float(t_from)),
-                        "--to", repr(float(t_to)), "--out", str(op)], check=True, capture_output=True,
-                       **_sim_popen_kwargs())
-        a = np.fromfile(op, dtype=SIM_DTYPE)
-    return a["t"], np.column_stack([a["x"], a["y"]]).astype(float)
-
 
 def _sim_child_setup() -> None:
     """In the simulator process before it starts: low priority, and on Linux it dies with the process that

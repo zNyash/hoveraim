@@ -108,10 +108,6 @@ def _raw_motion(t, raw_t, raw_mm, raw_v=None):
     return pos, vel, sp, acc
 
 
-def _lag(pos, vel, sp, sim_mm, m) -> float:
-    return _lag_on(_lag_prep(pos, vel, sp, m), sim_mm)
-
-
 def _lag_prep(pos, vel, sp, m):
     """The raw-pen side of _lag for one mask (None if too few samples)."""
     if m.sum() < 20:
@@ -128,11 +124,6 @@ def _lag_on(prep, sim_mm) -> float:
 
 def _fast_mask(sp, acc, min_speed):
     return (sp > min_speed) & (acc >= -RISING_TOL_MM_S2)
-
-
-def _decel_mask(sp, acc, min_speed):
-    """Jump speeds while slowing down: the part of a jump _fast_mask leaves out."""
-    return (sp > min_speed) & ~(acc >= -RISING_TOL_MM_S2)
 
 
 def _jump_end_mask(t, sp, acc, starts, hits, max_speed):
@@ -165,24 +156,6 @@ def _slow_mask(t, sp):
     mark[first[long_enough]] += 1
     mark[end[long_enough]] -= 1
     return np.cumsum(mark[:-1]) > 0
-
-
-def lag_fast_ms(t, sim_mm, raw_t, raw_mm, min_speed: float) -> float:
-    """Added lag at jump speeds while speeding up or steady (braking adds weight on purpose, so it is left out)."""
-    pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
-    return _lag(pos, vel, sp, sim_mm, _fast_mask(sp, acc, min_speed))
-
-
-def lag_decel_ms(t, sim_mm, raw_t, raw_mm, starts, hits, max_speed: float) -> float:
-    """Added lag on the final approach of jumps (see _jump_end_mask): how far behind the cursor is as a jump ends."""
-    pos, vel, sp, acc = _raw_motion(t, raw_t, raw_mm)
-    return _lag(pos, vel, sp, sim_mm, _jump_end_mask(t, sp, acc, starts, hits, max_speed))
-
-
-def lag_slow_ms(t, sim_mm, raw_t, raw_mm) -> float:
-    """Added lag during real slow motion: smoothed speed in 10-60 mm/s for at least 50 ms in a row."""
-    pos, vel, sp, _ = _raw_motion(t, raw_t, raw_mm)
-    return _lag(pos, vel, sp, sim_mm, _slow_mask(t, sp))
 
 
 class _LogPre:

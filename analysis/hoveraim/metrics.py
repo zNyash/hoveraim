@@ -364,13 +364,6 @@ def motion_axis_normal(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
     return np.column_stack([-np.sin(th), np.cos(th)])
 
 
-def across_jitter_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
-    """Sideways shake only (the direction stream steadiness works on); ignores turns along the path."""
-    if len(t) < 7 or mask.sum() == 0:
-        return float("nan")
-    return _across_of(_residual(t, xy_mm), t, xy_mm, mask)
-
-
 def _across_of(r: np.ndarray, t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
     """across_jitter_rms from a residual already computed."""
     if len(t) < 7 or mask.sum() == 0:
@@ -416,15 +409,6 @@ def wobble_on(grid, t: np.ndarray, xy_mm: np.ndarray, window_s: float = WOBBLE_W
     xy = np.column_stack([np.interp(g, t, np.asarray(xy_mm, float)[:, j]) for j in range(2)])
     r = np.sum((xy - _smooth(g, xy, window_s)) * motion_axis_normal(g, xy), axis=1)
     return float(np.sqrt(np.mean(r[m] ** 2)))
-
-
-def stream_wobble_rms(t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray, window_s: float = WOBBLE_WINDOW_S) -> float:
-    """Fast sideways wobble: RMS of the sideways residual from a `window_s` smooth, on a 1 kHz grid.
-
-    The 60 ms window keeps what changes faster than ~16 Hz: shake the eye sees in streams, not the path's turns.
-    Resampling first lets raw 133 Hz reports and 1 kHz filter output be compared fairly.
-    """
-    return wobble_on(wobble_grid(t, mask, window_s), t, xy_mm, window_s)
 
 
 def still_mask(t: np.ndarray, xy_mm: np.ndarray, max_speed: float = STILL_MAX_MM_S) -> np.ndarray:
