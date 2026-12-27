@@ -11,15 +11,15 @@ import sys
 from pathlib import Path
 
 from . import __version__, paths
-from .analyze import DEFAULT_PLAYS, AnalysisResult, analyze  # noqa: F401  (re-exported)
+from .settings import PRESET_NAMES
 
 DATA = paths.data_dir()
 DEFAULT_LOGS = DATA / "logs"
 DEFAULT_REPORT = DATA / "report.html"
 DEFAULT_PROGRESS = DATA / "progress.html"
 DEFAULT_CACHE = DATA / "cache" / "plays"
+DEFAULT_PLAYS = DATA / "plays"  # the same folder as analyze.DEFAULT_PLAYS, without importing numpy for -h
 OSU_HELP = "your osu! folder, the one with osu!.db in it (default: found on its own)"
-PRESET_NAMES = ("responsive", "balanced", "stable")  # fit.PRESETS' names, without importing numpy for -h
 SHELLS = ("bash", "zsh", "fish", "powershell")
 
 # (group, command, one-line help), in the order help, the menu and completion show them
@@ -37,6 +37,12 @@ COMMANDS: list[tuple[str, str, str]] = [
     ("Setup", "completion", "Print a tab-completion script for bash, zsh, fish or PowerShell"),
 ]
 ALIASES = {"fit": "tune", "analyze": "report"}  # old names: they work, they are not listed
+
+
+def analyze(*args, **kwargs):
+    """analyze.analyze, imported when a command needs it (numpy and scipy are slow to load). Tests patch this name."""
+    from .analyze import analyze as run
+    return run(*args, **kwargs)
 
 
 class Threads(int):

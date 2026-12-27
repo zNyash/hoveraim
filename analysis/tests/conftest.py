@@ -160,3 +160,35 @@ def _no_real_update_check(monkeypatch):
     def offline(*a, **k):
         raise OSError("a test tried a real update check")
     monkeypatch.setattr(update, "_default_opener", lambda: offline)
+
+
+_SYNCED = None
+
+
+def synced_master():
+    """(log, replay, sync) of the synthetic play, synced once per process: the 801-step scan is the slow part of
+    most tests that only need a synced play. Never change it: take synced_copy()."""
+    global _SYNCED
+    if _SYNCED is None:
+        from hoveraim.sync import coarse_start, fine_sync
+        from synth import make_play
+        log, rep = make_play()
+        _SYNCED = (log, rep, fine_sync(log, rep, coarse_start(rep)))
+    return _SYNCED
+
+
+def synced_copy():
+    """A deep copy of synced_master(), safe to change."""
+    import copy
+    return copy.deepcopy(synced_master())
+
+
+@pytest.fixture(scope="session")
+def _synced_synthetic_master():
+    return synced_master()
+
+
+@pytest.fixture
+def synced_synthetic_play(_synced_synthetic_master):
+    """(log, replay, sync) of the synthetic play, a fresh copy for each test."""
+    return synced_copy()

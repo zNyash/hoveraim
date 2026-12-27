@@ -5,7 +5,9 @@ report after its log (or replay, or tosu recording) is deleted.
 """
 from __future__ import annotations
 
+import base64
 import html
+import io
 from collections import defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,7 +24,19 @@ from .parallel import pmap  # noqa: E402
 from .results import MOD_AUTOPILOT, MOD_RELAX  # noqa: E402
 from .playrecord import (PlayCache, PlayRecord, measure_play, play_key, play_sources, sync_failed_record,  # noqa: E402
                          unsynced_record)  # noqa: E402
-from .report import CSS, _png  # noqa: E402
+
+CSS = """body{font:15px/1.5 system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}
+h1{font-size:1.6rem}h2{margin-top:2.2rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}
+table{border-collapse:collapse}td,th{padding:.25rem .8rem;border-bottom:1px solid #eee;text-align:left}
+img{max-width:100%}.note{color:#666}"""
+
+
+def _png(fig) -> str:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
+    plt.close(fig)
+    return f'<img src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}">'
+
 
 NOT_ENOUGH = "Not enough history yet: play on at least two days."
 DASH = "–"
@@ -60,6 +74,12 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
     """Every play found on disk, measured once: cached plays are not read or synced again. Plays in the cache
     whose files are gone (logs trimmed by the plugin or `hoveraim clean`) are kept as they were measured.
     threads: low-priority worker processes for syncing and measuring the new plays."""
+    with cache.memoised():  # plays of one log share its file checks
+        return _collect(osu_dir, logs_dir, plays_dir, cache, stats, threads, analysis_cache)
+
+
+def _collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCache, stats: dict | None,
+             threads: int, analysis_cache) -> list[PlayRecord]:
     stats = stats if stats is not None else {}
     found: dict[str, PlayRecord] = {}
 
@@ -70,8 +90,8 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
         found[key] = rec
         return True
 
-    covered = [(r.start_utc, r.end_utc) for r in cache.all()
-               if r.source == "replay" and np.isfinite(r.end_utc)]
+    before = cache.all()  # read once: what was there when we started is what may be kept at the end
+    covered = [(r.start_utc, r.end_utc) for r in before if r.source == "replay" and np.isfinite(r.end_utc)]
     old = Path(logs_dir) / "old"
     res = analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=[old] if old.is_dir() else [], skip=skip,
                   covered=covered, measure=False, threads=threads, cache=analysis_cache)
@@ -93,7 +113,7 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
         cache.put(rec, d["sources"])
         found[rec.key] = rec
     kept = 0
-    for rec in cache.all():  # measured before; its log is gone now (or analyze no longer finds it)
+    for rec in before:  # measured before; its log is gone now (or analyze no longer finds it)
         if rec.key not in found:
             found[rec.key] = rec
             kept += rec.ok

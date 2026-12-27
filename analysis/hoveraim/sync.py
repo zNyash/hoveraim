@@ -18,6 +18,11 @@ OK_RESIDUAL_OSUPX = 3.0
 SCALE_SLACK = 0.30       # the fitted scale may differ this much from a guess read from osu!'s config
 FREE_SCALE = (1.0, 4.5)  # without that config: any game height from 480 to 2160 px
 SNAP_SCALE = 0.01        # a fitted scale this close to the config's is the config's (it is exact; the fit is noise)
+COARSE_STEPS = 5         # the first look at the offsets: every 5th step of the 5 ms grid (25 ms)...
+COARSE_FRAME_STRIDE = 4  # ...with every 4th replay frame (not for plays with fewer than COARSE_MIN_FRAMES frames)
+COARSE_MIN_FRAMES = 800
+COARSE_KEEP = 5          # offsets looked at closely: the best five of the first look (a loop every 0.6 s has seven peaks)
+REFINE_STEPS = 6         # each looked at 6 steps (30 ms) either side, on the 5 ms grid, with every frame
 SYNC_VERSION = 2         # bumped when sync can match plays it could not before: cached failures are tried again
 
 
@@ -158,12 +163,43 @@ def _robust_playfield(t, xy, q, target, srange) -> Playfield:
     return pf
 
 
+def _scan_offsets(t, xy, base_q, target, srange, cands: np.ndarray, stride: int = 1) -> list[float]:
+    """The miss (_free_residual) at each candidate offset, from every stride-th replay frame."""
+    q, tg = base_q[::stride], target[::stride]
+    return [_free_residual(t, xy, q + o, tg, srange)[0] for o in cands]
+
+
+def _rough_offset(t, xy, base_q, target, srange) -> float:
+    """The offset within SEARCH_S where a fitted playfield lines the pen up with the replay cursor best, on a grid
+    of 5 ms. Looks at every 25 ms with a quarter of the frames first, then at 5 ms with all of them around the
+    COARSE_KEEP best (apart from each other: a map that loops every so often has several near-equal peaks)."""
+    grid = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
+    stride = COARSE_FRAME_STRIDE if len(base_q) >= COARSE_MIN_FRAMES else 1  # a short play has no frames to spare
+    coarse = np.arange(0, len(grid), COARSE_STEPS)
+    miss = np.array(_scan_offsets(t, xy, base_q, target, srange, grid[coarse], stride))
+    if not np.isfinite(miss).any():  # too little pen data at any offset: the full scan decides, as it always did
+        return float(grid[int(np.argmin(_scan_offsets(t, xy, base_q, target, srange, grid)))])
+    picked: list[int] = []
+    for k in np.argsort(miss, kind="stable"):
+        if not np.isfinite(miss[k]):
+            break
+        i = int(coarse[k])
+        if all(abs(i - j) > REFINE_STEPS for j in picked):
+            picked.append(i)
+        if len(picked) == COARSE_KEEP:
+            break
+    near = sorted({j for i in picked for j in range(max(i - REFINE_STEPS, 0), min(i + REFINE_STEPS, len(grid) - 1) + 1)})
+    fine = _scan_offsets(t, xy, base_q, target, srange, grid[near])
+    best = int(np.argmin(fine))  # the first of equals: the lowest offset, as in the full scan
+    if not np.isfinite(fine[best]):
+        return float(grid[int(np.argmin(_scan_offsets(t, xy, base_q, target, srange, grid)))])
+    return float(grid[near[best]])
+
+
 def find_playfield(t, xy, base_q, target, guess: Playfield, srange) -> tuple[float, Playfield]:
     """(rough time offset, playfield): the offset within SEARCH_S where a fitted playfield lines the pen up with
     the replay cursor best. A scale within SNAP_SCALE of the guess is taken as the guess's."""
-    cands = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
-    res = [_free_residual(t, xy, base_q + o, target, srange)[0] for o in cands]
-    off = float(cands[int(np.argmin(res))])
+    off = _rough_offset(t, xy, base_q, target, srange)
     pf = _robust_playfield(t, xy, base_q + off, target, srange)
     if abs(pf.scale / guess.scale - 1.0) <= SNAP_SCALE:
         pf = _fit_translation(t, xy, base_q + off, target, replace(pf, scale=guess.scale))

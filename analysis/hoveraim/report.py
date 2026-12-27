@@ -1,37 +1,17 @@
-"""The self-contained HTML report: page shell, inlined style, font, data and the script that draws the charts.
-
-CSS and _png stay for progress.py (its report keeps the old look for now)."""
+"""The self-contained HTML report: page shell, inlined style, font, data and the script that draws the charts."""
 from __future__ import annotations
 
 import base64
 import html
-import io
 import json
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 
-import matplotlib
+import numpy as np
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-
-from .analyze import AnalysisResult  # noqa: E402
-from .report_data import build  # noqa: E402
-
-CSS = """body{font:15px/1.5 system-ui,sans-serif;max-width:980px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}
-h1{font-size:1.6rem}h2{margin-top:2.2rem;border-bottom:1px solid #ddd;padding-bottom:.2rem}
-table{border-collapse:collapse}td,th{padding:.25rem .8rem;border-bottom:1px solid #eee;text-align:left}
-img{max-width:100%}.note{color:#666}"""
-
-
-def _png(fig) -> str:
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=110, bbox_inches="tight")
-    plt.close(fig)
-    return f'<img src="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}">'
-
+from .analyze import AnalysisResult
+from .report_data import build
 
 ASSETS = "report_assets"
 FONT = "figtree-latin-wght-normal.woff2"

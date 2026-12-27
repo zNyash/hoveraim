@@ -8,9 +8,12 @@ A file that is gone (a log the plugin or `hoveraim clean` deleted, a replay remo
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
+import os
+import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -22,10 +25,11 @@ from .haimlog import HaimLog
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
+from .settings import SLIDER_KEYS
 from .sync import SYNC_VERSION
 
 MEASURE_VERSION = 2
-SLIDERS = ("ShakeSmoothingHz", "SpeedRelease", "BrakingWeight", "StreamSteadiness")
+SLIDERS = SLIDER_KEYS
 MARGIN_S = 1.0
 NAN = float("nan")
 
@@ -287,6 +291,17 @@ class PlayCache:
 
     def __init__(self, directory: Path):
         self.dir = Path(directory)
+        self._checked: dict | None = None  # file checks already made in this run (see memoised)
+
+    @contextlib.contextmanager
+    def memoised(self):
+        """Inside, each source file is looked up and compared once however many plays share it (plays of one log):
+        files don't change while one command runs. Nothing is kept after."""
+        self._checked = {}
+        try:
+            yield self
+        finally:
+            self._checked = None
 
     def _path(self, key: str) -> Path:
         return self.dir / (hashlib.sha1(key.encode()).hexdigest()[:20] + ".json")
@@ -302,18 +317,25 @@ class PlayCache:
             return None
         return d
 
-    @staticmethod
-    def _fresh(d: dict, sources=None, missing_ok: bool = False) -> bool:
+    def _fresh(self, d: dict, sources=None, missing_ok: bool = False) -> bool:
         """missing_ok: a source that no longer exists is fine; one that exists must be unchanged."""
         stored = d.get("sources") or {}
         if sources is not None and {Path(p).name for p in stored} != {Path(s).name for s in sources}:
             return False
 
-        def ok(p, st) -> bool:
+        def check(p, st) -> bool:
             where = locate(Path(p))
             if missing_ok and not where.exists():
                 return True
             return _unchanged(where, st)
+
+        def ok(p, st) -> bool:
+            if self._checked is None:
+                return check(p, st)
+            key = (str(p), missing_ok, json.dumps(st))
+            if key not in self._checked:
+                self._checked[key] = check(p, st)
+            return self._checked[key]
         return bool(stored) and all(ok(p, st) for p, st in stored.items())
 
     def get(self, key: str, sources: list[Path]) -> PlayRecord | None:
@@ -350,6 +372,12 @@ class PlayCache:
         d = {"measure_version": MEASURE_VERSION, "sync_version": SYNC_VERSION,
              "sources": {str(Path(s)): _stamp(Path(s)) for s in sources},
              "record": record.to_json()}
-        tmp = self._path(record.key).with_suffix(".tmp")
-        tmp.write_text(json.dumps(d), encoding="utf-8")
-        tmp.replace(self._path(record.key))
+        fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".tmp")  # its own name: two runs at once never share a file
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(d))
+            os.replace(tmp, self._path(record.key))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise

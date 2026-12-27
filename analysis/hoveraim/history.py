@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import paths
+from .settings import PRESETS
 
 DATA = paths.data_dir()
 DEFAULT_FITS = DATA / "fits"
@@ -128,7 +129,6 @@ def latest_presets(fits: list[dict]) -> dict[str, tuple[dict | None, dict, list[
     """For each preset (in PRESETS order), from the newest fit that has it: (params, metrics, notes, fit).
     fits: load_fits' list (oldest first). A preset no fit has is absent. A tune of some presets saves only those,
     so the others come from older tunes."""
-    from .fit import PRESETS
     out = {}
     for name in PRESETS:
         for f in reversed(fits):

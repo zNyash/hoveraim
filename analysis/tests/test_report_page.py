@@ -97,7 +97,7 @@ def test_pyinstaller_spec_lists_report_assets():
 
 
 def test_progress_still_has_its_css_and_png():
-    from hoveraim.report import CSS, _png  # noqa: F401
+    from hoveraim.progress import CSS, _png  # noqa: F401
     assert "body" in CSS
 
 

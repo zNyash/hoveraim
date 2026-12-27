@@ -391,3 +391,17 @@ def test_changed_log_is_measured_again(tmp_path):
 
 def test_progress_html_says_history_is_kept():
     assert "kept after its logs are cleaned" in progress_html([_rec("1", D1), _rec("2", D2)])
+
+
+def test_collect_reads_cache_once(tmp_path, monkeypatch):
+    osu, logs = _osu_dir(tmp_path, osu_text=_map_text())
+    cache = PlayCache(tmp_path / "cache")
+    collect(osu, logs, None, cache)  # fills the cache
+    reads = []
+    real = PlayCache.all
+    monkeypatch.setattr(PlayCache, "all", lambda self: (reads.append(1), real(self))[1])
+    again = collect(osu, logs, None, cache)
+    assert len(again) == 1 and len(reads) == 1
+    cache2 = PlayCache(tmp_path / "cache2")  # a first run, with new plays to add: still one read
+    reads.clear()
+    assert len(collect(osu, logs, None, cache2)) == 1 and len(reads) == 1

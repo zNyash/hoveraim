@@ -100,6 +100,15 @@ def test_fine_sync_matches_reference(monkeypatch):
     assert fast.ok
 
 
+def test_fine_sync_matches_the_full_scan(monkeypatch):
+    log, rep, bm, fast = _noisy_play()
+    monkeypatch.setattr(sync_mod, "find_playfield", ref.find_playfield)  # all 801 offsets, every frame
+    full = fine_sync(log, rep, coarse_start(rep))
+    assert fast.ok and full.ok
+    assert fast.offset_s == pytest.approx(full.offset_s, rel=0, abs=1e-9)
+    assert fast.residual_osupx == pytest.approx(full.residual_osupx, rel=0, abs=1e-9)
+
+
 def test_jitter_and_wobble_match_reference():
     log, rep, bm, s = _noisy_play()
     t = log.raw["t"].astype(float)
@@ -136,7 +145,7 @@ def _metrics_equal(a, b):
     b = {k: v for k, v in b.items() if k not in new}
     assert a.keys() == b.keys()
     for k in a:
-        assert a[k] == b[k] or (np.isnan(a[k]) and np.isnan(b[k])), k
+        assert np.isclose(a[k], b[k], rtol=0, atol=1e-9, equal_nan=True), k  # box means differ by ~1e-16
 
 
 def test_stop_errors_match_reference():

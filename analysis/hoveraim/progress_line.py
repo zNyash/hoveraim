@@ -12,9 +12,9 @@ import sys
 import time
 from collections.abc import Callable
 
+from .settings import SLIDER_LABELS
+
 BAR_MAX, BAR_MIN = 24, 6
-SLIDER_LABELS = {"ShakeSmoothingHz": "Shake smoothing", "SpeedRelease": "Speed release",
-                 "BrakingWeight": "Braking weight", "StreamSteadiness": "Stream steadiness"}
 _PASS = re.compile(r"^pass (\d+/\d+), (.+)$")
 
 
