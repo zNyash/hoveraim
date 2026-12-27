@@ -12,6 +12,7 @@ import numpy as np
 
 from .analyze import AnalysisResult
 from .report_data import build
+from .settings import PRESET_NOTE, REPORT_LAG_LABELS, REPORT_METRICS, REPORT_SLIDERS
 
 ASSETS = "report_assets"
 FONT = "figtree-latin-wght-normal.woff2"
@@ -168,20 +169,7 @@ def write_report(res: AnalysisResult, out_path: Path, extra_sections: str = "") 
     return out_path
 
 
-SLIDERS = [("ShakeSmoothingHz", "Shake smoothing (Hz)"), ("SpeedRelease", "Speed release"),
-           ("BrakingWeight", "Braking weight"), ("StreamSteadiness", "Stream steadiness")]
-METRICS = [("jitter_hold_mm", "Shake left on circles (mm)"), ("jitter_stream_mm", "Sideways shake left in streams (mm)"),
-           ("stream_wobble_mm", "Fast sideways wobble in streams (mm)"), ("stream_shape_mm", "Stream notes rounded off (mm)"),
-           ("lag_fast_ms", "Added lag, fast moves (ms)"), ("lag_slow_ms", "Added lag, slow moves (ms)"),
-           ("lag_decel_ms", "Added lag as jumps slow down (ms)"),
-           ("lag_start_ms", "Added lag as jumps start (ms)"),
-           ("stop_error_osupx", "Stop distance from circle centre (osu!px)"),
-           ("jump_overshoot_mm", "Landing overshoot past where you stop (mm, shown only)")]
-
-
-PRESET_NOTE = {"responsive": "Least lag", "balanced": "In the middle", "stable": "Steadiest, most lag"}
-LAG_KEYS = [("lag_fast_ms", "fast moves"), ("lag_slow_ms", "slow moves"), ("lag_decel_ms", "jump ends"),
-            ("lag_start_ms", "jump starts")]
+SLIDERS, METRICS, LAG_KEYS = REPORT_SLIDERS, REPORT_METRICS, REPORT_LAG_LABELS  # the page's names for them
 
 
 def _fmt(v) -> str:

@@ -21,35 +21,16 @@ from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, _across_of, _jitter_of, _
 from .parallel import context, lower_priority
 from .paths import below_normal_kwargs, process_priority
 from .progress_line import Progress
-from .settings import DOTNET_HINT, DOTNET_URL, PRESETS  # noqa: F401  (re-exported)
+from .settings import (BASE_DEFAULTS, DOTNET_HINT, DOTNET_URL, LAG_KEYS, PASSTHROUGH, PRESETS, SEARCH,  # noqa: F401
+                       STEADY_KEYS)  # (re-exported)
 
-# Mirrors HoverAim.Core FilterParams defaults (checked against `HoverAim.Sim --defaults` in tests).
-BASE_DEFAULTS = {
-    "ShakeSmoothingHz": 6.0, "SpeedRelease": 0.2, "BrakingWeight": 0.0, "BrakingRefAccel": 20000.0,
-    "StreamSteadiness": 0.0, "PredictionEnabled": False, "PredictionMs": 0.0, "GapResetMs": 25.0, "OutputHz": 1000.0,
-}
-
-SEARCH = {  # name: (low, high). Light enough at the top that "responsive" has settings within its budget.
-    "ShakeSmoothingHz": (1.0, 20.0),
-    "SpeedRelease": (0.01, 3.0),
-    "BrakingWeight": (0.0, 4.0),
-    "StreamSteadiness": (0.0, 0.9),
-}
 # Searched on a log scale (a step from 2 to 3 Hz matters as much as one from 12 to 18 Hz), with extra steps so the
 # last pass moves by about 13% at most.
 LOG_SEARCH = {"ShakeSmoothingHz"}
 EXTRA_STEPS = {"ShakeSmoothingHz": 2}
-# PRESETS (and DOTNET_*) live in settings.py, so start-up commands can use them without numpy; re-exported here.
+# The slider, metric and preset tables live in settings.py, so start-up commands can use them without numpy.
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
-# Smoothing switched off: the filter then only glides between reports. Lag is measured against this,
-# so the limits are about what the sliders add (the glide's own ~4 ms is a fixed cost). Steadiness is
-# measured against it too: each steadiness measure is scored as a fraction of what it is with smoothing off.
-PASSTHROUGH = {"ShakeSmoothingHz": 10000.0, "SpeedRelease": 0.0, "BrakingWeight": 0.0, "StreamSteadiness": 0.0,
-               "PredictionEnabled": False, "PredictionMs": 0.0}
-LAG_KEYS = ("lag_fast_ms", "lag_slow_ms", "lag_decel_ms", "lag_start_ms")  # in the order of a PRESETS budget
-# What the fit makes as small as it can: wobble in streams, shake on circles, how far from the centre you stop.
-STEADY_KEYS = ("stream_wobble_mm", "jitter_hold_mm", "stop_error_osupx")
 OFF_PREFIX = "off_"  # metrics[OFF_PREFIX + k]: the same measure with smoothing off (PASSTHROUGH)
 FAST_MIN_MM_S = 150.0  # "jump speeds": never call slower movement fast, even if it is the top quartile
 SIM_ENV = "HOVERAIM_SIM"

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, paths
-from .settings import PRESET_NAMES
+from .settings import APPLY_ROWS, METRIC_ROWS, PRESET_NAMES, PRESET_ROWS  # noqa: F401  (re-exported)
 
 DATA = paths.data_dir()
 DEFAULT_LOGS = DATA / "logs"
@@ -328,17 +328,6 @@ def _set_osu(path: Path | None) -> int:
     return 0
 
 
-PRESET_ROWS = [("ShakeSmoothingHz", "Shake smoothing (Hz)", "{:.1f}"), ("SpeedRelease", "Speed release", "{:.2f}"),
-               ("BrakingWeight", "Braking weight", "{:.2f}"), ("StreamSteadiness", "Stream steadiness", "{:.2f}")]
-METRIC_ROWS = [("lag_fast_ms", "Added lag, fast (ms)", "{:.1f}"), ("lag_slow_ms", "Added lag, slow (ms)", "{:.1f}"),
-               ("lag_decel_ms", "Lag at jump end (ms)", "{:.1f}"),
-               ("lag_start_ms", "Added lag, starts (ms)", "{:.1f}"),
-               ("jitter_hold_mm", "Shake on circles (mm)", "{:.4f}"),
-               ("stream_wobble_mm", "Stream wobble (mm)", "{:.4f}"),
-               ("stop_error_osupx", "Stop distance (osu!px)", "{:.2f}"),
-               ("jump_overshoot_mm", "Landing overshoot (mm)", "{:.2f}")]
-
-
 def format_presets(presets: dict) -> str:
     """Plain-text table: one column per preset, slider values first, then what they measured."""
     names = list(presets)
@@ -586,8 +575,6 @@ def _show_tune_again(res, args, base: dict, fit: dict) -> int:
     return 0
 
 
-APPLY_ROWS = [("ShakeSmoothingHz", "Shake smoothing", "{:.2f} Hz"), ("SpeedRelease", "Speed release", "{:.2f}"),
-              ("BrakingWeight", "Braking weight", "{:.2f}"), ("StreamSteadiness", "Stream steadiness", "{:.2f}")]
 APPLIED = {
     "applied live": "OpenTabletDriver is using them now (applied live).",
     "restarted the OTD service": "OpenTabletDriver is using them now (restarted the OTD service).",
