@@ -1,0 +1,22 @@
+[package]
+name = "hoveraim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "hoveraim_cli"
+
+[[bin]]
+name = "hoveraim"
+path = "src/main.rs"
+
+[dependencies]
+hoveraim-core.workspace = true
+hoveraim-sim.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+[lints]
+workspace = true
