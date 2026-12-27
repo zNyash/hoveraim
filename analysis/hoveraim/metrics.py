@@ -365,7 +365,7 @@ def motion_axis_normal(t: np.ndarray, xy: np.ndarray) -> np.ndarray:
 
 
 def _across_of(r: np.ndarray, t: np.ndarray, xy_mm: np.ndarray, mask: np.ndarray) -> float:
-    """across_jitter_rms from a residual already computed."""
+    """The across-the-motion jitter (rms) from a residual already computed."""
     if len(t) < 7 or mask.sum() == 0:
         return float("nan")
     return _rms_valid(np.sum(r * motion_axis_normal(t, xy_mm), axis=1), t, mask)
@@ -386,7 +386,7 @@ WOBBLE_MIN_SAMPLES = 200
 
 
 def wobble_grid(t: np.ndarray, mask: np.ndarray, window_s: float = WOBBLE_WINDOW_S):
-    """The 1 kHz grid stream_wobble_rms measures on, and the mask on it. None if there is too little to measure."""
+    """The 1 kHz grid the stream wobble (rms) is measured on, and the mask on it. None if there is too little to measure."""
     t = np.asarray(t, float)
     if len(t) < 7 or not np.any(mask):
         return None
@@ -401,7 +401,7 @@ def wobble_grid(t: np.ndarray, mask: np.ndarray, window_s: float = WOBBLE_WINDOW
 
 
 def wobble_on(grid, t: np.ndarray, xy_mm: np.ndarray, window_s: float = WOBBLE_WINDOW_S) -> float:
-    """stream_wobble_rms on a grid from wobble_grid (the grid only depends on t and the mask)."""
+    """The stream wobble (rms) on a grid from wobble_grid (the grid only depends on t and the mask)."""
     if grid is None:
         return float("nan")
     g, m = grid

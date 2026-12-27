@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .analyze import Play
-from .fit import stop_errors
+from .score import stop_errors
 from .haimlog import HaimLog
 from .pen import pen_of
 from .numeric import finite_mean, finite_median, finite_sd, json_safe
