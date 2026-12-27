@@ -301,3 +301,35 @@ def find_playfield(t, xy, base_q, target, guess, srange):
     if abs(pf.scale / guess.scale - 1.0) <= SNAP_SCALE:
         pf = _fit_translation(t, xy, base_q + off, target, replace(pf, scale=guess.scale))
     return off, pf
+
+
+def movements_from_rows(targets, times, cursor, radius, mm_per_osupx, kinds=None):
+    """movements_from before MovementTable: one Movement object per row."""
+    from hoveraim.metrics import Movement
+    out = []
+    for i in range(1, len(targets)):
+        if not np.all(np.isfinite(cursor[i])):
+            continue
+        d = targets[i] - targets[i - 1]
+        dist = float(np.linalg.norm(d))
+        if dist < 1e-6:
+            continue
+        u = d / dist
+        e = cursor[i] - targets[i]
+        along = float(e @ u)
+        across = float(e[0] * -u[1] + e[1] * u[0])
+        sx = np.sign(d[0]) if abs(d[0]) > 1e-9 else 0.0
+        sy = np.sign(d[1]) if abs(d[1]) > 1e-9 else 0.0
+        kind = "slider" if kinds is not None and kinds[i - 1] == "slider" else \
+            classify(float(times[i] - times[i - 1]), dist, 2 * radius)
+        d_mm, e_mm = d * mm_per_osupx, e * mm_per_osupx
+        n_mm = float(np.linalg.norm(d_mm))
+        along_mm = float(e_mm @ d_mm / n_mm) if n_mm > 0 else float("nan")
+        out.append(Movement(
+            i, kind, dist,
+            abs(d[0]) * mm_per_osupx[0], abs(d[1]) * mm_per_osupx[1], float(times[i] - times[i - 1]),
+            along, across,
+            e[0] * sx * mm_per_osupx[0], e[1] * sy * mm_per_osupx[1],
+            err_osu_x=float(e[0]), err_osu_y=float(e[1]), radius_osupx=float(radius),
+            target_x=float(targets[i][0]), target_y=float(targets[i][1]), along_mm=along_mm))
+    return out

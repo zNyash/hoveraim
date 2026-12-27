@@ -20,6 +20,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 from .analyze import analyze  # noqa: E402
+from .numeric import finite_mean, finite_median  # noqa: E402
 from .parallel import pmap  # noqa: E402
 from .results import MOD_AUTOPILOT, MOD_RELAX  # noqa: E402
 from .playrecord import (PlayCache, PlayRecord, measure_play, play_key, play_sources, sync_failed_record,  # noqa: E402
@@ -138,13 +139,11 @@ def _finite(v) -> list[float]:
 
 
 def _med(v) -> float:
-    v = _finite(v)
-    return float(np.median(v)) if v else NAN
+    return finite_median(_finite(v))
 
 
 def _mean(v) -> float:
-    v = _finite(v)
-    return float(np.mean(v)) if v else NAN
+    return finite_mean(_finite(v))
 
 
 def _misses(r: PlayRecord) -> float:

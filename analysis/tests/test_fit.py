@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 
-from hoveraim.fit import BASE_DEFAULTS, PRESETS, fit, fit_presets, stop_errors
+from _test_only import fit
+from hoveraim.fit import BASE_DEFAULTS, PRESETS, fit_presets, stop_errors
 
 
 def _mock_eval(calls):
@@ -235,7 +236,7 @@ def _jumps(n=6, dist=60.0, move_s=0.2, rest_s=0.4, hz=133.0):
 
 
 def test_lag_decel_measures_the_final_approach_of_jumps():
-    from hoveraim.fit import lag_decel_ms
+    from _test_only import lag_decel_ms
     raw_t, raw, starts, hits = _jumps()
     t = np.arange(raw_t[0], raw_t[-1], 0.001)
     x = np.interp(t, raw_t, raw[:, 0])
@@ -269,7 +270,8 @@ def test_jump_end_mask_covers_slow_final_approach_and_leaves_out_streams_and_hol
 
 def _sim_jump_lag(tmp_path, params_list):
     from conftest import write_haim
-    from hoveraim.fit import DEFAULT_SIM, _decel_mask, _jump_end_mask, _lag, _raw_motion, run_sim
+    from _test_only import _decel_mask, _lag, run_sim
+    from hoveraim.fit import DEFAULT_SIM, _jump_end_mask, _raw_motion
     from hoveraim.haimlog import UNIX_EPOCH_TICKS
     raw_t, raw, starts, hits = _jumps(n=10, dist=50.0, move_s=0.18)
     upmm = 100.0  # the default test header: 15200 units over 152 mm

@@ -187,8 +187,8 @@ def _safe(name: str, fn, *args) -> Check:
 
 
 def _default_sim() -> Path | None:
-    from . import fit
-    return fit.find_sim()
+    from . import sim
+    return sim.find_sim()
 
 
 def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = None, sim: Path | None = None,

@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import paths
+from .numeric import json_safe
 from .settings import PRESETS
 
 DATA = paths.data_dir()
@@ -16,16 +17,7 @@ DEFAULT_FITS = DATA / "fits"
 REPO = Path(__file__).resolve().parents[2]
 
 
-def _clean(v):
-    if isinstance(v, float) and not math.isfinite(v):
-        return None
-    if isinstance(v, dict):
-        return {str(k): _clean(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_clean(x) for x in v]
-    if hasattr(v, "item") and not isinstance(v, (str, bytes)):  # numpy scalars
-        return _clean(v.item())
-    return v
+_clean = json_safe
 
 
 def fit_version() -> str:

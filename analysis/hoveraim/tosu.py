@@ -9,7 +9,8 @@ import numpy as np
 
 from .beatmap import Beatmap
 from .haimlog import HaimLog
-from .mapping import Playfield, area_from_header, screen_to_osu, tablet_to_screen
+from .mapping import Playfield, screen_to_osu
+from .pen import pen_of
 from .sync import SNAP_SCALE, PlaySync, _sample, fit_similarity, mismatch_reason
 
 PLAY = 2
@@ -131,8 +132,8 @@ def tosu_sync(start_wall: float, speed: float, drift: float = 0.0, pf: Playfield
 
 
 def _pen_screen(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
-    am = area_from_header(log.header)
-    return log.raw["t"].astype(float), tablet_to_screen(am, np.column_stack([log.raw["x"], log.raw["y"]]))
+    pen = pen_of(log)
+    return pen.t, pen.screen
 
 
 def _pen_osu(log: HaimLog, sync: PlaySync, song_ms: np.ndarray,

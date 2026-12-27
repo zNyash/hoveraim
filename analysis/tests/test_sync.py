@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
+from _test_only import match_plays
 from conftest import frames_text, to_ticks, write_haim, write_osr
 from hoveraim.beatmap import MOD_DT
 from hoveraim.osr import Replay
-from hoveraim.sync import coarse_start, fine_sync, match_plays
+from hoveraim.sync import coarse_start, fine_sync
 from synth import START, make_play
 
 import numpy as np

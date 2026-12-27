@@ -28,6 +28,10 @@ class HaimLog:
         if not self.paths and self.path is not None:
             self.paths = [self.path]
 
+    def __getstate__(self):
+        # the pen track built from raw (pen.pen_of) is derived data: not pickled, not copied
+        return {k: v for k, v in self.__dict__.items() if k != "_pen"}
+
     @property
     def span(self) -> tuple[float, float]:
         return (float(self.raw["t"][0]), float(self.raw["t"][-1])) if len(self.raw) else (0.0, 0.0)

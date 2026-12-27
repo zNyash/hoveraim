@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 PRUNE_DAYS = 30  # an entry not used for this long is deleted
-CACHE_SCHEMA = 1  # bump by hand when what is cached changes shape without the code hash noticing
+CACHE_SCHEMA = 2  # bump by hand when what is cached changes shape without the code hash noticing
 
 
 @functools.lru_cache(maxsize=1)
@@ -109,7 +109,12 @@ class AnalysisCache:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self.folder, suffix=".tmp")
-            with os.fdopen(fd, "wb") as f:
+            try:
+                f = os.fdopen(fd, "wb")
+            except BaseException:
+                os.close(fd)  # not wrapped in a file, so nothing else will close it
+                raise
+            with f:
                 pickle.dump({"key": key, "value": value}, f, protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, self._path(key))
             tmp = None

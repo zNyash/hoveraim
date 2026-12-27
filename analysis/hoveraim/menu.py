@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__
+from .settings import PRESET_ORDER  # noqa: F401  (re-exported)
 
 # (group, key, label, argv); "Delete every log" stays reachable as `hoveraim clean --all`
 CHOICES = [
@@ -29,7 +30,6 @@ CHOICES = [
     ("Setup", "0", "Help (all commands)", ["--help"]),
 ]
 QUIT = {"q", "quit", "exit"}
-PRESET_ORDER = ("balanced", "responsive", "stable")  # the order the apply prompt offers them in
 running = False  # True while the menu is up: commands may then ask the player things (like the osu! folder)
 
 

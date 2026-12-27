@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import math
 import os
 import tempfile
 import time
@@ -23,8 +22,10 @@ import numpy as np
 from .analyze import Play
 from .fit import stop_errors
 from .haimlog import HaimLog
+from .pen import pen_of
+from .numeric import finite_mean, finite_median, finite_sd, json_safe
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
+from .metrics import hold_stream_masks, jitter_rms, jump_mask, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
 from .settings import SLIDER_KEYS
 from .sync import SYNC_VERSION
@@ -88,14 +89,7 @@ class PlayRecord:
         return cls(**kw)
 
 
-def _nan_to_none(v):
-    if isinstance(v, float) and not math.isfinite(v):
-        return None
-    if isinstance(v, dict):
-        return {k: _nan_to_none(x) for k, x in v.items()}
-    if isinstance(v, (list, tuple)):
-        return [_nan_to_none(x) for x in v]
-    return v
+_nan_to_none = json_safe
 
 
 def setting_of(header: dict) -> dict | None:
@@ -110,41 +104,24 @@ def setting_of(header: dict) -> dict | None:
         return None
 
 
-def _mean(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.mean(v)) if len(v) else NAN
-
-
-def _sd(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.std(v)) if len(v) >= 2 else NAN
-
-
-def _median(v) -> float:
-    v = np.asarray(v, float)
-    v = v[np.isfinite(v)]
-    return float(np.median(v)) if len(v) else NAN
+_mean, _sd, _median = finite_mean, finite_sd, finite_median
 
 
 def _raw_in(log: HaimLog, w0: float, w1: float):
-    t = log.raw["t"].astype(float)
-    m = (t >= w0 - MARGIN_S) & (t <= w1 + MARGIN_S)
-    return t[m], np.column_stack([log.raw["x"][m], log.raw["y"][m]]).astype(float)
+    pen = pen_of(log)
+    w = pen.window(w0 - MARGIN_S, w1 + MARGIN_S)
+    return pen.t[w], pen.units[w]
 
 
 def _stop_error(play: Play, t: np.ndarray, units: np.ndarray) -> float:
     """Median distance from jump-target centres where the hand (raw pen) is slowest, as fit.score selects jumps."""
     log, sync, bm = play.log, play.sync, play.beatmap
     objs = bm.objects
-    jumps = [o for p, o in zip(objs, objs[1:])
-             if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
+    jumps = [o for o, is_jump in zip(objs[1:], jump_mask(objs, bm.radius_osupx)) if is_jump]
     if not jumps or len(t) < 10:
         return NAN
-    am = area_from_header(log.header)
-    song_ms = (t - sync.start_wall - sync.offset_s) / (1 + sync.drift) * sync.speed * 1000.0
-    cursor = screen_to_osu(sync.pf, tablet_to_screen(am, units))
+    song_ms = sync.song_of_wall(t)
+    cursor = screen_to_osu(sync.pf, tablet_to_screen(pen_of(log).area, units))
     errs = stop_errors(song_ms, cursor, np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2),
                        np.array([o.time_ms for o in jumps]))
     return _median(errs)
@@ -186,13 +163,11 @@ def unsynced_record(play: Play) -> PlayRecord:
 def measure_play(play: Play) -> PlayRecord:
     log, sync, bm = play.log, play.sync, play.beatmap
     movs = movements(log, sync, bm)
-    jumps = [m for m in movs if m.kind == "jump"]
-    streams = [m for m in movs if m.kind == "stream"]
+    jumps, streams = movs.of_kind("jump"), movs.of_kind("stream")
 
-    am = area_from_header(log.header)
     w0, w1 = play.wall_range
     t, units = _raw_in(log, w0, w1)
-    mm = units / np.array([am.units_per_mm_x, am.units_per_mm_y])
+    mm = units / pen_of(log).upmm
     shake_hold = NAN
     if len(t) >= 7:
         hold, _ = hold_stream_masks(t, sync, bm)
@@ -213,13 +188,13 @@ def measure_play(play: Play) -> PlayRecord:
 
     return PlayRecord(
         **_base(play),
-        jump_along_mm_x=_mean([m.err_x_mm for m in jumps]), jump_along_mm_y=_mean([m.err_y_mm for m in jumps]),
-        jump_sd_mm_x=_sd([m.err_x_mm for m in jumps]), jump_sd_mm_y=_sd([m.err_y_mm for m in jumps]),
-        stream_across_sd_osupx=_sd([m.across for m in streams]),
+        jump_along_mm_x=_mean(jumps.err_x_mm), jump_along_mm_y=_mean(jumps.err_y_mm),
+        jump_sd_mm_x=_sd(jumps.err_x_mm), jump_sd_mm_y=_sd(jumps.err_y_mm),
+        stream_across_sd_osupx=_sd(streams.across),
         shake_hold_mm=float(shake_hold),
         stop_error_osupx=_stop_error(play, t, units),
-        stream_gap_ms=_median([m.gap_ms for m in streams]),
-        jump_dist_osupx=_median([m.distance_osupx for m in jumps]),
+        stream_gap_ms=_median(streams.gap_ms),
+        jump_dist_osupx=_median(jumps.distance_osupx),
         results=results,
     )
 
@@ -375,7 +350,12 @@ class PlayCache:
              "record": record.to_json()}
         fd, tmp = tempfile.mkstemp(dir=self.dir, suffix=".tmp")  # its own name: two runs at once never share a file
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
+            try:
+                f = os.fdopen(fd, "w", encoding="utf-8")
+            except BaseException:
+                os.close(fd)  # not wrapped in a file, so nothing else will close it
+                raise
+            with f:
                 f.write(json.dumps(d))
             for attempt in range(5):
                 try:

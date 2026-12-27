@@ -116,7 +116,7 @@ def _line_with_sideways_sine(amp_mm, hz=30.0, speed=60.0, seconds=2.0):
 
 
 def test_stream_wobble_sees_fast_sideways_shake():
-    from hoveraim.metrics import stream_wobble_rms
+    from _test_only import stream_wobble_rms
     t, xy = _line_with_sideways_sine(0.02)
     mask = np.ones(len(t), bool)
     assert stream_wobble_rms(t, xy, mask) == pytest.approx(0.02 / np.sqrt(2), rel=0.25)
@@ -125,7 +125,7 @@ def test_stream_wobble_sees_fast_sideways_shake():
 
 
 def test_stream_wobble_nan_without_streams():
-    from hoveraim.metrics import stream_wobble_rms
+    from _test_only import stream_wobble_rms
     t, xy = _line_with_sideways_sine(0.02)
     assert np.isnan(stream_wobble_rms(t, xy, np.zeros(len(t), bool)))
 
@@ -170,3 +170,188 @@ def test_motion_axis_normal_matches_the_convolve_version():
     th = 0.5 * np.arctan2(2 * mxy, mxx - myy)
     old = np.column_stack([-np.sin(th), np.cos(th)])
     assert np.allclose(motion_axis_normal(t, xy), old, rtol=0, atol=1e-9)
+
+
+# ---------- one jump/stream rule ----------
+
+def _old_playpre_jumps(objs, radius):  # score.PlayPre, as it was
+    return [o for p, o in zip(objs, objs[1:])
+            if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * radius and o.time_ms - p.time_ms > 120]
+
+
+def _old_playpre_hits(objs):
+    return [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
+
+
+def _old_features(objs, radius):  # tune._play_features, as it was: (jump count, stream share)
+    t = np.array([o.time_ms for o in objs])
+    xy = np.array([[o.x, o.y] for o in objs])
+    gap = np.diff(t)
+    dist = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+    not_slider = np.array([o.kind != "slider" for o in objs[:-1]])
+    return int(np.sum(not_slider & (dist > 4 * radius) & (gap > 120))), float(np.mean(gap <= 120))
+
+
+def _old_playrecord_jumps(objs, radius):
+    return [o for p, o in zip(objs, objs[1:])
+            if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * radius and o.time_ms - p.time_ms > 120]
+
+
+def _random_map(rng, n=2000, integer=False):
+    radius = float(rng.choice([22.5, 27.2, 32.0, 36.4, 40.0]))
+    gaps = rng.choice([100.0, 110.0, 119.0, 120.0, 121.0, 130.0, 140.0, 250.0], n)
+    times = 1000.0 + np.cumsum(gaps)
+    x = rng.uniform(0, 512, n)
+    y = rng.uniform(0, 384, n)
+    # some pairs exactly 4 radii apart (the boundary), along an axis
+    for k in rng.integers(1, n, 120):
+        x[k], y[k] = x[k - 1] + 4 * radius, y[k - 1]
+        if x[k] > 512:
+            x[k] = x[k - 1] - 4 * radius
+    if integer:
+        x, y = np.round(x), np.round(y)
+    kinds = ["slider" if r < 0.2 else "circle" for r in rng.random(n)]
+    return [HitObject(float(t), float(a), float(b), k) for t, a, b, k in zip(times, x, y, kinds)], radius
+
+
+def test_jump_rule_matches_the_old_copies():
+    from hoveraim.metrics import jump_mask, stream_gap_mask
+    rng = np.random.default_rng(99)
+    for i in range(50):
+        objs, radius = _random_map(rng, integer=bool(i % 2))
+        mask = jump_mask(objs, radius)
+        want = _old_playpre_jumps(objs, radius)
+        assert [o for o, m in zip(objs[1:], mask) if m] == want
+        assert [o for o, m in zip(objs[1:], mask) if m] == _old_playrecord_jumps(objs, radius)
+        jumps, share = _old_features(objs, radius)
+        assert int(mask.sum()) == jumps
+        sg = stream_gap_mask(objs)
+        assert float(np.mean(sg)) == share
+        assert [o.time_ms for p, o, m in zip(objs, objs[1:], sg) if m and p.kind != "slider"] == _old_playpre_hits(objs)
+
+
+def test_jump_rule_boundaries():
+    from hoveraim.metrics import JUMP_MIN_DIAMETERS, classify, jump_mask, stream_gap_mask
+    assert JUMP_MIN_DIAMETERS == 2.0
+    r = 30.0
+    a = HitObject(0.0, 100.0, 100.0, "circle")
+    for dist, gap, jump in [(4 * r, 200.0, False), (4 * r + 0.01, 200.0, True), (4 * r + 0.01, 120.0, False),
+                            (4 * r + 0.01, 120.5, True)]:
+        b = HitObject(gap, 100.0 + dist, 100.0, "circle")
+        assert bool(jump_mask([a, b], r)[0]) is jump
+        assert (classify(gap, dist, 2 * r) == "jump") is jump
+    assert stream_gap_mask([a, HitObject(120.0, 0, 0, "circle")])[0]
+    assert not stream_gap_mask([a, HitObject(120.5, 0, 0, "circle")])[0]
+    assert not jump_mask([a], r).size and not stream_gap_mask([]).size
+    slider = HitObject(0.0, 0.0, 0.0, "slider")
+    assert not jump_mask([slider, HitObject(500.0, 400.0, 300.0, "circle")], r)[0]
+
+
+# ---------- MovementTable ----------
+
+def _same_row(a, b):
+    for name in a.__dataclass_fields__:
+        x, y = getattr(a, name), getattr(b, name)
+        assert (x == y) or (isinstance(x, float) and np.isnan(x) and np.isnan(y)), name
+
+
+def test_movement_table_round_trips_rows():
+    from hoveraim.metrics import MovementTable, as_table
+    kinds = ["stream", "spaced_stream", "jump", "slider", "other"]
+    rows = [Movement(k + 1, kinds[k % 5], 10.0 * k, 1.0, 2.0, 100.0 + k, 0.5, -0.5, 0.1, 0.2,
+                     hover=float("nan") if k % 2 else 12.0, area_w_mm=85.0, play=k % 3) for k in range(12)]
+    rows.append(Movement(99, "jump", 1.0, 2.0, 3.0, 4.0, float("nan"), 6.0, 7.0, 8.0))
+    table = MovementTable.from_rows(rows)
+    assert len(table) == len(rows) and table.i.dtype == np.int64 and table.play.dtype == np.int64
+    assert table.along.dtype == np.float64
+    for a, b in zip(table, rows):
+        _same_row(a, b)
+    _same_row(table[3], rows[3])
+    assert len(table[table.kind == "jump"]) == sum(r.kind == "jump" for r in rows)
+    assert len(table.of_kind("stream", "spaced_stream")) == sum(r.kind in ("stream", "spaced_stream") for r in rows)
+    assert len(table[2:5]) == 3
+    assert len(MovementTable.concat([table, table])) == 2 * len(rows)
+    assert as_table(table) is table and len(as_table(rows)) == len(rows)
+    empty = MovementTable.empty()
+    assert len(empty) == 0 and list(empty) == [] and len(MovementTable.concat([])) == 0
+    assert len(empty.of_kind("jump")) == 0 and len(MovementTable.from_rows([])) == 0
+    marked = table.with_play(7)
+    assert set(marked.play.tolist()) == {7} and table.play.tolist() == [r.play for r in rows]
+
+
+def test_movements_from_columns_match_the_old_rows():
+    from _reference import movements_from_rows
+    rng = np.random.default_rng(5)
+    n = 400
+    times = np.cumsum(rng.choice([60.0, 100.0, 120.0, 130.0, 300.0], n))
+    targets = rng.uniform(0, 400, (n, 2))
+    targets[40] = targets[39]            # zero distance: skipped
+    targets[100:105] = np.round(targets[100:105])
+    cursor = targets + rng.normal(0, 8, (n, 2))
+    cursor[10] = np.nan                  # a gap in the pen: skipped
+    cursor[200, 1] = np.inf
+    kinds = ["slider" if i % 7 == 3 else "circle" for i in range(n)]
+    mm = np.array([0.0731, 0.0689])
+    from hoveraim.metrics import movements_from
+    got = movements_from(targets, times, cursor, 31.5, mm, kinds=kinds)
+    want = movements_from_rows(targets, times, cursor, 31.5, mm, kinds=kinds)
+    assert len(got) == len(want) > 300
+    assert {m.kind for m in want} >= {"slider", "jump", "stream", "other"}
+    for a, b in zip(got, want):
+        _same_row(a, b)
+    # by column, bit for bit
+    for name in Movement.__dataclass_fields__:
+        col = getattr(got, name)
+        ref = np.array([getattr(m, name) for m in want])
+        assert col.shape == ref.shape
+        if col.dtype.kind == "f":
+            assert np.array_equal(col, ref, equal_nan=True), name
+        else:
+            assert np.array_equal(col, ref), name
+    assert len(movements_from(targets[:1], times[:1], cursor[:1], 30.0, mm)) == 0
+
+
+def test_measured_entry_is_compact():
+    import pickle
+
+    from _reference import movements_from_rows
+    from test_speedups import _noisy_play
+
+    from hoveraim.metrics import _mm_per_osupx, cursor_at, movements
+    log, rep, bm, s = _noisy_play()
+    table = movements(log, s, bm)
+    assert len(table) > 100
+    times = np.array([o.time_ms for o in bm.objects])
+    targets = np.array([[o.x, o.y] for o in bm.objects])
+    old_rows = movements_from_rows(targets, times, cursor_at(log, s, times), bm.radius_osupx, _mm_per_osupx(log, s),
+                                   kinds=[o.kind for o in bm.objects])  # what the cache held before: Movement rows
+    assert len(old_rows) == len(table)
+    assert len(pickle.dumps(table)) <= 0.5 * len(pickle.dumps(old_rows))
+
+
+def test_ideal_area_of_a_table_equals_the_old_rows_version():
+    from hoveraim.metrics import MovementTable
+    rng = np.random.default_rng(8)
+    rows = []
+    for k in range(300):
+        rows.append(Movement(k + 1, "jump" if k % 3 else "stream", float(rng.uniform(20, 400)), float(rng.uniform(1, 30)),
+                             float(rng.uniform(1, 20)), 300.0, 0.0, 0.0, float(rng.normal(0, 2)), float(rng.normal(0, 2)),
+                             area_w_mm=[85.0, 90.0, float("nan")][k % 3], area_h_mm=[58.0, 60.0, float("nan")][k % 3]))
+    a = ideal_area(rows, 80.0, 55.0)
+    b = ideal_area(MovementTable.from_rows(rows), 80.0, 55.0)
+    assert repr(a) == repr(b)
+
+
+def test_movement_table_pickles_and_comes_back_the_same():
+    import pickle
+
+    from hoveraim.metrics import MovementTable
+    rows = [Movement(k + 1, ["jump", "stream"][k % 2], 10.0 + k, 1.0, 2.0, 100.0, 0.5 * k, -0.5, 0.1, 0.2,
+                     hover=float("nan"), area_w_mm=85.0, area_h_mm=58.0, radius_osupx=30.0, play=3) for k in range(9)]
+    for table in (MovementTable.from_rows(rows), MovementTable.empty(), MovementTable.from_rows(rows[:1])):
+        back = pickle.loads(pickle.dumps(table))
+        assert len(back) == len(table)
+        for name in Movement.__dataclass_fields__:
+            a, b = getattr(table, name), getattr(back, name)
+            assert a.dtype.kind == b.dtype.kind and np.array_equal(a, b, equal_nan=a.dtype.kind == "f"), name
+        assert a.dtype == b.dtype

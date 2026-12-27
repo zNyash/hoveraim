@@ -7,9 +7,10 @@ from pathlib import Path
 import numpy as np
 
 from .beatmap import speed_of
-from .haimlog import HaimLog, read_haim
-from .mapping import Playfield, area_from_header, osu_to_screen, screen_to_osu, tablet_to_screen
-from .osr import Replay, read_osr
+from .haimlog import HaimLog
+from .mapping import Playfield, osu_to_screen, screen_to_osu, tablet_to_screen
+from .osr import Replay
+from .pen import pen_of
 
 MATCH_SLACK_S = 10.0
 GAP_S = 0.020
@@ -43,33 +44,20 @@ class PlaySync:
         el = np.asarray(song_ms, dtype=float) / self.speed / 1000.0
         return self.start_wall + self.offset_s + el * (1.0 + self.drift)
 
+    def song_of_wall(self, t) -> np.ndarray:
+        """Song ms at wall times: the other way round from wall_of_song."""
+        return (t - self.start_wall - self.offset_s) / (1 + self.drift) * self.speed * 1000.0
+
 
 def coarse_start(replay: Replay) -> float:
     return replay.end_utc.timestamp() - replay.song_length_ms / speed_of(replay.mods) / 1000.0
 
 
-def match_plays(log_paths: list[Path], replay_paths: list[Path]) -> list[tuple[Path, Path]]:
-    spans = []
-    for lp in log_paths:
-        log = read_haim(lp)
-        if len(log.raw):
-            spans.append((lp, *log.span))
-    pairs = []
-    for rp in replay_paths:
-        rep = read_osr(rp)
-        start, end = coarse_start(rep), rep.end_utc.timestamp()
-        for lp, s0, s1 in spans:
-            if s0 - MATCH_SLACK_S <= start and end <= s1 + MATCH_SLACK_S:
-                pairs.append((lp, rp))
-                break
-    return pairs
-
-
 def pen_track(log: HaimLog) -> tuple[np.ndarray, np.ndarray]:
     """What osu! saw: filtered output if the log has it, raw pen otherwise. Returns (t, screen xy)."""
-    am = area_from_header(log.header)
-    raw_t = log.raw["t"].astype(float)
-    raw_xy = tablet_to_screen(am, np.column_stack([log.raw["x"], log.raw["y"]]))
+    pen = pen_of(log)
+    am = pen.area
+    raw_t, raw_xy = pen.t, pen.screen
     if not len(log.filtered) or not len(log.raw):
         return raw_t, raw_xy
     f = log.filtered

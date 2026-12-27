@@ -69,3 +69,31 @@ def test_fit_command_names_the_runtime_when_the_sim_cannot_start(tmp_path, monke
                "--out", str(tmp_path / "r.html"), "--fits-dir", str(tmp_path / "fits"), "--threads", "1"])
     assert rc == 1
     assert ".NET 8 runtime" in capsys.readouterr().out
+
+
+def test_importing_fit_looks_for_no_simulator():
+    import subprocess
+    code = (
+        "import pathlib, sys\n"
+        "seen = []\n"
+        "for name in ('is_file', 'chmod'):\n"
+        "    orig = getattr(pathlib.Path, name)\n"
+        "    def make(orig):\n"
+        "        def wrapped(self, *a, **k):\n"
+        "            seen.append(str(self))\n"
+        "            return orig(self, *a, **k)\n"
+        "        return wrapped\n"
+        "    setattr(pathlib.Path, name, make(orig))\n"
+        "import hoveraim.fit\n"
+        "print('SEEN:' + '|'.join(p for p in seen if 'HoverAim.Sim' in p))\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
+    assert [ln for ln in out.splitlines() if ln.startswith("SEEN:")] == ["SEEN:"]
+
+
+def test_default_sim_is_found_on_first_use():
+    from hoveraim import sim
+    from hoveraim.fit import DEFAULT_SIM
+    assert DEFAULT_SIM == (fit.find_sim() or fit.REPO_SIM)
+    assert sim.DEFAULT_SIM == DEFAULT_SIM == sim.default_sim() == fit.default_sim()
+    assert sim.find_sim is fit.find_sim and sim.sim_start_error is fit.sim_start_error
