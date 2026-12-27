@@ -206,6 +206,9 @@ def run_menu(dispatch: Callable[[list[str]], int] | None = None, input_fn: Calla
         from .cli import main as dispatch
     if apply_fn is None:
         from .cli import apply_preset as apply_fn
+    from . import update
+    if update.maybe_offer_update("menu") == 0:
+        return 0
     global running
     choices = {key: argv for _, key, _, argv in CHOICES}
     was, running = running, True

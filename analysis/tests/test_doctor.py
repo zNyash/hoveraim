@@ -11,7 +11,7 @@ from hoveraim.doctor import Check, run_checks
 FILTER = "HoverAim.Plugin.HoverAimFilter"
 LOGGER = "HoverAim.Plugin.HoverAimLogger"
 NAMES = ["OTD settings", "Plugin installed", "Logger enabled", "Filter enabled", "osu! folder", "osu! resolution",
-         "Simulator runs", "Logs present", "Log disk use", "tosu found"]
+         "Simulator runs", "Logs present", "Log disk use", "tosu found", "Updates"]
 
 
 def _settings(filters):
@@ -122,7 +122,7 @@ def test_nothing_installed_at_all_every_check_runs(tmp_path):
                             tosu_candidates=[], tosu_running=lambda: False)
         assert [c.name for c in checks] == NAMES
         assert all(isinstance(c, Check) for c in checks)
-        assert [c.ok for c in checks] == [False] * 3 + [None, False, None] + [False] * 2 + [True] + [None]
+        assert [c.ok for c in checks] == [False] * 3 + [None, False, None] + [False] * 2 + [True] + [None] + [True]
         assert all(c.detail for c in checks)
 
 
@@ -234,3 +234,9 @@ def test_doctor_flags_both_layouts_at_once(tmp_path):
 def test_doctor_missing_plugin_names_the_dll(tmp_path):
     c = doctor._check_plugin(tmp_path / "nowhere")
     assert c.ok is False and "HoverAim.dll" in c.detail
+
+
+def test_doctor_update_line(tmp_path):
+    kw = _setup(tmp_path, settings=ALL_ON)
+    c = _by_name(run_checks(**kw, update_fetch=lambda: "0.9.0"))["Updates"]
+    assert c.ok is None and "0.9.0 is out" in c.detail

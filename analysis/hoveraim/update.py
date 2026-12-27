@@ -6,13 +6,17 @@ once a day. Offline, slow or odd answers are silent: nothing is asked and the co
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
-from . import otd_process
+from . import __version__, otd_process, paths
 
 REPO = "https://github.com/zNyash/hoveraim"
 LATEST_URL = f"{REPO}/releases/latest"
@@ -125,3 +129,85 @@ def osu_running(r: otd_process.Runner | None = None) -> bool:
                    for p in r.processes())
     except Exception:  # noqa: BLE001
         return False
+
+
+# ---------- offering it ----------
+
+def kept_installer(data_dir: Path, platform: str) -> Path | None:
+    """The installer copy the install line keeps in the data folder, or None (run from source, copied by hand)."""
+    f = Path(data_dir) / ("hoveraim-setup.bat" if platform.startswith("win") else "hoveraim-setup.sh")
+    return f if f.is_file() else None
+
+
+def offer(latest: str, current: str, *, ask=input, run=subprocess.run, popen=subprocess.Popen, data_dir: Path,
+          platform: str, out=print) -> int | None:
+    """Says a newer version is out and, when there's a kept installer, asks to update with it. Returns 0 when the
+    tool should end now (updated, or handed off to a new window on Windows), None to carry on with the command."""
+    kept = kept_installer(data_dir, platform)
+    if kept is None:
+        out(f"HoverAim {latest} is out (you have {current}). To update, run the install line again: {INSTALL_URL}")
+        return None
+    out(f"HoverAim {latest} is out (you have {current}): {tag_url(latest)}")
+    try:
+        answer = ask("Update now? [Y/n] ")
+    except (EOFError, KeyboardInterrupt):
+        out("")
+        return None
+    if answer.strip().lower() not in ("", "y", "yes"):
+        return None
+    failed = "The update didn't finish (see above). Your current version still works."
+    if platform.startswith("win"):
+        # its own window, and this exe ends right away so the installer can replace it
+        try:
+            popen([str(kept), "-Update", "-Yes"], cwd=str(kept.parent),
+                  creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
+        except OSError as e:
+            out(f"Couldn't start the installer ({e}). {failed}")
+            return None
+        out(f"Updating to {latest} in a new window. Run that again when it's done.")
+        return 0
+    try:
+        code = run(["sh", str(kept), "--update", "--yes"]).returncode
+    except OSError:
+        code = 1
+    if code != 0:
+        out(failed)
+        return None
+    out(f"Updated to {latest}. Run that again.")
+    return 0
+
+
+def maybe_offer_update(cmd: str | None) -> int | None:
+    """The once-a-day check before a command or the menu. 0: the tool should end now; None: carry on. Never raises."""
+    try:
+        settings = paths.load_settings()
+        tty = sys.stdin is not None and sys.stdin.isatty()
+        if not should_check(cmd, settings=settings, env=os.environ, tty=tty,
+                            frozen=bool(getattr(sys, "frozen", False)), osu_running=False):
+            return None
+        if osu_running():  # the slow rule last
+            return None
+        data = paths.data_dir()
+        cache, now = data / CACHE_NAME, time.time()
+        if not due(cache, now):
+            return None
+        latest = fetch_latest()
+        if latest is None:
+            return None  # offline or an odd answer: nothing recorded, so the next run tries again
+        remember(cache, now, latest)
+        if not newer(latest, __version__):
+            return None
+        return offer(latest, __version__, data_dir=data, platform=sys.platform)
+    except Exception:  # noqa: BLE001  an update check never breaks a command
+        return None
+
+
+def doctor_check(fetch=None, current: str = __version__):
+    """doctor's "Updates" line. Always asks GitHub, whatever the once-a-day limit says."""
+    from .doctor import Check
+    latest = (fetch or fetch_latest)()
+    if latest is None:
+        return Check("Updates", True, "couldn't check (offline?)")
+    if newer(latest, current):
+        return Check("Updates", None, f"HoverAim {latest} is out (you have {current}): {tag_url(latest)}")
+    return Check("Updates", True, f"on the newest version ({current})")

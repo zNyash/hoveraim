@@ -135,3 +135,145 @@ def test_osu_running_on_windows_asks_tasklist():
 
     assert update.osu_running(Runner(run=run, platform="win32")) is True
     assert update.osu_running(Runner(run=none, platform="win32")) is False
+
+
+# ---------- offering the update ----------
+
+class _Calls:
+    def __init__(self, result=None):
+        self.calls, self.result = [], result
+
+    def __call__(self, *a, **k):
+        self.calls.append((a, k))
+        return self.result
+
+
+def _kept(tmp_path, name="hoveraim-setup.sh"):
+    (tmp_path / name).write_text("echo fake\n")
+    return tmp_path / name
+
+
+def _offer(tmp_path, answer="", code=0, platform="linux"):
+    import subprocess
+    out, asked = [], []
+    run = _Calls(subprocess.CompletedProcess([], code))
+    popen = _Calls()
+
+    def ask(q):
+        asked.append(q)
+        return answer
+
+    rc = update.offer("0.2.3", "0.2.2", ask=ask, run=run, popen=popen, data_dir=tmp_path, platform=platform,
+                      out=out.append)
+    return rc, out, asked, run, popen
+
+
+def test_offer_prints_the_prompt_and_runs_the_kept_copy_on_enter(tmp_path):
+    kept = _kept(tmp_path)
+    rc, out, asked, run, popen = _offer(tmp_path, answer="")
+    assert rc == 0
+    assert out[0] == f"HoverAim 0.2.3 is out (you have 0.2.2): {TAG}"
+    assert asked == ["Update now? [Y/n] "]
+    assert run.calls[0][0][0] == ["sh", str(kept), "--update", "--yes"]
+    assert out[-1] == "Updated to 0.2.3. Run that again."
+    assert not popen.calls
+
+
+def test_offer_no_carries_on(tmp_path):
+    _kept(tmp_path)
+    for answer in ("n", "No"):
+        rc, out, asked, run, popen = _offer(tmp_path, answer=answer)
+        assert rc is None and not run.calls and not popen.calls
+
+
+def test_offer_failed_update_carries_on(tmp_path):
+    _kept(tmp_path)
+    rc, out, asked, run, popen = _offer(tmp_path, code=1)
+    assert rc is None
+    assert out[-1] == "The update didn't finish (see above). Your current version still works."
+
+
+def test_offer_windows_hands_off_to_the_bat(tmp_path):
+    bat = _kept(tmp_path, "hoveraim-setup.bat")
+    rc, out, asked, run, popen = _offer(tmp_path, platform="win32")
+    assert rc == 0 and not run.calls
+    args, kw = popen.calls[0]
+    assert args[0] == [str(bat), "-Update", "-Yes"]
+    assert kw["creationflags"] & 0x10  # CREATE_NEW_CONSOLE
+    assert out[-1] == "Updating to 0.2.3 in a new window. Run that again when it's done."
+
+
+def test_offer_without_kept_copy_only_tells(tmp_path):
+    rc, out, asked, run, popen = _offer(tmp_path)
+    assert rc is None and not asked and not run.calls and not popen.calls
+    assert out == ["HoverAim 0.2.3 is out (you have 0.2.2). To update, run the install line again: "
+                   "https://github.com/zNyash/hoveraim#install"]
+
+
+def test_maybe_offer_update_never_raises(monkeypatch):
+    monkeypatch.setattr(update, "should_check", lambda *a, **k: True)
+    monkeypatch.setattr(update, "osu_running", lambda *a, **k: False)
+
+    def boom(*a, **k):
+        raise RuntimeError("kaboom")
+    monkeypatch.setattr(update, "fetch_latest", boom)
+    assert update.maybe_offer_update("tune") is None
+
+
+def test_maybe_offer_update_checks_once_a_day_and_offers(monkeypatch, _own_data_dir):
+    monkeypatch.setattr(update, "should_check", lambda *a, **k: True)
+    monkeypatch.setattr(update, "osu_running", lambda *a, **k: False)
+    fetches, offers = [], []
+    monkeypatch.setattr(update, "fetch_latest", lambda: fetches.append(1) or "9.0.0")
+    monkeypatch.setattr(update, "offer", lambda latest, current, **k: offers.append(latest) or 0)
+    assert update.maybe_offer_update("tune") == 0
+    assert update.maybe_offer_update("tune") is None  # checked already today
+    assert fetches == [1] and offers == ["9.0.0"]
+
+
+def test_maybe_offer_update_offline_records_nothing(monkeypatch, _own_data_dir):
+    from hoveraim import paths
+    monkeypatch.setattr(update, "should_check", lambda *a, **k: True)
+    monkeypatch.setattr(update, "osu_running", lambda *a, **k: False)
+    monkeypatch.setattr(update, "fetch_latest", lambda: None)
+    assert update.maybe_offer_update("tune") is None
+    assert not (paths.data_dir() / "update-check.json").exists()
+
+
+def test_main_skips_update_for_completion_and_help(monkeypatch, capsys):
+    from hoveraim import cli
+    seen = []
+    monkeypatch.setattr(update, "maybe_offer_update", lambda cmd: seen.append(cmd))
+    assert cli.main(["completion", "bash"]) == 0
+    for argv in (["-h"], ["--version"], ["tune", "-h"]):
+        with pytest.raises(SystemExit):
+            cli.main(argv)
+    assert seen == []
+
+
+def test_main_stops_after_an_update(monkeypatch, capsys):
+    from hoveraim import cli
+    seen = []
+    monkeypatch.setattr(update, "maybe_offer_update", lambda cmd: seen.append(cmd) or 0)
+    monkeypatch.setattr(cli, "_presets", lambda args: pytest.fail("the command ran after updating"))
+    assert cli.main(["presets"]) == 0
+    assert seen == ["presets"]
+
+
+def test_menu_offers_once_at_the_start(monkeypatch):
+    from hoveraim import menu
+    seen = []
+    monkeypatch.setattr(update, "maybe_offer_update", lambda cmd: seen.append(cmd) or 0)
+    assert menu.run_menu(dispatch=lambda argv: pytest.fail("ran a command"),
+                         input_fn=lambda q: pytest.fail("showed the menu")) == 0
+    assert seen == ["menu"]
+
+
+def test_doctor_check_lines():
+    c = update.doctor_check(fetch=lambda: "0.9.0", current="0.2.2")
+    assert (c.name, c.ok) == ("Updates", None)
+    assert c.detail == "HoverAim 0.9.0 is out (you have 0.2.2): https://github.com/zNyash/hoveraim/releases/tag/v0.9.0"
+    c = update.doctor_check(fetch=lambda: "0.2.2", current="0.2.2")
+    assert (c.ok, c.detail) == (True, "on the newest version (0.2.2)")
+    c = update.doctor_check(fetch=lambda: None, current="0.2.2")
+    assert (c.ok, c.detail) == (True, "couldn't check (offline?)")

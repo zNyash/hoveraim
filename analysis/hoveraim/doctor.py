@@ -193,7 +193,7 @@ def _default_sim() -> Path | None:
 
 def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = None, sim: Path | None = None,
                osu_candidates: list | None = None, tosu_candidates: list | None = None,
-               tosu_running=None) -> list[Check]:
+               tosu_running=None, update_fetch=None) -> list[Check]:
     """All checks, in order. The keyword arguments are for tests; left out, the real machine is looked at."""
     settings = paths.otd_settings(env, platform)
     plugin_dir = paths.otd_plugin_dir(env, platform)
@@ -224,7 +224,13 @@ def run_checks(env: Mapping[str, str] | None = None, *, platform: str | None = N
         _safe("Logs present", _check_logs, Path(logs_dir)),
         _safe("Log disk use", _check_disk, Path(logs_dir), paths.load_settings(env, platform)),
         _safe("tosu found", _check_tosu, tosu_candidates, tosu_running),
+        _safe("Updates", _check_updates, update_fetch),
     ]
+
+
+def _check_updates(fetch) -> Check:
+    from . import update
+    return update.doctor_check(fetch)
 
 
 def _safe_list(fn) -> list:

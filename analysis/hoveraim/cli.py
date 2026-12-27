@@ -193,6 +193,10 @@ def main(argv: list[str] | None = None) -> int:
         return _unknown_command(argv[0])
     args = build_parser().parse_args(argv)
     args.cmd = ALIASES.get(args.cmd, args.cmd)
+    if args.cmd not in ("menu", "completion"):  # the menu checks on its own
+        from . import update
+        if update.maybe_offer_update(args.cmd) == 0:
+            return 0
     if args.cmd == "menu":
         from . import menu
         return menu.run_menu()

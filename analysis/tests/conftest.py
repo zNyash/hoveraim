@@ -149,3 +149,14 @@ def _no_real_otd(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(otd_process, "DEFAULT", otd_process.Runner(
         run=_refuse, which=lambda name: None, processes=lambda: [], kill=_refuse, spawn=_refuse,
         sleep=lambda s: None, exists=lambda p: False, env={}))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_update_check(monkeypatch):
+    """No test asks GitHub for the newest release: the update check's default opener refuses, so the check is
+    silent (as if offline) unless a test hands it a fake opener or fake fetch."""
+    import hoveraim.update as update
+
+    def offline(*a, **k):
+        raise OSError("a test tried a real update check")
+    monkeypatch.setattr(update, "_default_opener", lambda: offline)
