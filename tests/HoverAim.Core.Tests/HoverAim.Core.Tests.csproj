@@ -19,6 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- .bin files the simulator wrote before the pen-track rewrite; SimGoldenTests compares byte for byte. -->
+    <None Include="Golden\*.bin" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\HoverAim.Core\HoverAim.Core.csproj" />
   </ItemGroup>
 

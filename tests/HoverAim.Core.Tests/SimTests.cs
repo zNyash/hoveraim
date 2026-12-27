@@ -24,12 +24,15 @@ public class SimTests
         return recs;
     }
 
+    private static SimOutput Run(IReadOnlyList<LogRecord> recs, FilterParams p, double hz) =>
+        Simulator.Run(PenTrack.FromLog(H, recs), p, double.NegativeInfinity, double.PositiveInfinity, hz);
+
     [Fact]
     public void SimulatorMatchesFilterDirectly()
     {
         var p = new FilterParams();
         var recs = Input(1);
-        var sim = Simulator.Run(recs, H, p, 1000);
+        var sim = Run(recs, p, 1000);
 
         var f = new AimFilter(p);
         var raw = recs.Where(r => (r.Flags & RecordFlags.FilteredOutput) == 0).ToList();
@@ -50,15 +53,16 @@ public class SimTests
         Assert.Equal(expected.Count, sim.Count);
         for (var i = 0; i < sim.Count; i++)
         {
-            Assert.Equal(expected[i].Item1, sim[i].T, 9);
-            Assert.Equal(expected[i].Item2, sim[i].Mm);
+            Assert.Equal(expected[i].Item1, sim.Samples[i].T, 9);
+            Assert.Equal(expected[i].Item2.X * 100f, sim.Samples[i].X); // 15200 units over 152 mm
+            Assert.Equal(expected[i].Item2.Y * 100f, sim.Samples[i].Y);
         }
     }
 
     [Fact]
     public void SimulatorOutputRate()
     {
-        var sim = Simulator.Run(Input(1), H, new FilterParams(), 1000);
+        var sim = Run(Input(1), new FilterParams(), 1000);
         Assert.InRange(sim.Count, 990, 1001);
     }
 
@@ -67,7 +71,7 @@ public class SimTests
     {
         var recs = Input(1);
         var gapped = recs.Where(r => Math.Abs(r.UtcTicks - (T0 + TimeSpan.TicksPerSecond / 2)) > TimeSpan.TicksPerSecond / 10).ToList();
-        var sim = Simulator.Run(gapped, H, new FilterParams(), 1000);
+        var sim = Run(gapped, new FilterParams(), 1000);
         Assert.InRange(sim.Count, 790, 830);
     }
 }

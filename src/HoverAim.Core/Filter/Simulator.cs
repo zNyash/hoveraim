@@ -1,7 +1,17 @@
 using System.Numerics;
-using HoverAim.Core.Log;
+using System.Runtime.InteropServices;
 
 namespace HoverAim.Core.Filter;
+
+/// <summary>One simulated output sample, laid out exactly as the Sim's .bin records: float64 t, float32 x, float32 y.</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 1)]
+public readonly record struct SimSample(double T, float X, float Y);
+
+/// <summary>The samples (the first Count of Samples; the array is sized up front) a run produced.</summary>
+public readonly record struct SimOutput(SimSample[] Samples, int Count)
+{
+    public ReadOnlySpan<SimSample> Span => Samples.AsSpan(0, Count);
+}
 
 /// <summary>Runs the exact runtime filter over logged raw reports, sampling at outHz like the OTD plugin does.</summary>
 public static class Simulator
@@ -10,34 +20,38 @@ public static class Simulator
 
     public static double UnixSeconds(long utcTicks) => utcTicks / (double)TimeSpan.TicksPerSecond - UnixEpochSeconds;
 
-    /// <returns>(UTC unix seconds, position in tablet mm). No samples while the pen is out of range.</returns>
-    public static IReadOnlyList<(double T, Vector2 Mm)> Run(IReadOnlyList<LogRecord> records, LogHeader h,
-        FilterParams p, double outHz)
+    /// <summary>Samples from the first report in [from, to] to the last, at outHz, in tablet units
+    /// (UTC unix seconds, x, y). No samples while the pen is out of range.</summary>
+    public static SimOutput Run(PenTrack track, FilterParams p, double from, double to, double outHz)
     {
-        var raw = records.Where(r => (r.Flags & RecordFlags.FilteredOutput) == 0).ToList();
-        var result = new List<(double, Vector2)>();
-        if (raw.Count == 0) return result;
-        var upmmX = h.DigitizerMaxX / h.DigitizerWidthMm;
-        var upmmY = h.DigitizerMaxY / h.DigitizerHeightMm;
+        var w = track.Window(from, to);
+        if (w.Count == 0) return new SimOutput([], 0);
         var f = new AimFilter(p);
-        var t0 = UnixSeconds(raw[0].UtcTicks);
-        var tEnd = UnixSeconds(raw[^1].UtcTicks);
+        var times = w.T;
+        var mm = w.Mm;
+        var first = w.Start;
+        var last = w.Start + w.Count;
+        var t0 = times[first];
+        var tEnd = times[last - 1];
         var gap = p.GapResetMs / 1000.0;
-        var j = 0;
+        var samples = new SimSample[(int)Math.Max(0, Math.Floor((tEnd - t0) * outHz)) + 2];
+        var n = 0;
+        var j = first;
         var lastPush = double.NegativeInfinity;
         for (var k = 0; ; k++)
         {
             var T = t0 + k / outHz;
             if (T > tEnd) break;
-            while (j < raw.Count && UnixSeconds(raw[j].UtcTicks) <= T)
+            while (j < last && times[j] <= T)
             {
-                var r = raw[j++];
-                lastPush = UnixSeconds(r.UtcTicks);
-                f.Push(lastPush, new Vector2(r.X / upmmX, r.Y / upmmY));
+                lastPush = times[j];
+                f.Push(lastPush, mm[j]);
+                j++;
             }
             if (T - lastPush > gap) continue; // pen out of range: nothing reaches the game
-            result.Add((T, f.Sample(T)));
+            var s = f.Sample(T);
+            samples[n++] = new SimSample(T, s.X * w.UnitsPerMmX, s.Y * w.UnitsPerMmY);
         }
-        return result;
+        return new SimOutput(samples, n);
     }
 }
