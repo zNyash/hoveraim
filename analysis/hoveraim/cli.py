@@ -284,7 +284,8 @@ def _tty() -> bool:
 
 def _open_report(args, out: Path) -> None:
     """Opens the written report in the default browser, only for someone at a terminal: never in scripts or
-    pipes, with --no-open or HOVERAIM_NO_OPEN, or inside the menu (it opens reports itself)."""
+    pipes, with --no-open or HOVERAIM_NO_OPEN, inside the menu (it opens reports itself), or on Linux without a
+    desktop. Called after everything else is printed, so the browser never hides what the command said."""
     import os
 
     from . import browser, menu
@@ -292,6 +293,8 @@ def _open_report(args, out: Path) -> None:
         return
     if menu.running or not _tty():
         return
+    if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return  # no desktop to show a browser on (ssh, a console)
     browser.open_in_browser(out)
 
 
@@ -373,12 +376,12 @@ def _progress(args) -> int:
     if "res" in st:
         _mark_unused(args.logs, st["res"])
     out = write_progress(records, args.out)
-    _open_report(args, out)
     if not records and "res" in st:
         from .analyze import explain_no_plays
         print(explain_no_plays(st["res"], st.get("cached_failed", 0)))
     print(f"{len(records)} plays: {st['new']} new, {st['cached']} from the cache "
           f"({st['flagged']} could not be synced, {st['skipped']} skipped). Progress report: {out}")
+    _open_report(args, out)
     return 0
 
 
@@ -409,12 +412,12 @@ def _report(args) -> int:
     res = analyze(args.osu, args.logs, args.plays, threads=args.threads, cache=_analysis_cache(args))
     _mark_unused(args.logs, res)
     out = write_report(res, args.out, _latest_presets_section(args.fits_dir))
-    _open_report(args, out)
     if not res.good_plays:
         from .analyze import explain_no_plays
         print(explain_no_plays(res))
     print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
           f"{len(res.skipped)} skipped. Report: {out}")
+    _open_report(args, out)
     return 0
 
 
@@ -503,7 +506,7 @@ def _tune(args) -> int:
         progress.finish()
         from .analyze import explain_no_plays
         print(explain_no_plays(res))
-        write_report(res, args.out)
+        _open_report(args, write_report(res, args.out))
         return 1
     from . import history
     from .analysis_cache import code_version
@@ -543,7 +546,6 @@ def _tune(args) -> int:
     timings = progress.timings()
     notes = {n: notes.get(n, []) for n in presets}
     out = write_report(res, args.out, presets_section(base, presets, timings, notes))
-    _open_report(args, out)
     print(f"Tuned on {len(res.good_plays)} plays:\n")
     print(format_presets(presets))
     if _notes_text(notes):
@@ -555,6 +557,7 @@ def _tune(args) -> int:
                              datetime.now(), timings=timings, notes=notes, input_key=input_key)
     print(f"Tune saved to {saved} (see it again any time with: hoveraim presets)\n")
     print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
+    _open_report(args, out)
     return 0
 
 
@@ -566,7 +569,6 @@ def _show_tune_again(res, args, base: dict, fit: dict) -> int:
     notes = {n: preset_notes(fit).get(n, []) for n in presets}
     print(f"Nothing changed since your tune of {when_label(fit)}: showing it again (use --fresh for a new run).")
     out = write_report(res, args.out, presets_section(base, presets, fit.get("timings"), notes))
-    _open_report(args, out)
     print(f"Tuned on {len(res.good_plays)} plays:\n")
     print(format_presets(presets))
     if _notes_text(notes):
@@ -574,6 +576,7 @@ def _show_tune_again(res, args, base: dict, fit: dict) -> int:
     print(f"\nReport: {out}")
     print(f"\nThis tune is saved in {fit['path']} (see it again any time with: hoveraim presets)\n")
     print(_apply_hint([n for n, (p, _) in presets.items() if p is not None]))
+    _open_report(args, out)
     return 0
 
 

@@ -13,6 +13,7 @@ def opened(monkeypatch):
     monkeypatch.setattr(browser, "open_in_browser", got.append)
     monkeypatch.setattr(cli, "_tty", lambda: True)
     monkeypatch.delenv("HOVERAIM_NO_OPEN", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0")
     return got
 
 
@@ -103,3 +104,45 @@ def test_the_menu_opens_it_once(tmp_path, opened, capsys, monkeypatch):
     menu.run_menu(dispatch=lambda a: cli.main(argv), input_fn=lambda prompt: next(answers),
                   apply_fn=lambda *a, **k: 0)
     assert opened == [out]
+
+
+@pytest.mark.parametrize("cmd,last", [("tune", "hoveraim apply balanced"), ("report", "Report: "),
+                                      ("progress", "Progress report: ")])
+def test_opens_only_after_everything_is_printed(cmd, last, tmp_path, monkeypatch, fake_tune, capsys):
+    monkeypatch.setattr(cli, "_tty", lambda: True)
+    monkeypatch.delenv("HOVERAIM_NO_OPEN", raising=False)
+    monkeypatch.setenv("DISPLAY", ":0")
+    before = []
+    monkeypatch.setattr(browser, "open_in_browser", lambda p: before.append(capsys.readouterr().out))
+    osu, logs = _osu_dir(tmp_path)
+    argv, _ = _argv(tmp_path, cmd, osu, logs)
+    rc = cli.main(argv)
+    if rc == 1 and not before and "not found" in capsys.readouterr().out:
+        pytest.skip("HoverAim.Sim not built")
+    assert len(before) == 1 and last in before[0].strip().splitlines()[-1]
+    assert capsys.readouterr().out == ""  # nothing printed after opening
+    if cmd == "tune":  # and again when it's shown again unchanged
+        before.clear()
+        cli.main(argv)
+        assert "Nothing changed" in before[0] and last in before[0].strip().splitlines()[-1]
+
+
+def test_not_opened_without_a_display_on_linux(tmp_path, opened, monkeypatch, capsys):
+    import sys
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    osu, logs = _osu_dir(tmp_path)
+    argv, _ = _argv(tmp_path, "report", osu, logs)
+    assert _main(argv, capsys)[0] == 0 and opened == []
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert _main(argv, capsys)[0] == 0 and len(opened) == 1
+
+
+def test_tune_with_no_plays_opens_its_report_too(tmp_path, opened, fake_tune, capsys):
+    osu, logs = _osu_dir(tmp_path)
+    for f in logs.glob("*.haim"):
+        f.unlink()
+    argv, out = _argv(tmp_path, "tune", osu, logs)
+    rc, printed = _main(argv, capsys)
+    assert rc == 1 and opened == [out]
