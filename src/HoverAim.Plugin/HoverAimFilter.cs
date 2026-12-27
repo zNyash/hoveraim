@@ -1,5 +1,4 @@
 using HoverAim.Core;
-using System.Numerics;
 using HoverAim.Core.Filter;
 using HoverAim.Core.Log;
 using OpenTabletDriver.Plugin.Attributes;
@@ -81,19 +80,19 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             PredictionEnabled, PredictionMs);
     }
 
-    // One geometry per tablet reference: rebuilt only when OTD hands this filter a different reference.
-    private TabletReference? _geometryFor;
-    private TabletGeometry _geometry;
+    // One geometry per tablet reference: rebuilt only when OTD hands this filter a different reference. The pair is
+    // one immutable object behind one volatile field, so the report and update threads never see half of it.
+    private sealed record GeometryFor(TabletReference Tablet, TabletGeometry Geometry);
+
+    private volatile GeometryFor? _geometryFor;
 
     private TabletGeometry Geometry()
     {
         var tablet = TabletReference!;
-        if (!ReferenceEquals(tablet, _geometryFor))
-        {
-            _geometry = PluginShared.GeometryOf(tablet);
-            _geometryFor = tablet;
-        }
-        return _geometry;
+        var kept = _geometryFor;
+        if (kept == null || !ReferenceEquals(tablet, kept.Tablet))
+            _geometryFor = kept = new GeometryFor(tablet, PluginShared.GeometryOf(tablet));
+        return kept.Geometry;
     }
 
     private static readonly long StartTicks = PluginShared.Clock.UtcNowTicks;
