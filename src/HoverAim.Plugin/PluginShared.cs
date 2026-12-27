@@ -29,14 +29,20 @@ internal static class PluginShared
     private static SessionLog Build(TabletReference tablet) =>
         SessionLog.ConfigureShared(() => HeaderFor(tablet), GateFn, Warn);
 
-    private static LogHeader HeaderFor(TabletReference tablet)
+    public static TabletGeometry GeometryOf(TabletReference tablet)
     {
         var d = tablet.Properties.Specifications.Digitizer;
+        return new TabletGeometry(d.Width, d.Height, d.MaxX, d.MaxY);
+    }
+
+    private static LogHeader HeaderFor(TabletReference tablet)
+    {
+        var g = GeometryOf(tablet);
         string settings;
         try { settings = File.ReadAllText(HoverAimPaths.OtdSettingsFile); }
         catch { settings = ""; }
         var name = tablet.Properties.Name ?? "";
         return new LogHeader(LogHeader.CurrentVersion, name,
-            d.Width, d.Height, d.MaxX, d.MaxY, 0, settings, ActiveParams.HeaderJson(settings, name, Clock.UtcNowTicks));
+            g.WidthMm, g.HeightMm, g.MaxX, g.MaxY, 0, settings, ActiveParams.HeaderJson(settings, name, Clock.UtcNowTicks));
     }
 }

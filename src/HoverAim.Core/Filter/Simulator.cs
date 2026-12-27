@@ -50,7 +50,8 @@ public static class Simulator
             }
             if (T - lastPush > gap) continue; // pen out of range: nothing reaches the game
             var s = f.Sample(T);
-            samples[n++] = new SimSample(T, s.X * w.UnitsPerMmX, s.Y * w.UnitsPerMmY);
+            var u = w.Geometry.ToUnits(s);
+            samples[n++] = new SimSample(T, u.X, u.Y);
         }
         return new SimOutput(samples, n);
     }

@@ -86,10 +86,19 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             PredictionEnabled, PredictionMs);
     }
 
-    private (float X, float Y) UnitsPerMm()
+    // One geometry per tablet reference: rebuilt only when OTD hands this filter a different reference.
+    private TabletReference? _geometryFor;
+    private TabletGeometry _geometry;
+
+    private TabletGeometry Geometry()
     {
-        var d = TabletReference!.Properties.Specifications.Digitizer;
-        return (d.MaxX / d.Width, d.MaxY / d.Height);
+        var tablet = TabletReference!;
+        if (!ReferenceEquals(tablet, _geometryFor))
+        {
+            _geometry = PluginShared.GeometryOf(tablet);
+            _geometryFor = tablet;
+        }
+        return _geometry;
     }
 
     private static readonly long StartTicks = PluginShared.Clock.UtcNowTicks;
@@ -110,17 +119,14 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             _slot.Beat(TabletReference.Properties.Name ?? "", PluginShared.Clock.UtcNowTicks); // the Logger's header trusts live settings only while this beats
         }
         _filter ??= new AimFilter(Params());
-        var (ux, uy) = UnitsPerMm();
-        _filter.Push(Now(), new Vector2(report.Position.X / ux, report.Position.Y / uy));
+        _filter.Push(Now(), Geometry().ToMm(report.Position));
     }
 
     protected override void UpdateState()
     {
         if (_filter == null || State is not IAbsolutePositionReport report || TabletReference == null || !PenIsInRange())
             return;
-        var (ux, uy) = UnitsPerMm();
-        var mm = _filter.Sample(Now());
-        report.Position = new Vector2(mm.X * ux, mm.Y * uy);
+        report.Position = Geometry().ToUnits(_filter.Sample(Now()));
         // Log before emitting: downstream OTD turns this same report into screen pixels in place.
         if (LogFilteredOutput) LogOutput(report);
         State = report;
