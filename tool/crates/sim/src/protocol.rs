@@ -20,8 +20,9 @@ pub(crate) enum Reply {
 
 /// The request for one run, as the single line `--serve` reads (no trailing newline).
 ///
-/// `from` and `to` are left out when infinite: JSON has no infinity, and the simulator
-/// takes a missing bound as unbounded.
+/// `from` is left out when it is −∞ and `to` when it is +∞: JSON has no infinity, and the
+/// simulator takes a missing bound as unbounded. Any other bound that is not finite (NaN,
+/// `from` = +∞, `to` = −∞) is refused rather than silently run unbounded.
 pub(crate) fn request_line(
     log: &Path,
     params: &FilterParams,
@@ -31,14 +32,25 @@ pub(crate) fn request_line(
     let mut request = Map::new();
     request.insert("log".into(), json!(unicode(log)?));
     request.insert("params".into(), json!(params));
-    if window.from.is_finite() {
-        request.insert("from".into(), json!(window.from));
+    if window.from != f64::NEG_INFINITY {
+        request.insert("from".into(), json!(finite(log, "from", window.from)?));
     }
-    if window.to.is_finite() {
-        request.insert("to".into(), json!(window.to));
+    if window.to != f64::INFINITY {
+        request.insert("to".into(), json!(finite(log, "to", window.to)?));
     }
     request.insert("out".into(), json!(unicode(out)?));
     Ok(Value::Object(request).to_string())
+}
+
+fn finite(log: &Path, name: &str, bound: f64) -> Result<f64, SimError> {
+    if bound.is_finite() {
+        Ok(bound)
+    } else {
+        Err(SimError::Rejected {
+            log: log.to_owned(),
+            message: format!("the time window's `{name}` is {bound}, not a time"),
+        })
+    }
 }
 
 fn unicode(path: &Path) -> Result<&str, SimError> {
@@ -121,6 +133,12 @@ mod tests {
         assert_eq!(samples.y.len(), count);
         assert!(samples.t.windows(2).all(|pair| pair[0] <= pair[1]));
         assert_eq!(samples.t[0], f64::from_le_bytes(bytes[..8].try_into()?));
+        // The last record, decoded by hand: f64 t, f32 x, f32 y.
+        let last = &bytes[bytes.len() - RECORD_SIZE..];
+        let x = f32::from_le_bytes(last[8..12].try_into()?);
+        let y = f32::from_le_bytes(last[12..].try_into()?);
+        assert_eq!(samples.x.last(), Some(&f64::from(x)));
+        assert_eq!(samples.y.last(), Some(&f64::from(y)));
         Ok(())
     }
 
@@ -219,6 +237,35 @@ mod tests {
         assert_eq!(request["from"], json!(1.5));
         assert!(request.get("to").is_none());
         Ok(())
+    }
+
+    #[test]
+    fn request_line_should_refuse_a_bound_that_is_neither_open_nor_finite() {
+        let windows = [
+            TimeWindow {
+                from: f64::NAN,
+                to: 2.0,
+            },
+            TimeWindow {
+                from: f64::INFINITY,
+                to: 2.0,
+            },
+            TimeWindow {
+                from: 1.0,
+                to: f64::NEG_INFINITY,
+            },
+            TimeWindow {
+                from: 1.0,
+                to: f64::NAN,
+            },
+        ];
+        for window in windows {
+            let result = request_line(Path::new("a"), &FilterParams::default(), window, Path::new("o"));
+            assert!(
+                matches!(result, Err(SimError::Rejected { .. })),
+                "{window:?}: {result:?}"
+            );
+        }
     }
 
     #[test]

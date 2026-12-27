@@ -16,3 +16,10 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+# The stand-in simulator the process tests start; never part of the shipped hoveraim binary.
+[[bin]]
+name = "fake-sim"
+path = "tests/support/fake_sim.rs"
+test = false
+doc = false
