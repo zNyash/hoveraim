@@ -110,9 +110,9 @@ def test_preset_cards_show_their_notes():
 
 
 def test_page_carries_spots_placement_and_the_tablet_views(tmp_path):
-    from test_report_data import _rows, _synced_play
+    from test_report_data import PLAYS, _rows, _synced_play
     res = AnalysisResult()
-    res.plays = [_synced_play("a")]
+    res.plays = [_synced_play("a")] * PLAYS
     res.movements = _rows(-1.0, -0.2, 0.0)
     html = write_report(res, tmp_path / "r.html").read_text()
     t = _blob(html)["tablet"][0]

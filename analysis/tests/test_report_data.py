@@ -274,9 +274,14 @@ def _spot_jump(x, y, along_mm, play=0):
     return m
 
 
-def _rows(top, middle, bottom, n=60, noise=0.3, left=None, right=None):
-    """n jumps per spot; reach error per row (and per column when left/right are given)."""
+PLAYS = 6  # the jumps of _rows are spread over this many plays
+
+
+def _rows(top, middle, bottom, n=60, noise=0.3, left=None, right=None, plays=PLAYS, play_sd=0.0):
+    """n jumps per spot, spread over `plays` plays; reach error per row (and per column when left/right are given).
+    play_sd: each play gets its own offset with this spread (plays differ more than jumps within one)."""
     rng = np.random.default_rng(7)
+    offsets = rng.normal(0, play_sd, plays) if play_sd else np.zeros(plays)
     out = []
     for r, ry in enumerate((60.0, 192.0, 320.0)):
         for c, cx in enumerate((80.0, 256.0, 430.0)):
@@ -285,7 +290,8 @@ def _rows(top, middle, bottom, n=60, noise=0.3, left=None, right=None):
                 base += left
             if c == 2 and right is not None:
                 base += right
-            out += [_spot_jump(cx, ry, base + e) for e in rng.normal(0, noise, n)]
+            out += [_spot_jump(cx, ry, base + e + offsets[i % plays], play=i % plays)
+                    for i, e in enumerate(rng.normal(0, noise, n))]
     return out
 
 
@@ -385,7 +391,7 @@ def test_tablet_entry_has_spots_and_placement_and_the_answer_says_it():
 
 
 def test_answer_line_includes_the_move_sentence():
-    res = _res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()])
+    res = _res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()] * PLAYS)
     d = build(res)
     t = d["tablet"][0]
     assert not t["placement"].get("fine"), t["placement"]
@@ -424,15 +430,71 @@ def test_other_areas_are_named_by_how_they_differ():
 
 
 def test_suggested_box_moves_with_the_placement():
-    res = _with_suggestion(_res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()]))
+    res = _with_suggestion(_res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()] * PLAYS))
     t = build(res)["tablet"][0]
     assert (t["suggested"]["x"], t["suggested"]["y"]) == (t["placement"]["x"], t["placement"]["y"])
     assert t["suggested"]["w"] == 84.0
 
 
 def test_placement_alone_still_gives_a_suggested_box():
-    res = _res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()])
+    res = _res(_rows(-1.0, -0.2, 0.0), plays=[_synced_play()] * PLAYS)
     t = build(res)["tablet"][0]
     a = t["areas"][0]
     assert t["suggested"]["w"] == a["w"] and t["suggested"]["jumps"] == 0
     assert t["suggested"]["y"] == t["placement"]["y"]
+
+
+
+def test_jumps_from_one_play_are_never_enough():
+    from hoveraim.report_data import placement, spot_errors
+    p = placement(spot_errors(_rows(-1.0, -0.2, 0.0, plays=1), AREA), AREA, 152.0, 95.0)
+    assert p["fine"]
+
+
+def test_plays_that_disagree_make_it_noise():
+    from hoveraim.report_data import placement, spot_errors
+    # tiny spread inside a play, but each play sits somewhere else: the difference isn't clear
+    p = placement(spot_errors(_rows(-0.8, 0.0, 0.0, noise=0.05, play_sd=3.0), AREA), AREA, 152.0, 95.0)
+    assert p["fine"]
+
+
+@pytest.mark.parametrize("rot,dx,dy", [(90.0, -1, 0), (270.0, 1, 0)])
+def test_turned_90_and_270_move_along_the_right_otd_axis(rot, dx, dy):
+    from hoveraim.report_data import placement, spot_errors
+    area = dict(AREA, rotation=rot)
+    p = placement(spot_errors(_rows(-1.0, -0.2, 0.0), area), area, 152.0, 95.0)
+    assert "mm down" in p["words"] and p["move_y_mm"] > 0
+    # down as you hold it: OTD's tablet x goes by -sin(rot), y by cos(rot)
+    assert np.sign(round(p["x"] - area["x"], 6)) == dx and np.sign(round(p["y"] - area["y"], 6)) == dy
+
+
+def _on(area, movs):
+    for m in movs:
+        m.area_w_mm, m.area_h_mm = area["w"], area["h"]
+    return movs
+
+
+def test_the_drawn_size_stays_on_the_tablet_when_it_moves():
+    from hoveraim.report_data import placement, spot_errors
+    area = {"w": 100.0, "h": 60.0, "x": 76.0, "y": 58.0, "rotation": 0.0, "plays": 30}
+    p = placement(spot_errors(_on(area, _rows(-3.0, 0.0, 0.0)), area), area, 152.0, 95.0, size=(100.0, 70.0))
+    assert p["y"] == pytest.approx(60.0) and f"Y {p['y']:.1f}" in p["words"] and "edge" in p["words"]
+    # at Y 62 a 70 mm tall box can't go down at all: no move, and it says why
+    area = dict(area, y=62.0)
+    p = placement(spot_errors(_on(area, _rows(-3.0, 0.0, 0.0)), area), area, 152.0, 95.0, size=(100.0, 70.0))
+    assert p["fine"] and "edge" in p["words"]
+
+
+def test_an_area_already_past_the_edge_is_not_moved_the_other_way():
+    from hoveraim.report_data import placement, spot_errors
+    area = {"w": 100.0, "h": 60.0, "x": 76.0, "y": 70.0, "rotation": 0.0, "plays": 30}
+    p = placement(spot_errors(_on(area, _rows(-3.0, 0.0, 0.0)), area), area, 152.0, 95.0)
+    assert "up" not in p["words"].split("(")[0] and p.get("move_y_mm", 0.0) == 0.0
+    assert "edge" in p["words"]
+
+
+def test_a_bigger_suggested_size_is_kept_on_the_tablet():
+    from hoveraim.report_data import tablet
+    t = tablet(_with_suggestion(_res([], plays=[_synced_play()]), w=85.0, h=70.0))[0]
+    sg = t["suggested"]
+    assert sg["y"] + sg["h"] / 2 <= t["h_mm"] + 1e-9 and sg["y"] - sg["h"] / 2 >= -1e-9

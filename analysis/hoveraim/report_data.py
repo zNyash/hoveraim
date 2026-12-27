@@ -257,6 +257,10 @@ def tablet(res) -> list:
         g["plays_of"].setdefault(ak, set()).add(pi)
         g["pf_of"][ak] = _playfield_in_area(am, p.sync.pf)
     out = []
+    ia = getattr(res, "ideal_area", None) or {}
+    sized_area = None
+    if ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0:
+        sized_area = (round(float(ia["width_mm"]), 1), round(float(ia["height_mm"]), 1))
     jumps_of: dict[int, list] = {}
     for m in res.movements:
         if m.kind == "jump":
@@ -275,24 +279,22 @@ def tablet(res) -> list:
             main = order[0][0]
             movs = [m for pi in g["plays_of"][main] for m in jumps_of.get(pi, [])]
             entry["spots"] = spot_errors(movs, areas[0])
-            entry["placement"] = placement(entry["spots"], areas[0], w_mm, h_mm)
+            size = sized_area if not out and sized_area is not None else None  # the suggestion is for the tablet in use
+            entry["placement"] = placement(entry["spots"], areas[0], w_mm, h_mm, size=size)
             entry["placement"]["check"] = placement_check(areas)
             entry["playfield_mm"] = g["pf_of"][main]
         out.append(entry)
-    ia = getattr(res, "ideal_area", None) or {}
     if out and out[0]["areas"]:
         # one suggested area on the tablet you play on now: the size from how far you go on jumps
-        # (metrics.ideal_area), the centre from where you stop short (placement)
-        main, pl = out[0]["areas"][0], out[0].get("placement") or {}
-        sized = bool(ia.get("n") and ia.get("width_mm", 0) > 0 and ia.get("height_mm", 0) > 0)
+        # (metrics.ideal_area), the centre from where you stop short (placement); always kept on the tablet
+        t0 = out[0]
+        main, pl = t0["areas"][0], t0.get("placement") or {}
         moved = bool(pl) and not pl.get("fine")
-        if sized or moved:
-            out[0]["suggested"] = {
-                "w": round(float(ia["width_mm"]), 1) if sized else main["w"],
-                "h": round(float(ia["height_mm"]), 1) if sized else main["h"],
-                "jumps": int(ia["n"]) if sized else 0,
-                "x": pl["x"] if moved else main["x"],
-                "y": pl["y"] if moved else main["y"]}
+        if sized_area is not None or moved:
+            w, h = sized_area if sized_area is not None else (main["w"], main["h"])
+            x, y = (pl["x"], pl["y"]) if moved else keep_on_tablet(main["x"], main["y"], w, h, main["rotation"],
+                                                                   t0["w_mm"], t0["h_mm"])
+            t0["suggested"] = {"w": w, "h": h, "jumps": int(ia["n"]) if sized_area is not None else 0, "x": x, "y": y}
     return out
 
 
@@ -354,32 +356,50 @@ def spot_errors(movs, area: dict) -> list[list[dict]]:
         for ms in row:
             e = np.array([m.along_mm for m in ms], float)
             land = [_mean_finite([m.err_osu_x for m in ms]), _mean_finite([m.err_osu_y for m in ms])]
+            per_play: dict[int, list] = {}
+            for m in ms:
+                pp = per_play.setdefault(int(m.play), [0, 0.0])
+                pp[0] += 1
+                pp[1] += float(m.along_mm)
             line.append({"err_mm": float(e.mean()) if len(e) else float("nan"),
-                         "sd_mm": float(e.std()) if len(e) else float("nan"), "n": int(len(e)), "land": land})
+                         "sd_mm": float(e.std()) if len(e) else float("nan"), "n": int(len(e)), "land": land,
+                         "plays": per_play})
         out.append(line)
     return out
 
 
-def _pooled(spots: list[dict]) -> tuple[int, float, float]:
-    """(count, mean, variance) of several spots together, from each spot's count, mean and spread."""
+def _side(spots: list[dict]) -> tuple[int, float, float]:
+    """(jumps, mean reach, squared standard error) of several spots together. Jumps of one play go together
+    (same map, same day), so the standard error comes from how much the plays differ, not the single jumps;
+    it is never smaller than the jumps' own. Infinite with fewer than two plays: one play can't show noise."""
     spots = [s for s in spots if s["n"]]
     n = sum(s["n"] for s in spots)
     if not n:
-        return 0, float("nan"), float("nan")
+        return 0, float("nan"), float("inf")
     mean = sum(s["n"] * s["err_mm"] for s in spots) / n
-    var = sum(s["n"] * (s["sd_mm"] ** 2 + s["err_mm"] ** 2) for s in spots) / n - mean ** 2
-    return n, mean, max(var, 0.0)
+    var = max(sum(s["n"] * (s["sd_mm"] ** 2 + s["err_mm"] ** 2) for s in spots) / n - mean ** 2, 0.0)
+    plays: dict = {}
+    for s in spots:
+        for k, (cnt, tot) in (s.get("plays") or {}).items():
+            pp = plays.setdefault(str(k), [0, 0.0])
+            pp[0] += cnt
+            pp[1] += tot
+    k = len(plays)
+    if k < 2:
+        return n, float(mean), float("inf")
+    cluster = k / (k - 1) * sum((tot - cnt * mean) ** 2 for cnt, tot in plays.values()) / n ** 2
+    return n, float(mean), float(max(cluster, var / n))
 
 
 def _side_difference(a: list[dict], b: list[dict]) -> float | None:
     """Mean reach on side a minus side b, when both have enough jumps and it is big and clear enough."""
-    na, ma, va = _pooled(a)
-    nb, mb, vb = _pooled(b)
+    na, ma, sa = _side(a)
+    nb, mb, sb = _side(b)
     if na < MIN_SPOT_JUMPS or nb < MIN_SPOT_JUMPS:
         return None
     diff = ma - mb
-    se = float(np.sqrt(va / na + vb / nb))
-    if abs(diff) < MIN_MOVE_MM or abs(diff) < NOISE_SE * se:
+    se = float(np.sqrt(sa + sb))
+    if abs(diff) < MIN_MOVE_MM or not abs(diff) >= NOISE_SE * se:
         return None
     return float(diff)
 
@@ -393,11 +413,46 @@ def _r1(v: float) -> float:
     return round(float(v), 1) + 0.0  # no -0.0
 
 
-def placement(spots, area: dict, tablet_w_mm: float, tablet_h_mm: float) -> dict:
+def _turn(rotation: float) -> tuple[float, float]:
+    th = np.deg2rad(rotation)
+    c, s = float(np.cos(th)), float(np.sin(th))
+    return (0.0 if abs(c) < 1e-12 else c), (0.0 if abs(s) < 1e-12 else s)
+
+
+def _halves(w: float, h: float, rotation: float) -> tuple[float, float]:
+    """Half the width and height, on the tablet's own axes, of a w x h box turned by rotation."""
+    c, s = _turn(rotation)
+    return (abs(c) * w + abs(s) * h) / 2, (abs(s) * w + abs(c) * h) / 2
+
+
+def keep_on_tablet(x: float, y: float, w: float, h: float, rotation: float, tablet_w_mm: float,
+                   tablet_h_mm: float) -> tuple[float, float]:
+    """The nearest centre that keeps a w x h box (turned by rotation) on the tablet; an axis the box is bigger
+    than the tablet on stays as it is."""
+    hx, hy = _halves(w, h, rotation)
+    if tablet_w_mm >= 2 * hx:
+        x = float(np.clip(x, hx, tablet_w_mm - hx))
+    if tablet_h_mm >= 2 * hy:
+        y = float(np.clip(y, hy, tablet_h_mm - hy))
+    return x, y
+
+
+def _step(centre: float, d: float, half: float, size: float) -> float:
+    """centre moved by d but kept on the tablet, never moving against d (an area already past the edge stays)."""
+    if size < 2 * half or d == 0:
+        return centre
+    if d > 0:
+        return max(centre, min(centre + d, size - half))
+    return min(centre, max(centre + d, half))
+
+
+def placement(spots, area: dict, tablet_w_mm: float, tablet_h_mm: float, size: tuple | None = None) -> dict:
     """Where the area should sit, from reach that depends on where on the playfield the jump goes: stopping short
     more on the top row than the bottom one means the area sits too high, so it moves down by the difference
-    (at most MAX_MOVE_MM, and never off the tablet). Moves are as you hold the tablet (+x right, +y down, along the
-    area's turn); x, y are the new centre as OTD's X and Y. {"fine": True, "words"} when there's no clear reason."""
+    (at most MAX_MOVE_MM). size: the (w, h) of the box that gets drawn (the suggested size; default the area's),
+    which never leaves the tablet, and an area is never moved the other way. Moves are as you hold the tablet
+    (+x right, +y down, along the area's turn); x, y are the new centre as OTD's X and Y.
+    {"fine": True, "words"} when there's no clear reason."""
     rows = [spots[0], spots[2]]
     cols = [[spots[r][0] for r in range(3)], [spots[r][2] for r in range(3)]]
     v = _side_difference(*rows)   # top minus bottom
@@ -406,24 +461,28 @@ def placement(spots, area: dict, tablet_w_mm: float, tablet_h_mm: float) -> dict
     my = _r1(np.clip(-v, -MAX_MOVE_MM, MAX_MOVE_MM)) if v is not None else 0.0
     if mx == 0.0 and my == 0.0:
         return {"fine": True, "words": FINE}
-    th = np.deg2rad(area.get("rotation", 0.0))
-    c, s = float(np.cos(th)), float(np.sin(th))
-    c, s = (0.0 if abs(c) < 1e-12 else c), (0.0 if abs(s) < 1e-12 else s)
+    w, hh = size if size is not None else (area["w"], area["h"])
+    c, s = _turn(area.get("rotation", 0.0))
     dx, dy = c * mx - s * my, s * mx + c * my  # as held -> the tablet's own axes
-    hx = (abs(c) * area["w"] + abs(s) * area["h"]) / 2
-    hy = (abs(s) * area["w"] + abs(c) * area["h"]) / 2
-
-    def clamp(centre, d, half, size):
-        if size < 2 * half:
-            return centre
-        return float(np.clip(centre + d, half, size - half))
-    nx, ny = clamp(area["x"], dx, hx, tablet_w_mm), clamp(area["y"], dy, hy, tablet_h_mm)
-    ddx, ddy = nx - area["x"], ny - area["y"]
+    hx, hy = _halves(w, hh, area.get("rotation", 0.0))
+    ddx = _step(area["x"], dx, hx, tablet_w_mm) - area["x"]
+    ddy = _step(area["y"], dy, hy, tablet_h_mm) - area["y"]
     ax, ay = _r1(c * ddx + s * ddy), _r1(-s * ddx + c * ddy)  # back to as held
+    # a turned area can't step one way on one axis and back on the other: drop what goes against the request
+    ax = ax if ax * mx > 0 else 0.0
+    ay = ay if ay * my > 0 else 0.0
+    ddx, ddy = c * ax - s * ay, s * ax + c * ay
+    stuck = [name for want, got, name in ((my, ay, "down" if my > 0 else "up"), (mx, ax, "right" if mx > 0 else "left"))
+             if want != 0.0 and got == 0.0]
     clamped = (ax, ay) != (mx, my)
-    edge = " That's as far as it goes before the tablet's edge." if clamped else ""
     if ax == 0.0 and ay == 0.0:
-        return {"fine": True, "words": FINE + " It would move, but it's already against the tablet's edge."}
+        return {"fine": True, "words": FINE + f" It would move {' and '.join(stuck)}, but it's already against the "
+                                              "tablet's edge."}
+    edge = ""
+    if stuck:
+        edge = f" It can't go {' or '.join(stuck)}: it's already against the tablet's edge."
+    elif clamped:
+        edge = " That's as far as it goes before the tablet's edge."
     why = []
     if v is not None:
         side, other = ("top", "bottom") if v < 0 else ("bottom", "top")
