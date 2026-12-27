@@ -1,0 +1,1 @@
+{"oracle":"packaging/setup/hoveraim-setup.ps1:144","python_version":"0.2.5","reader":"literal","input":"ps.in","args":{"value":{"plugins":"C:\\Users\\Jöhn Smïth\\AppData\\Roaming\\OpenTabletDriver\\Plugins","tool":true,"version":"0.2.5"}},"expected":{"plugins":"C:\\Users\\Jöhn Smïth\\AppData\\Roaming\\OpenTabletDriver\\Plugins","tool":true,"version":"0.2.5"}}

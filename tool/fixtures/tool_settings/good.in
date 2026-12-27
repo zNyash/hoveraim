@@ -1,0 +1,19 @@
+{
+  "osu_dir": "/games/Jöhn Smïth/osu!",
+  "max_logs": 5,
+  "auto_update": false,
+  "last_apply": {
+    "preset": "balanced",
+    "when": "2026-12-27T09:00:00",
+    "fit": "fits/fit-1.json"
+  },
+  "other": [
+    1,
+    {
+      "x": "Jöhn",
+      "tab": "a\tb\u0001"
+    }
+  ],
+  "empty": {},
+  "none": []
+}

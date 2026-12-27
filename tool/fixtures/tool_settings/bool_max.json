@@ -1,0 +1,1 @@
+{"oracle":"analysis/hoveraim/paths.py:203","python_version":"0.2.5","reader":"tool_settings","input":"bool_max.in","args":{},"expected":{"settings":{"max_logs":true},"max_logs":100,"osu_dir":null,"auto_update_off":false}}

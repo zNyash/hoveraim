@@ -30,7 +30,9 @@ sys.path.insert(0, str(ANALYSIS / "tests"))
 
 import hoveraim  # noqa: E402
 import hoveraim.beatmap  # noqa: E402
+import hoveraim.logclean  # noqa: E402
 import hoveraim.osudb  # noqa: E402
+import hoveraim.paths  # noqa: E402
 import hoveraim.recorder  # noqa: E402
 import synth  # noqa: E402,F401
 from conftest import _str, frames_text, to_ticks, write_haim, write_osr, write_osudb  # noqa: E402,F401
@@ -42,7 +44,9 @@ GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_h
                                                  "osr": lambda directory: gen_osr(directory),
                                                  "osudb": lambda directory: gen_osudb(directory),
                                                  "beatmap": lambda directory: gen_beatmap(directory),
-                                                 "play_rows": lambda directory: gen_play_rows(directory)}
+                                                 "play_rows": lambda directory: gen_play_rows(directory),
+                                                 "tool_settings": lambda directory: gen_tool_settings(directory),
+                                                 "install_state": lambda directory: gen_install_state(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
@@ -52,7 +56,10 @@ READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_
                                                     "beatmap": lambda p, a: read_beatmap_case(p, a),
                                                     "play_rows_written": lambda p, a: play_rows_written_case(p, a),
                                                     "play_rows_read": lambda p, a: play_rows_read_case(p, a),
-                                                    "play_rows_line": lambda p, a: play_rows_line_case(p, a)}
+                                                    "play_rows_line": lambda p, a: play_rows_line_case(p, a),
+                                                    "tool_settings": lambda p, a: tool_settings_case(p, a),
+                                                    "tool_settings_update": lambda p, a: tool_settings_update_case(p, a),
+                                                    "literal": lambda p, a: a["value"]}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
 ERROR_KINDS: dict[type[BaseException] | str, str] = {
@@ -381,7 +388,7 @@ def gen_play_rows(directory: Path) -> None:
     write_case("play_rows", "written", reader="play_rows_written", input=None, args={"rows_in": rows},
                oracle="analysis/hoveraim/recorder.py:71")
     odd = hoveraim.recorder.reduce_message(tosu_message(2, 1500.0), 1798027200.5)
-    odd["player"] = "a\u2028\u0085é😀\"\\\n"  # separators Python's splitlines() cuts at, a BMP and a non-BMP letter, escapes
+    odd["player"] = "a\u2028\u0085é😀\"\\\n\u007f\u0001"  # separators Python's splitlines() cuts at, a BMP and a non-BMP letter, escapes, DEL and a control character
     write_case("play_rows", "ascii_line", reader="play_rows_line", input=None, args={"row": odd},
                oracle="analysis/hoveraim/recorder.py:85")
     lines = (sorted(written.glob("tosu-*.jsonl"))[0]).read_text(encoding="utf-8").splitlines(keepends=True)
@@ -389,6 +396,63 @@ def gen_play_rows(directory: Path) -> None:
     (directory / "junk.jsonl").write_text(junk, encoding="utf-8")
     write_case("play_rows", "junk", reader="play_rows_read", input="junk.jsonl", args={},
                oracle="analysis/hoveraim/tosu.py:109")
+
+
+def settings_env(folder: str, source: Path) -> dict[str, str]:
+    """An environment whose data folder holds a copy of `source` as settings.json (a linux one: the layout is the same)."""
+    settings = Path(folder) / "hoveraim" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    shutil.copyfile(source, settings)
+    return {"XDG_DATA_HOME": folder}
+
+
+def tool_settings_case(path: Path, args: dict) -> dict:
+    """What the readers of settings.json make of a file: the dict and the three values read from it."""
+    with tempfile.TemporaryDirectory() as folder:
+        env = settings_env(folder, path)
+        s = hoveraim.paths.load_settings(env, "linux")
+        return {"settings": s, "max_logs": hoveraim.logclean.max_logs(s),
+                "osu_dir": hoveraim.paths.remembered_osu_value(env, "linux"),
+                "auto_update_off": s.get("auto_update") is False}
+
+
+def tool_settings_update_case(path: Path, args: dict) -> str:
+    """The text update_settings writes over a copy of the file."""
+    with tempfile.TemporaryDirectory() as folder:
+        env = settings_env(folder, path)
+        written = hoveraim.paths.update_settings(env, "linux", **args["values"])
+        return written.read_text(encoding="utf-8")
+
+
+def gen_tool_settings(directory: Path) -> None:
+    good = {"osu_dir": "/games/Jöhn Smïth/osu!", "max_logs": 5, "auto_update": False,
+            "last_apply": {"preset": "balanced", "when": "2026-12-27T09:00:00", "fit": "fits/fit-1.json"},
+            "other": [1, {"x": "Jöhn", "tab": "a\tb\u007f\u0001"}], "empty": {}, "none": []}
+    text = json.dumps(good, indent=2, ensure_ascii=False)
+    files = {"good": text, "bom": "\ufeff" + text, "list": "[1]", "broken": "{not json",
+             "float_max": json.dumps({"max_logs": 5.0}), "bool_max": json.dumps({"max_logs": True}),
+             "blank_osu": json.dumps({"osu_dir": "  "})}
+    for name, content in files.items():
+        (directory / f"{name}.in").write_text(content, encoding="utf-8")
+        write_case("tool_settings", name, reader="tool_settings", input=f"{name}.in", args={},
+                   oracle="analysis/hoveraim/paths.py:203")
+    write_case("tool_settings", "update", reader="tool_settings_update", input="good.in",
+               args={"values": {"last_apply": None, "osu_dir": "/games/osu!"}}, oracle="analysis/hoveraim/paths.py:224")
+
+
+def gen_install_state(directory: Path) -> None:
+    state = {"plugins": "/home/Jöhn Smïth/.config/OpenTabletDriver/Plugins", "tool": True, "version": "0.2.5"}
+    sh = ('{\n  "plugins": "/home/Jöhn Smïth/.config/OpenTabletDriver/Plugins",\n  "tool": true,\n'
+          '  "version": "0.2.5"\n}\n')
+    ps = ('{\n    "plugins":  "C:\\\\Users\\\\Jöhn Smïth\\\\AppData\\\\Roaming\\\\OpenTabletDriver\\\\Plugins",\n'
+          '    "tool":  true,\n    "version":  "0.2.5"\n}\n')
+    for name, text, plugins, oracle in (
+            ("sh", sh, state["plugins"], "packaging/setup/hoveraim-setup.sh:137"),
+            ("ps", ps, "C:\\Users\\Jöhn Smïth\\AppData\\Roaming\\OpenTabletDriver\\Plugins",
+             "packaging/setup/hoveraim-setup.ps1:144")):
+        (directory / f"{name}.in").write_text(text, encoding="utf-8", newline="")
+        write_case("install_state", name, reader="literal", input=f"{name}.in",
+                   args={"value": {**state, "plugins": plugins}}, oracle=oracle)
 
 
 def json_safe(x):

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Serializer;
-use serde_json::ser::Formatter;
+
+use super::json_ascii::escape_non_ascii;
 
 /// tosu's state number while a play is running.
 pub const STATE_PLAYING: i64 = 2;
@@ -61,24 +61,6 @@ fn one() -> f64 {
 fn rate_or_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     let rate = Option::<f64>::deserialize(deserializer)?;
     Ok(rate.filter(|rate| *rate != 0.0).unwrap_or(1.0))
-}
-
-/// Writes strings as `json.dumps` does by default: every non-ASCII character as `\uXXXX` (a surrogate pair above
-/// the BMP), so Python's `splitlines()` never meets U+0085, U+2028 or U+2029 inside a row.
-struct AsciiFormatter;
-
-impl Formatter for AsciiFormatter {
-    fn write_string_fragment<W: ?Sized + Write>(&mut self, writer: &mut W, fragment: &str) -> io::Result<()> {
-        let mut start = 0;
-        for (index, c) in fragment.char_indices().filter(|(_, c)| !c.is_ascii()) {
-            writer.write_all(&fragment.as_bytes()[start..index])?;
-            for unit in c.encode_utf16(&mut [0; 2]) {
-                write!(writer, "\\u{unit:04x}")?;
-            }
-            start = index + c.len_utf8();
-        }
-        writer.write_all(&fragment.as_bytes()[start..])
-    }
 }
 
 /// Read a day file; bytes that are not UTF-8 become U+FFFD.
@@ -154,8 +136,9 @@ impl PlayWriter {
             });
         }
         if let Some(open) = &mut self.open {
-            row.serialize(&mut Serializer::with_formatter(&mut open.out, AsciiFormatter))?;
-            open.out.write_all(b"\n")?;
+            // As `json.dumps` writes it, so Python's `splitlines()` never meets U+0085, U+2028 or U+2029 in a row.
+            let line = escape_non_ascii(&serde_json::to_string(row)?);
+            writeln!(open.out, "{line}")?;
             if changed {
                 open.out.flush()?;
             }

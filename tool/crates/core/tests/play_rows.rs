@@ -184,7 +184,7 @@ fn read_play_rows_should_give_back_the_name_that_was_escaped() -> TestResult {
     writer.write(&row)?;
     drop(writer);
     let rows = read_play_rows(&dir.path().join("tosu-2026-12-23.jsonl"))?;
-    assert_eq!(rows[0].player, "a\u{2028}\u{85}é😀\"\\\n");
+    assert_eq!(rows[0].player, "a\u{2028}\u{85}é😀\"\\\n\u{7f}\u{1}");
     Ok(())
 }
 
