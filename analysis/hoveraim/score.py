@@ -9,7 +9,7 @@ from .analyze import Play
 from .haimlog import HaimLog
 from .mapping import screen_to_osu, tablet_to_screen
 from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, _across_of, _jitter_of, _residual, _smooth,
-                      hold_stream_masks, wobble_grid, wobble_on)
+                      hold_stream_masks, jump_mask, stream_gap_mask, wobble_grid, wobble_on)
 from .pen import pen_of
 
 STOP_WINDOW_MS = 80.0
@@ -240,8 +240,7 @@ class PlayPre:
         self.raw_t, self.raw_mm, self.raw_v = lp.t[lo:hi].copy(), lp.mm[lo:hi].copy(), lp.v[lo:hi].copy()
         self.raw_still = lp.still[lo:hi].copy()
         objs = bm.objects
-        jumps = [o for p, o in zip(objs, objs[1:])
-                 if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
+        jumps = [o for o, is_jump in zip(objs[1:], jump_mask(objs, bm.radius_osupx)) if is_jump]
         self.jump_targets = np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2)
         self.jump_ms = np.array([o.time_ms for o in jumps])
         prev = {id(o): p for p, o in zip(objs, objs[1:])}
@@ -254,7 +253,7 @@ class PlayPre:
         self.jump_from_wall = sync.wall_of_song(jump_from_ms) if len(jumps) else np.zeros(0)
         self.jump_wall = sync.wall_of_song(self.jump_ms) if len(jumps) else np.zeros(0)
         self.jump_in_play = (self.jump_wall >= self.w0) & (self.jump_wall <= self.w1)
-        hits = [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
+        hits = [o.time_ms for p, o, short in zip(objs, objs[1:], stream_gap_mask(objs)) if short and p.kind != "slider"]
         self.hit_wall = sync.wall_of_song(hits) if hits else None
         self._grids: list[_Grid] = []
 

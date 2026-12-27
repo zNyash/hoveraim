@@ -170,3 +170,78 @@ def test_motion_axis_normal_matches_the_convolve_version():
     th = 0.5 * np.arctan2(2 * mxy, mxx - myy)
     old = np.column_stack([-np.sin(th), np.cos(th)])
     assert np.allclose(motion_axis_normal(t, xy), old, rtol=0, atol=1e-9)
+
+
+# ---------- one jump/stream rule ----------
+
+def _old_playpre_jumps(objs, radius):  # score.PlayPre, as it was
+    return [o for p, o in zip(objs, objs[1:])
+            if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * radius and o.time_ms - p.time_ms > 120]
+
+
+def _old_playpre_hits(objs):
+    return [o.time_ms for p, o in zip(objs, objs[1:]) if p.kind != "slider" and o.time_ms - p.time_ms <= 120]
+
+
+def _old_features(objs, radius):  # tune._play_features, as it was: (jump count, stream share)
+    t = np.array([o.time_ms for o in objs])
+    xy = np.array([[o.x, o.y] for o in objs])
+    gap = np.diff(t)
+    dist = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+    not_slider = np.array([o.kind != "slider" for o in objs[:-1]])
+    return int(np.sum(not_slider & (dist > 4 * radius) & (gap > 120))), float(np.mean(gap <= 120))
+
+
+def _old_playrecord_jumps(objs, radius):
+    return [o for p, o in zip(objs, objs[1:])
+            if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * radius and o.time_ms - p.time_ms > 120]
+
+
+def _random_map(rng, n=2000, integer=False):
+    radius = float(rng.choice([22.5, 27.2, 32.0, 36.4, 40.0]))
+    gaps = rng.choice([100.0, 110.0, 119.0, 120.0, 121.0, 130.0, 140.0, 250.0], n)
+    times = 1000.0 + np.cumsum(gaps)
+    x = rng.uniform(0, 512, n)
+    y = rng.uniform(0, 384, n)
+    # some pairs exactly 4 radii apart (the boundary), along an axis
+    for k in rng.integers(1, n, 120):
+        x[k], y[k] = x[k - 1] + 4 * radius, y[k - 1]
+        if x[k] > 512:
+            x[k] = x[k - 1] - 4 * radius
+    if integer:
+        x, y = np.round(x), np.round(y)
+    kinds = ["slider" if r < 0.2 else "circle" for r in rng.random(n)]
+    return [HitObject(float(t), float(a), float(b), k) for t, a, b, k in zip(times, x, y, kinds)], radius
+
+
+def test_jump_rule_matches_the_old_copies():
+    from hoveraim.metrics import jump_mask, stream_gap_mask
+    rng = np.random.default_rng(99)
+    for i in range(50):
+        objs, radius = _random_map(rng, integer=bool(i % 2))
+        mask = jump_mask(objs, radius)
+        want = _old_playpre_jumps(objs, radius)
+        assert [o for o, m in zip(objs[1:], mask) if m] == want
+        assert [o for o, m in zip(objs[1:], mask) if m] == _old_playrecord_jumps(objs, radius)
+        jumps, share = _old_features(objs, radius)
+        assert int(mask.sum()) == jumps
+        sg = stream_gap_mask(objs)
+        assert float(np.mean(sg)) == share
+        assert [o.time_ms for p, o, m in zip(objs, objs[1:], sg) if m and p.kind != "slider"] == _old_playpre_hits(objs)
+
+
+def test_jump_rule_boundaries():
+    from hoveraim.metrics import JUMP_MIN_DIAMETERS, classify, jump_mask, stream_gap_mask
+    assert JUMP_MIN_DIAMETERS == 2.0
+    r = 30.0
+    a = HitObject(0.0, 100.0, 100.0, "circle")
+    for dist, gap, jump in [(4 * r, 200.0, False), (4 * r + 0.01, 200.0, True), (4 * r + 0.01, 120.0, False),
+                            (4 * r + 0.01, 120.5, True)]:
+        b = HitObject(gap, 100.0 + dist, 100.0, "circle")
+        assert bool(jump_mask([a, b], r)[0]) is jump
+        assert (classify(gap, dist, 2 * r) == "jump") is jump
+    assert stream_gap_mask([a, HitObject(120.0, 0, 0, "circle")])[0]
+    assert not stream_gap_mask([a, HitObject(120.5, 0, 0, "circle")])[0]
+    assert not jump_mask([a], r).size and not stream_gap_mask([]).size
+    slider = HitObject(0.0, 0.0, 0.0, "slider")
+    assert not jump_mask([slider, HitObject(500.0, 400.0, 300.0, "circle")], r)[0]

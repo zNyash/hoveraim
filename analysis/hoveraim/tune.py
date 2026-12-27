@@ -10,6 +10,7 @@ import numpy as np
 
 from .analyze import Play
 from .evaluator import make_evaluator
+from .metrics import jump_mask, stream_gap_mask
 from .progress_line import Progress
 from .score import OFF_PREFIX, Metrics
 from .settings import LAG_KEYS, PRESETS, SEARCH, STEADY_KEYS
@@ -186,13 +187,8 @@ def _play_features(p) -> tuple[float, float, float]:
     objs = [o for o in p.beatmap.objects if lo <= o.time_ms <= hi]
     if len(objs) < 2:
         return 0.0, 0.0, max(0.0, (hi - lo) / 1000.0)
-    t = np.array([o.time_ms for o in objs])
-    xy = np.array([[o.x, o.y] for o in objs])
-    gap = np.diff(t)
-    dist = np.linalg.norm(np.diff(xy, axis=0), axis=1)
-    not_slider = np.array([o.kind != "slider" for o in objs[:-1]])
-    jumps = int(np.sum(not_slider & (dist > 4 * p.beatmap.radius_osupx) & (gap > 120)))
-    return float(np.mean(gap <= 120)), float(jumps), (hi - lo) / 1000.0
+    jumps = int(np.sum(jump_mask(objs, p.beatmap.radius_osupx)))
+    return float(np.mean(stream_gap_mask(objs))), float(jumps), (hi - lo) / 1000.0
 
 
 def pick_sample(plays: list, n: int = SAMPLE_SIZE, max_per_map: int = SAMPLE_MAX_PER_MAP) -> list[int]:

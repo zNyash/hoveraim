@@ -52,10 +52,32 @@ class Movement:
         return float(np.hypot(self.along, self.across))
 
 
+JUMP_MIN_DIAMETERS = 2.0  # a jump is farther than this many circle diameters (and slower than a stream)
+
+
+def stream_gap_mask(objs) -> np.ndarray:
+    """Per consecutive pair k -> k+1: the notes are at most STREAM_GAP_MS apart."""
+    times = np.array([o.time_ms for o in objs], float)
+    return np.diff(times) <= STREAM_GAP_MS
+
+
+def jump_mask(objs, radius: float) -> np.ndarray:
+    """Per consecutive pair k -> k+1: a jump. The first note is not a slider, the notes are more than
+    JUMP_MIN_DIAMETERS circle diameters apart and more than STREAM_GAP_MS in time."""
+    if len(objs) < 2:
+        return np.zeros(0, bool)
+    times = np.array([o.time_ms for o in objs], float)
+    xy = np.array([[o.x, o.y] for o in objs], float)
+    d = np.diff(xy, axis=0)
+    not_slider = np.array([o.kind != "slider" for o in objs[:-1]])
+    far = np.hypot(d[:, 0], d[:, 1]) > JUMP_MIN_DIAMETERS * (2 * radius)
+    return not_slider & far & (np.diff(times) > STREAM_GAP_MS)
+
+
 def classify(gap_ms: float, dist: float, diameter: float) -> str:
     if gap_ms <= STREAM_GAP_MS:
         return "stream" if dist <= 1.2 * diameter else "spaced_stream"
-    if dist > 2 * diameter:
+    if dist > JUMP_MIN_DIAMETERS * diameter:
         return "jump"
     return "other"
 

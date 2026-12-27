@@ -25,7 +25,7 @@ from .haimlog import HaimLog
 from .pen import pen_of
 from .numeric import finite_mean, finite_median, finite_sd, json_safe
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
+from .metrics import hold_stream_masks, jitter_rms, jump_mask, movements, still_mask
 from .results import MOD_AUTOPILOT, MOD_RELAX, replay_results
 from .settings import SLIDER_KEYS
 from .sync import SYNC_VERSION
@@ -117,8 +117,7 @@ def _stop_error(play: Play, t: np.ndarray, units: np.ndarray) -> float:
     """Median distance from jump-target centres where the hand (raw pen) is slowest, as fit.score selects jumps."""
     log, sync, bm = play.log, play.sync, play.beatmap
     objs = bm.objects
-    jumps = [o for p, o in zip(objs, objs[1:])
-             if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
+    jumps = [o for o, is_jump in zip(objs[1:], jump_mask(objs, bm.radius_osupx)) if is_jump]
     if not jumps or len(t) < 10:
         return NAN
     song_ms = sync.song_of_wall(t)
