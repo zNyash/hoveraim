@@ -7,7 +7,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use hoveraim_sim::{SIM_EXE_NAME, extract};
+use hoveraim_sim::{ExtractError, SIM_EXE_NAME, extract};
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -137,6 +137,56 @@ fn extract_should_not_follow_a_symlink_out_of_the_sim_root() -> TestResult {
     std::os::unix::fs::symlink(&outside, root.join("0.0.1"))?;
     extract(FAKE, &root, VERSION)?;
     assert!(outside.join("keep.txt").is_file());
+    Ok(())
+}
+
+#[test]
+fn extract_should_refuse_an_empty_or_dotted_version() -> TestResult {
+    let data = TempDir::new()?;
+    let sim_root = data.path().join("sim");
+    fs::create_dir_all(sim_root.join("0.0.1"))?;
+    fs::create_dir_all(data.path().join("fits"))?;
+    for version in ["", ".", "..", "a/b", "/abs"] {
+        let result = extract(FAKE, &sim_root, version);
+        assert!(
+            matches!(result, Err(ExtractError::BadVersion { .. })),
+            "{version:?}: {result:?}"
+        );
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&sim_root)? {
+        names.push(entry?.file_name());
+    }
+    assert_eq!(names, ["0.0.1"]);
+    assert!(data.path().join("fits").is_dir());
+    assert!(!data.path().join(SIM_EXE_NAME).exists());
+    Ok(())
+}
+
+#[test]
+fn extract_should_not_delete_folders_that_are_not_versions() -> TestResult {
+    let data = TempDir::new()?;
+    fs::create_dir_all(data.path().join("fits"))?;
+    fs::create_dir_all(data.path().join("logs"))?;
+    fs::create_dir_all(data.path().join("0.3.0-dev"))?;
+    extract(FAKE, data.path(), VERSION)?;
+    assert!(data.path().join("fits").is_dir());
+    assert!(data.path().join("logs").is_dir());
+    assert!(!data.path().join("0.3.0-dev").exists());
+    Ok(())
+}
+
+#[test]
+fn extract_should_skip_a_temp_name_a_crashed_run_left_behind() -> TestResult {
+    let root = TempDir::new()?;
+    let dir = root.path().join(VERSION);
+    fs::create_dir_all(&dir)?;
+    for n in 0..60 {
+        let name = format!("{SIM_EXE_NAME}.{}.{n}.tmp", std::process::id());
+        fs::write(dir.join(name), b"half")?;
+    }
+    let path = extract(FAKE, root.path(), VERSION)?;
+    assert_eq!(fs::read(path)?, FAKE);
     Ok(())
 }
 
