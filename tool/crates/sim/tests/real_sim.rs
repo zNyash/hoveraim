@@ -3,7 +3,7 @@
 //!
 //! Runs only when a simulator is available: `HOVERAIM_SIM_AOT` names one (CI points it at
 //! the Native AOT build), else the embedded copy or the repo's Release build is used.
-//! Otherwise each test says so and passes: a missing simulator is not a failure.
+//! Otherwise each test says so and passes, except when `CI` is set: there a missing simulator fails.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -33,6 +33,10 @@ fn find_sim() -> Result<Option<Found>, Box<dyn Error>> {
             _dir: dir,
         })),
         Err(LocateError::NotFound { .. }) => {
+            // CI must run this test: a missing simulator there is a regression, not a skip.
+            if std::env::var_os("CI").is_some() {
+                return Err("no simulator found, and CI is set".into());
+            }
             skipped();
             Ok(None)
         }

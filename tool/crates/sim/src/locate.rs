@@ -1,4 +1,4 @@
-//! Finding the simulator to run: an override, the embedded copy, or a development build.
+//! Finding the simulator to run: an override, the embedded copy, or (without one) a development build.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,9 @@ pub enum SimSource {
     EnvOverride(PathBuf),
     /// The copy embedded in this binary, extracted under the sim folder.
     Embedded(PathBuf),
-    /// The repository's Release build, for builds made without an embedded copy.
+    /// The repository's Release build. Only in builds made without an embedded copy, so a
+    /// shipped binary never carries or checks the build machine's path.
+    #[cfg(not(hoveraim_sim_embedded))]
     RepoBuild(PathBuf),
 }
 
@@ -26,7 +28,9 @@ impl SimSource {
     /// The simulator executable.
     pub fn path(&self) -> &Path {
         match self {
-            SimSource::EnvOverride(path) | SimSource::Embedded(path) | SimSource::RepoBuild(path) => path,
+            SimSource::EnvOverride(path) | SimSource::Embedded(path) => path,
+            #[cfg(not(hoveraim_sim_embedded))]
+            SimSource::RepoBuild(path) => path,
         }
     }
 }
@@ -51,7 +55,8 @@ fn list(paths: &[PathBuf]) -> String {
 }
 
 /// Finds the simulator: `env_override` when it names a file, else the embedded copy
-/// extracted under `sim_root`, else the repository's Release build.
+/// extracted under `sim_root`, else (builds without an embedded copy only) the repository's
+/// Release build.
 ///
 /// `sim.py` looks at `$HOVERAIM_SIM` last, as a fallback when nothing else is there. Here it
 /// comes first: the Python tool ships its simulator in a bundle that always wins, while the
@@ -71,17 +76,21 @@ pub fn locate(sim_root: &Path, env_override: Option<&Path>) -> Result<SimSource,
     if let Some(bytes) = embedded_sim() {
         return Ok(SimSource::Embedded(extract(bytes, sim_root, SIM_VERSION)?));
     }
-    let repo_build = repo_build_path();
-    if repo_build.is_file() {
-        make_executable(&repo_build);
-        return Ok(SimSource::RepoBuild(repo_build));
+    #[cfg(not(hoveraim_sim_embedded))]
+    {
+        let repo_build = repo_build_path();
+        if repo_build.is_file() {
+            make_executable(&repo_build);
+            return Ok(SimSource::RepoBuild(repo_build));
+        }
+        looked.push(repo_build);
     }
-    looked.push(repo_build);
     Err(LocateError::NotFound { looked })
 }
 
 /// `<repo>/src/HoverAim.Sim/bin/Release/net8.0/HoverAim.Sim[.exe]`, found from where this
-/// crate was compiled (`sim.py`'s `REPO_SIM`).
+/// crate was compiled (`sim.py`'s `REPO_SIM`). Left out of builds with an embedded simulator.
+#[cfg(not(hoveraim_sim_embedded))]
 fn repo_build_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../src/HoverAim.Sim/bin/Release/net8.0")

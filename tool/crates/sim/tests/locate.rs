@@ -37,6 +37,9 @@ fn locate_should_ignore_an_env_override_that_is_not_a_file() -> TestResult {
     let missing = dir.path().join("nothing-here");
     let found = locate(&dir.path().join("sim"), Some(&missing));
     assert!(!matches!(found, Ok(SimSource::EnvOverride(_))), "{found:?}");
+    if let Err(LocateError::NotFound { looked }) = found {
+        assert!(looked.contains(&missing), "{looked:?}");
+    }
     Ok(())
 }
 
