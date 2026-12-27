@@ -154,6 +154,13 @@ fn parse_osu_should_fail_bad_line_when_a_value_has_no_colon() {
 }
 
 #[test]
+fn parse_osu_should_reject_a_nan_hit_time() {
+    // "nan" parses as a number in Rust and Python, but no order of hit times can include it.
+    let error = parse_osu_text("[HitObjects]\n1,2,nan,1").err();
+    assert!(matches!(error, Some(BeatmapError::BadLine { line: 2 })));
+}
+
+#[test]
 fn parse_osu_should_report_the_path_when_the_file_is_missing() {
     let error = parse_osu(Path::new("no/such/map.osu")).err();
     assert!(matches!(error, Some(BeatmapError::Io { .. })));

@@ -75,7 +75,7 @@ pub enum BeatmapError {
         /// Underlying error.
         source: std::io::Error,
     },
-    /// A value that must be a number is not (or has no `:` to split on).
+    /// A value that must be a number is not (or has no `:` to split on), or a kept hit object's time is not finite.
     #[error("line {line}: not a number")]
     BadLine {
         /// One-based line number.
@@ -128,7 +128,8 @@ pub fn parse_osu_text(text: &str) -> Result<Beatmap, BeatmapError> {
             _ => {}
         }
     }
-    // Stable, like Python's sort; never reorders equal times.
+    // Stable, like Python's sort; never reorders equal times. Hit times are finite (see `hit_object`), so the
+    // comparison always has an answer.
     map.objects
         .sort_by(|a, b| a.time_ms.partial_cmp(&b.time_ms).unwrap_or(std::cmp::Ordering::Equal));
     Ok(map)
@@ -153,12 +154,16 @@ fn hit_object(line: &str, number: usize) -> Result<Option<HitObject>, BeatmapErr
     }
     let x = parse_number(parts[0], number)?;
     let y = parse_number(parts[1], number)?;
-    let time_ms = parse_number(parts[2], number)?;
+    let time_ms: f64 = parse_number(parts[2], number)?;
     let kind = match parse_number::<i64>(parts[3], number)? {
         flags if flags & 1 != 0 => HitKind::Circle,
         flags if flags & 2 != 0 => HitKind::Slider,
         _ => return Ok(None),
     };
+    // "nan" and "inf" parse, but a kept object with such a time has no place in the order.
+    if !time_ms.is_finite() {
+        return Err(BeatmapError::BadLine { line: number });
+    }
     Ok(Some(HitObject { time_ms, x, y, kind }))
 }
 

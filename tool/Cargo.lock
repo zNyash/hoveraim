@@ -292,6 +292,7 @@ dependencies = [
  "lzma-rs",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

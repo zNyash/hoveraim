@@ -17,7 +17,8 @@ import lzma
 import math
 import struct
 import sys
-import tempfile  # noqa: F401  (generators build inputs in a TemporaryDirectory when Python needs a folder)
+import shutil
+import tempfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,6 +31,7 @@ sys.path.insert(0, str(ANALYSIS / "tests"))
 import hoveraim  # noqa: E402
 import hoveraim.beatmap  # noqa: E402
 import hoveraim.osudb  # noqa: E402
+import hoveraim.recorder  # noqa: E402
 import synth  # noqa: E402,F401
 from conftest import _str, frames_text, to_ticks, write_haim, write_osr, write_osudb  # noqa: E402,F401
 
@@ -39,14 +41,17 @@ FIXTURES = ANALYSIS.parent / "tool" / "fixtures"
 GENERATORS: dict[str, Callable[[Path], None]] = {"haim": lambda directory: gen_haim(directory),
                                                  "osr": lambda directory: gen_osr(directory),
                                                  "osudb": lambda directory: gen_osudb(directory),
-                                                 "beatmap": lambda directory: gen_beatmap(directory)}
+                                                 "beatmap": lambda directory: gen_beatmap(directory),
+                                                 "play_rows": lambda directory: gen_play_rows(directory)}
 # reader name -> JSON-able result for an input and the case's args; may raise
 READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_haim_case(p, a),
                                                     "haim_join": lambda p, a: join_haim_case(p, a),
                                                     "osr": lambda p, a: read_osr_case(p, a),
                                                     "osr_filetime": lambda p, a: osr_filetime_case(p, a),
                                                     "osudb": lambda p, a: read_osudb_case(p, a),
-                                                    "beatmap": lambda p, a: read_beatmap_case(p, a)}
+                                                    "beatmap": lambda p, a: read_beatmap_case(p, a),
+                                                    "play_rows_written": lambda p, a: play_rows_written_case(p, a),
+                                                    "play_rows_read": lambda p, a: play_rows_read_case(p, a)}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
 ERROR_KINDS: dict[type[BaseException] | str, str] = {
@@ -297,6 +302,81 @@ def gen_beatmap(directory: Path) -> None:
         args = {"speed_of": [0, 64, 256, 320, 512]} if name == "basic" else {}
         write_case("beatmap", name, reader="beatmap", input=f"{name}.osu", args=args,
                    oracle="analysis/hoveraim/beatmap.py:38")
+
+
+def tosu_message(state: int, live: float = 0.0, *, mods: int = 0, rate: float = 1.0, failed: bool = False,
+                 paused: bool = False, results: bool = False) -> dict:
+    """A tosu v2 websocket message with the fields recorder.reduce_message reads."""
+    msg = {"state": {"number": state}, "beatmap": {"checksum": "a" * 32, "time": {"live": live}},
+           "play": {"mods": {"number": mods, "rate": rate}, "failed": failed, "mode": {"number": 0},
+                    "playerName": "Jöhn Smïth"},
+           "game": {"paused": paused}}
+    if results:
+        msg["play"].update({"hits": {"300": 95, "100": 3, "50": 1, "0": 1}, "accuracy": 97.5,
+                            "unstableRate": 1e-05 + 88.25, "combo": {"max": 80}})
+    return msg
+
+
+def tosu_rows() -> list[dict]:
+    """reduce_message rows of two plays; the second straddles 2026-12-24 00:00 UTC."""
+    def at(*stamp: int) -> float:
+        return datetime(*stamp, tzinfo=timezone.utc).timestamp()
+
+    rows = []
+
+    def play(start: float, states: list[tuple[int, int]], **mods) -> None:
+        t = start
+        for state, count in states:
+            for i in range(count):
+                msg = tosu_message(state, live=1000 + 100.0 * i if state == 2 else 0.0, results=state == 7,
+                                   failed=state == 2 and i > 30 and "failed" in mods,
+                                   paused=state == 2 and i == 5, mods=mods.get("mods", 0), rate=mods.get("rate", 1.0))
+                rows.append(hoveraim.recorder.reduce_message(msg, t))
+                t += 0.1
+
+    play(at(2026, 12, 23, 12), [(0, 3), (2, 40), (7, 5), (0, 1)])
+    play(at(2026, 12, 23, 23, 59, 58), [(0, 1), (2, 40), (7, 2), (0, 1)], mods=64, rate=1.5, failed=True)
+    return rows
+
+
+def play_rows_written_case(directory: Path, args: dict) -> dict[str, list[dict]]:
+    """Feed the rows to a real PlayWriter in a temp folder; file name -> its rows, parsed."""
+    with tempfile.TemporaryDirectory() as folder:
+        write_play_rows(args["rows_in"], Path(folder))
+        return {path.name: [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+                for path in sorted(Path(folder).glob("tosu-*.jsonl"))}
+
+
+def write_play_rows(rows: list[dict], directory: Path) -> None:
+    writer = hoveraim.recorder.PlayWriter(directory)
+    for row in rows:
+        writer.write(row)
+    writer.close()
+
+
+def play_rows_read_case(path: Path, args: dict) -> list[dict]:
+    """The loop of tosu.read_tosu_plays that turns lines into rows."""
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def gen_play_rows(directory: Path) -> None:
+    rows = tosu_rows()
+    written = directory / "written"
+    shutil.rmtree(written, ignore_errors=True)  # a leftover day file from an older run would go unchecked
+    write_play_rows(rows, written)
+    write_case("play_rows", "written", reader="play_rows_written", input=None, args={"rows_in": rows},
+               oracle="analysis/hoveraim/recorder.py:71")
+    lines = (sorted(written.glob("tosu-*.jsonl"))[0]).read_text(encoding="utf-8").splitlines(keepends=True)
+    junk = "".join(lines[:5]) + "not json\n" + "".join(lines[5:]) + lines[-1][:30]  # ends in a cut-off row
+    (directory / "junk.jsonl").write_text(junk, encoding="utf-8")
+    write_case("play_rows", "junk", reader="play_rows_read", input="junk.jsonl", args={},
+               oracle="analysis/hoveraim/tosu.py:109")
 
 
 def json_safe(x):
