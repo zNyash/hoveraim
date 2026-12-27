@@ -151,3 +151,53 @@ fn play_writer_should_fail_when_the_time_is_not_a_date() -> TestResult {
     assert!(writer.write(&row(f64::NAN, 2)).is_err());
     Ok(())
 }
+
+/// The row of the `ascii_line` case, whose player name has separators and non-BMP characters.
+fn ascii_line_case() -> Result<(PlayRow, String), Box<dyn Error>> {
+    let case = load_case("play_rows", "ascii_line")?;
+    let row = serde_json::from_value(case.args["row"].clone())?;
+    let line = case
+        .expected
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .ok_or("no expected line")?;
+    Ok((row, line))
+}
+
+#[test]
+fn play_writer_should_escape_non_ascii_like_json_dumps() -> TestResult {
+    let (row, python_line) = ascii_line_case()?;
+    let dir = tempfile::tempdir()?;
+    let mut writer = PlayWriter::new(dir.path());
+    writer.write(&row)?;
+    drop(writer);
+    let bytes = fs::read(dir.path().join("tosu-2026-12-23.jsonl"))?;
+    assert!(bytes.is_ascii());
+    assert_eq!(bytes, python_line.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn read_play_rows_should_give_back_the_name_that_was_escaped() -> TestResult {
+    let (row, _) = ascii_line_case()?;
+    let dir = tempfile::tempdir()?;
+    let mut writer = PlayWriter::new(dir.path());
+    writer.write(&row)?;
+    drop(writer);
+    let rows = read_play_rows(&dir.path().join("tosu-2026-12-23.jsonl"))?;
+    assert_eq!(rows[0].player, "a\u{2028}\u{85}é😀\"\\\n");
+    Ok(())
+}
+
+#[test]
+fn read_play_rows_should_read_a_null_or_zero_rate_as_one() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("rows.jsonl");
+    let rest = r#""state":2,"md5":"m","live":10.0,"mods":0,"failed":false,"paused":false,"mode":0"#;
+    fs::write(
+        &path,
+        format!("{{\"t\":1.5,\"rate\":null,{rest}}}\n{{\"t\":2.5,\"rate\":0,{rest}}}\n"),
+    )?;
+    let rates: Vec<f64> = read_play_rows(&path)?.iter().map(|r| r.rate).collect();
+    assert_eq!(rates, [1.0, 1.0]);
+    Ok(())
+}

@@ -51,7 +51,8 @@ READERS: dict[str, Callable[[Path, dict], object]] = {"haim": lambda p, a: read_
                                                     "osudb": lambda p, a: read_osudb_case(p, a),
                                                     "beatmap": lambda p, a: read_beatmap_case(p, a),
                                                     "play_rows_written": lambda p, a: play_rows_written_case(p, a),
-                                                    "play_rows_read": lambda p, a: play_rows_read_case(p, a)}
+                                                    "play_rows_read": lambda p, a: play_rows_read_case(p, a),
+                                                    "play_rows_line": lambda p, a: play_rows_line_case(p, a)}
 # exception type, or a message fragment (for the ValueErrors the readers raise), -> the error kind the Rust side
 # names in "expected_error". The first matching entry wins, so fragments must not overlap.
 ERROR_KINDS: dict[type[BaseException] | str, str] = {
@@ -347,6 +348,13 @@ def play_rows_written_case(directory: Path, args: dict) -> dict[str, list[dict]]
                 for path in sorted(Path(folder).glob("tosu-*.jsonl"))}
 
 
+def play_rows_line_case(directory: Path, args: dict) -> str:
+    """The exact text PlayWriter writes for one row."""
+    with tempfile.TemporaryDirectory() as folder:
+        write_play_rows([args["row"]], Path(folder))
+        return next(Path(folder).glob("tosu-*.jsonl")).read_text(encoding="utf-8")
+
+
 def write_play_rows(rows: list[dict], directory: Path) -> None:
     writer = hoveraim.recorder.PlayWriter(directory)
     for row in rows:
@@ -372,6 +380,10 @@ def gen_play_rows(directory: Path) -> None:
     write_play_rows(rows, written)
     write_case("play_rows", "written", reader="play_rows_written", input=None, args={"rows_in": rows},
                oracle="analysis/hoveraim/recorder.py:71")
+    odd = hoveraim.recorder.reduce_message(tosu_message(2, 1500.0), 1798027200.5)
+    odd["player"] = "a\u2028\u0085é😀\"\\\n"  # separators Python's splitlines() cuts at, a BMP and a non-BMP letter, escapes
+    write_case("play_rows", "ascii_line", reader="play_rows_line", input=None, args={"row": odd},
+               oracle="analysis/hoveraim/recorder.py:85")
     lines = (sorted(written.glob("tosu-*.jsonl"))[0]).read_text(encoding="utf-8").splitlines(keepends=True)
     junk = "".join(lines[:5]) + "not json\n" + "".join(lines[5:]) + lines[-1][:30]  # ends in a cut-off row
     (directory / "junk.jsonl").write_text(junk, encoding="utf-8")
