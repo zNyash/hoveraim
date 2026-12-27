@@ -34,6 +34,27 @@ public sealed record FilterParams
         PredictionMs = Math.Clamp(predictionMs, 0, 10),
     };
 
+    /// <summary>
+    /// The settings as OTD stores them. The plugin's float properties widen what the user typed (0.2 becomes
+    /// 0.20000000298023224); this turns each slider back into the shortest decimal that is the same float, so a header
+    /// written from live settings reads the same as one parsed from settings.json. For the header only: the filter
+    /// keeps running with the widened values.
+    /// </summary>
+    public static FilterParams AsWrittenInOtd(FilterParams p)
+    {
+        static double Back(double v) =>
+            double.Parse(((float)v).ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                System.Globalization.CultureInfo.InvariantCulture);
+        return p with
+        {
+            ShakeSmoothingHz = Back(p.ShakeSmoothingHz),
+            SpeedRelease = Back(p.SpeedRelease),
+            BrakingWeight = Back(p.BrakingWeight),
+            StreamSteadiness = Back(p.StreamSteadiness),
+            PredictionMs = Back(p.PredictionMs),
+        };
+    }
+
     public const string OtdFilterPath = "HoverAim.Plugin.HoverAimFilter";
 
     /// <summary>

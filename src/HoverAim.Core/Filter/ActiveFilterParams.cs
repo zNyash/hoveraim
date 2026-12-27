@@ -11,6 +11,9 @@ public sealed class ActiveFilterParams
     /// <summary>How long after its last report a filter's settings still count as live.</summary>
     public static readonly long Window = TimeSpan.TicksPerSecond * 60;
 
+    /// <summary>A beat this far after the header's clock read still counts (the filter beat in between).</summary>
+    public static readonly long FutureSkew = TimeSpan.TicksPerSecond;
+
     private readonly object _lock = new();
     private readonly List<Slot> _slots = new();
 
@@ -63,11 +66,11 @@ public sealed class ActiveFilterParams
             {
                 if (s.Tablet != tabletName) continue;
                 var last = s.LastBeat;
-                if (last == long.MinValue || last > nowTicks || nowTicks - last > Window) continue;
+                if (last == long.MinValue || last > nowTicks + FutureSkew || nowTicks - last > Window) continue;
                 if (best == null || last > best.LastBeat) best = s;
             }
         }
-        return best?.Params;
+        return best == null ? null : FilterParams.AsWrittenInOtd(best.Params);
     }
 
     /// <summary>The header's FilterParamsJson: the live settings when this tablet's filter is on, otherwise read

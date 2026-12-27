@@ -77,11 +77,57 @@ public class ActiveParamsTests
     }
 
     [Fact]
-    public void ABeatFromTheFutureDoesNotCount()
+    public void ABeatJustAfterTheClockReadStillCounts()
     {
+        // the header read the clock, then the filter beat before the slot was read
         var a = new ActiveFilterParams();
         Running(a, Tablet, Live, Now + 10);
+        Assert.Equal(9.5, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    [Fact]
+    public void ABeatFarInTheFutureDoesNotCount()
+    {
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, Live, Now + ActiveFilterParams.FutureSkew + 1);
         Assert.Equal(4.0, Shake(a.HeaderJson(Settings, Tablet, Now)));
+    }
+
+    // What OTD stores in settings.json is the decimal the user typed; the filter's float properties widen it.
+    public static TheoryData<double> Typed() => new() { 0.2, 0.35, 1.1, 0.7, 6.3, 0.15, 2.45 };
+
+    [Theory]
+    [MemberData(nameof(Typed))]
+    public void LiveHeaderMatchesTheSettingsFileForValuesNotExactInFloat(double typed)
+    {
+        var f = (float)typed;
+        var live = FilterParams.FromSliders(f, f, f, Math.Min(f, 1f), true, Math.Min(f, 10f));
+        Assert.NotEqual(typed, live.SpeedRelease); // the float really did widen
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, live, Now);
+
+        var t = typed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var c = Math.Min(typed, 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var settings = $$"""
+            {"Profiles": [{"Tablet": "Wacom CTL-472", "Filters": [
+              {"Path": "HoverAim.Plugin.HoverAimFilter", "Enable": true, "Settings": [
+                {"Property": "ShakeSmoothingHz", "Value": {{t}}}, {"Property": "SpeedRelease", "Value": {{t}}},
+                {"Property": "BrakingWeight", "Value": {{t}}}, {"Property": "StreamSteadiness", "Value": {{c}}},
+                {"Property": "PredictionEnabled", "Value": true}, {"Property": "PredictionMs", "Value": {{t}}}]}]}]}
+            """;
+        var fromFile = FilterParams.FromOtdSettings(settings, Tablet)!;
+        Assert.Equal(typed, fromFile.SpeedRelease);
+        Assert.Equal(fromFile.ToJson(), a.HeaderJson("", Tablet, Now));
+        Assert.Equal(fromFile.ToJson(), FilterParams.FromJson(a.HeaderJson("", Tablet, Now)!).ToJson());
+    }
+
+    [Fact]
+    public void TheFilterItselfStillGetsTheWidenedValues()
+    {
+        var live = FilterParams.FromSliders(0.2f, 0.2f, 0.2f, 0.2f, false, 0);
+        var a = new ActiveFilterParams();
+        Running(a, Tablet, live, Now);
+        Assert.Equal((double)0.2f, live.SpeedRelease); // untouched: the filter's output stays bit-identical
     }
 
     [Fact]
