@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import math
 import os
 import tempfile
 import time
@@ -23,6 +22,7 @@ import numpy as np
 from .analyze import Play
 from .fit import stop_errors
 from .haimlog import HaimLog
+from .pen import pen_of
 from .numeric import finite_mean, finite_median, finite_sd, json_safe
 from .mapping import area_from_header, screen_to_osu, tablet_to_screen
 from .metrics import hold_stream_masks, jitter_rms, movements, still_mask
@@ -108,9 +108,9 @@ _mean, _sd, _median = finite_mean, finite_sd, finite_median
 
 
 def _raw_in(log: HaimLog, w0: float, w1: float):
-    t = log.raw["t"].astype(float)
-    m = (t >= w0 - MARGIN_S) & (t <= w1 + MARGIN_S)
-    return t[m], np.column_stack([log.raw["x"][m], log.raw["y"][m]]).astype(float)
+    pen = pen_of(log)
+    w = pen.window(w0 - MARGIN_S, w1 + MARGIN_S)
+    return pen.t[w], pen.units[w]
 
 
 def _stop_error(play: Play, t: np.ndarray, units: np.ndarray) -> float:
@@ -121,9 +121,8 @@ def _stop_error(play: Play, t: np.ndarray, units: np.ndarray) -> float:
              if p.kind != "slider" and np.hypot(o.x - p.x, o.y - p.y) > 4 * bm.radius_osupx and o.time_ms - p.time_ms > 120]
     if not jumps or len(t) < 10:
         return NAN
-    am = area_from_header(log.header)
-    song_ms = (t - sync.start_wall - sync.offset_s) / (1 + sync.drift) * sync.speed * 1000.0
-    cursor = screen_to_osu(sync.pf, tablet_to_screen(am, units))
+    song_ms = sync.song_of_wall(t)
+    cursor = screen_to_osu(sync.pf, tablet_to_screen(pen_of(log).area, units))
     errs = stop_errors(song_ms, cursor, np.array([[o.x, o.y] for o in jumps]).reshape(-1, 2),
                        np.array([o.time_ms for o in jumps]))
     return _median(errs)
@@ -168,10 +167,9 @@ def measure_play(play: Play) -> PlayRecord:
     jumps = [m for m in movs if m.kind == "jump"]
     streams = [m for m in movs if m.kind == "stream"]
 
-    am = area_from_header(log.header)
     w0, w1 = play.wall_range
     t, units = _raw_in(log, w0, w1)
-    mm = units / np.array([am.units_per_mm_x, am.units_per_mm_y])
+    mm = units / pen_of(log).upmm
     shake_hold = NAN
     if len(t) >= 7:
         hold, _ = hold_stream_masks(t, sync, bm)

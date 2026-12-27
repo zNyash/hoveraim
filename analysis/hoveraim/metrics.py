@@ -9,8 +9,9 @@ from scipy.signal import savgol_filter
 
 from .beatmap import Beatmap
 from .haimlog import HaimLog
-from .mapping import area_from_header, screen_to_osu, tablet_to_screen
-from .sync import PlaySync, _sample
+from .mapping import area_from_header
+from .pen import pen_of
+from .sync import PlaySync
 
 STREAM_GAP_MS = 120.0
 HOLD_WINDOW_MS = 60.0
@@ -93,20 +94,13 @@ def movements_from(targets: np.ndarray, times: np.ndarray, cursor: np.ndarray, r
 
 
 def _mm_per_osupx(log: HaimLog, sync: PlaySync) -> np.ndarray:
-    am = area_from_header(log.header)
-    px_mm = np.array(am.px_per_mm)
+    px_mm = np.array(pen_of(log).area.px_per_mm)
     return sync.pf.scale / px_mm
 
 
 def cursor_at(log: HaimLog, sync: PlaySync, song_ms: np.ndarray) -> np.ndarray:
     """Raw pen (the hand) in osu!px at the given song times; NaN inside gaps."""
-    am = area_from_header(log.header)
-    t = log.raw["t"].astype(float)
-    xy = tablet_to_screen(am, np.column_stack([log.raw["x"], log.raw["y"]]))
-    p, ok = _sample(t, xy, sync.wall_of_song(song_ms))
-    out = screen_to_osu(sync.pf, p)
-    out[~ok] = np.nan
-    return out
+    return pen_of(log).osu_at(sync, song_ms)
 
 
 def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
@@ -117,7 +111,7 @@ def movements(log: HaimLog, sync: PlaySync, bm: Beatmap) -> list[Movement]:
     movs = movements_from(targets, times, cursor_at(log, sync, times), bm.radius_osupx, _mm_per_osupx(log, sync),
                           kinds=[o.kind for o in bm.objects])
     if movs:
-        am = area_from_header(log.header)
+        am = pen_of(log).area
         hv = hover_at(log, sync.wall_of_song(np.array([times[m.i] for m in movs])))
         for m, h in zip(movs, hv):
             m.hover = float(h)
@@ -332,6 +326,8 @@ def shake_parts(log: HaimLog) -> dict:
     am = area_from_header(log.header)
     raw = log.raw
     t = raw["t"].astype(float)
+    # float32 on purpose: raw["x"] stays float32 here, so these mm differ in the last bits from pen_of(log).mm
+    # (float64). Outputs are pinned to the float32 values; changing it would move the shake numbers.
     mm = np.column_stack([raw["x"] / am.units_per_mm_x, raw["y"] / am.units_per_mm_y])
     parts = {"t": t, "still": still_mask(t, mm), "known": raw["hover"] != UNKNOWN_HOVER,
              "bucket": raw["hover"] // HOVER_BUCKET, "r": None, "across": None}

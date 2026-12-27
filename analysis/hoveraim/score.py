@@ -7,9 +7,10 @@ import numpy as np
 
 from .analyze import Play
 from .haimlog import HaimLog
-from .mapping import area_from_header, screen_to_osu, tablet_to_screen
+from .mapping import screen_to_osu, tablet_to_screen
 from .metrics import (SMOOTH_WINDOW_S, STILL_MAX_MM_S, _across_of, _jitter_of, _residual, _smooth,
                       hold_stream_masks, wobble_grid, wobble_on)
+from .pen import pen_of
 
 STOP_WINDOW_MS = 80.0
 STOP_SPEED_WINDOW_S = 0.020
@@ -188,10 +189,10 @@ class _LogPre:
     """Whole-log raw pen measures (smoothing over the whole log, as score() always did)."""
 
     def __init__(self, log: HaimLog):
-        am = area_from_header(log.header)
-        self.upmm = np.array([am.units_per_mm_x, am.units_per_mm_y])
-        self.t = log.raw["t"].astype(float)
-        self.mm = np.column_stack([log.raw["x"], log.raw["y"]]) / self.upmm
+        pen = pen_of(log)
+        self.upmm = pen.upmm
+        self.t = pen.t
+        self.mm = pen.mm
         self.v = _smooth(self.t, self.mm, RAW_VEL_WINDOW_S, deriv=1)
         self.speed = np.linalg.norm(self.v, axis=1)
         # still_mask(raw_t, raw_mm), kept as float for interpolation
@@ -228,7 +229,7 @@ class PlayPre:
         self.play = play
         log, sync, bm = play.log, play.sync, play.beatmap
         lp = log_pre or _LogPre(log)
-        self.am = area_from_header(log.header)
+        self.am = pen_of(log).area
         self.upmm = lp.upmm
         self.w0, self.w1 = sync.wall_of_song(list(play.song_range))
         in_play = (lp.t >= self.w0) & (lp.t <= self.w1)
@@ -269,7 +270,7 @@ class PlayPre:
         sync, bm = self.play.sync, self.play.beatmap
         hold, stream = hold_stream_masks(t, sync, bm)
         hold &= np.interp(t, self.raw_t, self.raw_still) > 0.5
-        song_ms = (t - sync.start_wall - sync.offset_s) / (1 + sync.drift) * sync.speed * 1000.0
+        song_ms = sync.song_of_wall(t)
         pos, vel, sp, acc = _raw_motion(t, self.raw_t, self.raw_mm, self.raw_v)
         return _Grid(t.copy(), hold, stream, song_ms, wobble_grid(t, stream),
                      _lag_prep(pos, vel, sp, _fast_mask(sp, acc, self.fast_cut)),

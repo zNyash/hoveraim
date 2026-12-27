@@ -2,15 +2,15 @@
 for each section. Pure Python; the page's script draws the charts from this."""
 from __future__ import annotations
 
-import math
 import warnings
 from functools import cached_property
 from operator import attrgetter
 
 import numpy as np
 
-from .mapping import area_from_header, screen_to_osu, tablet_to_screen
+from .mapping import area_from_header, screen_to_osu
 from .metrics import HOVER_BUCKET, OFFSETS_MS
+from .pen import pen_of
 from .numeric import finite_mean, finite_median, json_safe
 
 HOVER_LARGER_IS_CLOSER = True  # a larger hover value means the pen is closer to the tablet (31 = CTL-472's limit)
@@ -269,12 +269,7 @@ def _in_window(play, memo: dict | None = None):
     if memo is not None and id(play) in memo:
         return memo[id(play)]
     lo, hi = play_window(play)
-    t = np.ascontiguousarray(play.log.raw["t"])  # a field of the records is strided; searching it copies each time
-    if len(t) < 2 or bool(np.all(t[1:] >= t[:-1])):
-        a, b = int(np.searchsorted(t, lo, side="left")), int(np.searchsorted(t, hi, side="right"))
-        found = slice(a, max(a, b))
-    else:
-        found = (t >= lo) & (t <= hi)
+    found = pen_of(play.log).window(lo, hi)
     if memo is not None:
         memo[id(play)] = found
     return found
@@ -596,11 +591,10 @@ def playfield(res, windows: dict | None = None) -> dict:
         if not p.beatmap.objects:
             continue
         try:
-            am = area_from_header(p.log.header)
+            screen = pen_of(p.log).screen
         except (ValueError, KeyError, TypeError):
             continue
-        raw = p.log.raw[_in_window(p, windows)]
-        osu = screen_to_osu(p.sync.pf, tablet_to_screen(am, np.column_stack([raw["x"], raw["y"]])))
+        osu = screen_to_osu(p.sync.pf, screen[_in_window(p, windows)])
         seen.append(osu)
         placed.append(np.array([[o.x, o.y] for o in p.beatmap.objects], float))
 
