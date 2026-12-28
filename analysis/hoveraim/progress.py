@@ -96,6 +96,11 @@ def _collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayC
     old = Path(logs_dir) / "old"
     res = analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=[old] if old.is_dir() else [], skip=skip,
                   covered=covered, measure=False, threads=threads, cache=analysis_cache)
+    # plays measured earlier from a log now known to hold the filter's output: left out, their files kept
+    untrusted = {p.name for p in res.untrusted_logs}
+    before = [r for r in before if not cache.measured_from(r.key, untrusted)]
+    for key in [k for k in found if cache.measured_from(k, untrusted)]:
+        del found[key]
     cached = sum(1 for r in found.values() if r.ok)
     new = 0
     errors = []
