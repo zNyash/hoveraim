@@ -79,6 +79,16 @@ def collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCa
         return _collect(osu_dir, logs_dir, plays_dir, cache, stats, threads, analysis_cache)
 
 
+def _drop_plays_from(logs: list[Path], cache: PlayCache, before: list[PlayRecord],
+                     found: dict[str, PlayRecord]) -> list[PlayRecord]:
+    """Takes the plays measured from these logs out of found, and returns before without them. Their cache files
+    are kept."""
+    names = {p.name for p in logs}
+    for key in [k for k in found if cache.measured_from_any(k, names)]:
+        del found[key]
+    return [r for r in before if not cache.measured_from_any(r.key, names)]
+
+
 def _collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayCache, stats: dict | None,
              threads: int, analysis_cache) -> list[PlayRecord]:
     stats = stats if stats is not None else {}
@@ -96,6 +106,7 @@ def _collect(osu_dir: Path, logs_dir: Path, plays_dir: Path | None, cache: PlayC
     old = Path(logs_dir) / "old"
     res = analyze(osu_dir, logs_dir, plays_dir, extra_logs_dirs=[old] if old.is_dir() else [], skip=skip,
                   covered=covered, measure=False, threads=threads, cache=analysis_cache)
+    before = _drop_plays_from(res.untrusted_logs, cache, before, found)
     cached = sum(1 for r in found.values() if r.ok)
     new = 0
     errors = []

@@ -22,7 +22,7 @@ Record (20 bytes):
 | 8 | float32 | x, tablet units |
 | 12 | float32 | y, tablet units |
 | 16 | uint16 | pressure |
-| 18 | uint8 | flags: 1 NearProximity, 2 Tip, 4 Button1, 8 Button2, 128 FilteredOutput |
+| 18 | uint8 | flags: 1 NearProximity, 2 Tip, 4 Button1, 8 Button2, 16 FilterInput, 128 FilteredOutput |
 | 19 | uint8 | hover distance, 255 = unknown |
 
-Raw records come from the logger (before any filter). `FilteredOutput` records come from the HoverAim filter (its output position, still in tablet units).
+Raw records are those without `FilteredOutput`. While a HoverAim filter is running it writes them itself (flag `FilterInput`: the report as the filter received it, every report) and the logger writes none for that tablet; otherwise the logger writes them. Before the 0.2.6 plugin the logger always wrote them, so with the filter listed before the logger in OTD they are the filter's output. `FilteredOutput` records come from the HoverAim filter (its output position, still in tablet units).

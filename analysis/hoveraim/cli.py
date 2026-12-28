@@ -270,6 +270,12 @@ def _mark_unused(logs_dir: Path, res) -> None:
         mark_unused(logs_dir, names)
 
 
+def _print_untrusted_notice(res) -> None:
+    from .analyze import untrusted_notice
+    if res.untrusted_logs:
+        print(untrusted_notice(res))
+
+
 def _interactive() -> bool:
     """Someone is there to answer: a terminal, or the numbered menu."""
     from . import menu
@@ -343,6 +349,8 @@ def _progress(args) -> int:
     if not records and "res" in st:
         from .analyze import explain_no_plays
         print(explain_no_plays(st["res"], st.get("cached_failed", 0)))
+    elif "res" in st:
+        _print_untrusted_notice(st["res"])
     print(f"{len(records)} plays: {st['new']} new, {st['cached']} from the cache "
           f"({st['flagged']} could not be synced, {st['skipped']} skipped). Progress report: {out}")
     _open_report(args, out)
@@ -379,6 +387,8 @@ def _report(args) -> int:
     if not res.good_plays:
         from .analyze import explain_no_plays
         print(explain_no_plays(res))
+    else:
+        _print_untrusted_notice(res)
     print(f"{len(res.good_plays)} plays used, {len(res.plays) - len(res.good_plays)} flagged, "
           f"{len(res.skipped)} skipped. Report: {out}")
     _open_report(args, out)

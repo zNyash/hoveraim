@@ -9,6 +9,9 @@ from pathlib import Path
 import numpy as np
 
 FILTERED = 128
+FILTER_INPUT = 16  # raw pen as the filter received it (since the 0.2.6 plugin)
+FILTER_PATH = "HoverAim.Plugin.HoverAimFilter"
+LOGGER_PATH = "HoverAim.Plugin.HoverAimLogger"
 TICKS_PER_S = 10_000_000
 UNIX_EPOCH_TICKS = 621355968000000000  # .NET ticks at 1970-01-01
 
@@ -63,6 +66,27 @@ def read_haim(path: Path | str) -> HaimLog:
         out[f] = recs[f]
     is_f = (out["flags"] & FILTERED) != 0
     return HaimLog(path, header, out[~is_f], out[is_f])
+
+
+def raw_pen_is_the_tablets(log: HaimLog) -> bool:
+    """False when the log's raw pen is the filter's output. Before the filter logged its own input, the Logger saw
+    only that output whenever OTD's filter list had the filter before it."""
+    if np.any(log.raw["flags"] & FILTER_INPUT):
+        return True
+    return not _filter_runs_before_logger(log.header)
+
+
+def _filter_runs_before_logger(header: dict) -> bool:
+    """Whether the header's OTD settings, in this tablet's profile, run the HoverAim filter before the Logger."""
+    try:
+        profiles = json.loads(header.get("OtdSettingsJson") or "{}")["Profiles"]
+        filters = next(p["Filters"] for p in profiles if p.get("Tablet") == header.get("TabletName"))
+        enabled_paths = [f.get("Path") for f in filters if f.get("Enable")]
+    except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return False  # no settings to tell by
+    if FILTER_PATH not in enabled_paths or LOGGER_PATH not in enabled_paths:
+        return False
+    return enabled_paths.index(FILTER_PATH) < enabled_paths.index(LOGGER_PATH)
 
 
 def join_tracks(logs: list[HaimLog], max_gap_s: float = 600.0) -> list[HaimLog]:

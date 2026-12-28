@@ -1,5 +1,7 @@
 """When no play can be used, hoveraim says what it found and why nothing matched."""
+from collections import Counter
 from datetime import timedelta
+from types import SimpleNamespace
 
 import hoveraim.analyze as an
 from conftest import filetime_name, frames_text, write_osr
@@ -51,6 +53,17 @@ def test_sync_failures_name_the_resolution(tmp_path, monkeypatch):
     assert "tosu recordings (hoveraim record): 1 file with 1 play" in msg
     assert "Plays recorded while a pen log was running: 1, of which 1 could not be synced" in msg
     assert "Why: the cursor paths didn't line up (typical miss" in msg and "resolution" in msg
+
+
+def test_typical_miss_counts_only_the_plays_that_did_not_line_up():
+    def flagged_play(reason, miss):
+        return SimpleNamespace(sync=SimpleNamespace(reason=reason, residual_osupx=miss))
+
+    res = SimpleNamespace(found={"logs": 1, "replays": 1, "tosu_plays": 0}, why=Counter())
+    did_not_line_up = "the cursor paths didn't line up"
+    flagged = [flagged_play(did_not_line_up, 40.0), flagged_play(did_not_line_up, 60.0),
+               flagged_play("tosu's start time for this play looks more than 0.4 s off", 900.0)]
+    assert "typical miss 50 osu!px" in an._dominant_reason(res, flagged, len(flagged))
 
 
 def test_fit_prints_the_explanation(tmp_path, monkeypatch, capsys):

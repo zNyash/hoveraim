@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -18,6 +19,7 @@ RETRY_JUMP_MS = 1000.0
 GAP_S = 3.0
 SEARCH_S = 0.40
 OK_MEDIAN_RADII = 1.0
+MIN_CIRCLES = 20
 
 
 @dataclass
@@ -162,13 +164,34 @@ def _fit_objects(p: np.ndarray, targets: np.ndarray, srange) -> tuple[float, Pla
     return float(np.median(d)), pf
 
 
+def _coarse_search(miss_at: Callable[[float], float]) -> tuple[float, float, bool]:
+    """(best offset, its miss, whether it is at the window's end) over ±SEARCH_S. A best at the end means the true
+    offset may lie past it."""
+    cands = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
+    misses = [miss_at(o) for o in cands]
+    i = int(np.argmin(misses))
+    best_is_at_window_end = i in (0, len(cands) - 1)
+    return float(cands[i]), misses[i], best_is_at_window_end
+
+
+def _window_end_failure(rough: PlaySync, best: float, miss: float,
+                        srange: tuple[float, float] | None) -> PlaySync:
+    s = replace(rough, offset_s=best, residual_osupx=miss, ok=False)
+    if np.isfinite(miss):
+        s.reason = (f"tosu's start time for this play looks more than {SEARCH_S:g} s off, so the pen couldn't be "
+                    "lined up with the circles")
+    else:  # no pen at any offset: the likelier cause
+        s.reason = mismatch_reason(miss, s.pf, srange)
+    return s
+
+
 def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tuple[float, float],
                       srange: tuple[float, float] | None = None) -> PlaySync:
     """Without a replay: find the time offset where the pen sits closest to the circles at their hit times.
     srange given: rough.pf is only a guess, so the playfield is fitted too, its scale kept within srange."""
     objs = [o for o in bm.objects if song_range[0] <= o.time_ms <= song_range[1]]
-    if len(objs) < 20:
-        return rough
+    if len(objs) < MIN_CIRCLES:
+        return replace(rough, reason=f"this play has fewer than {MIN_CIRCLES} circles, too few to line the pen up with")
     times = np.array([o.time_ms for o in objs])
     targets = np.array([[o.x, o.y] for o in objs])
     track = _pen_screen(log)
@@ -179,18 +202,19 @@ def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tu
         d = d[np.isfinite(d)]
         return float(np.median(d)) if len(d) >= 10 else np.inf
 
-    best = 0.0
-    if srange is not None:
-        def screen_at(off):
-            p, ok = _sample(*track, replace(rough, offset_s=off).wall_of_song(times))
-            p[~ok] = np.nan
-            return p
+    def screen_at(off):
+        p, ok = _sample(*track, replace(rough, offset_s=off).wall_of_song(times))
+        p[~ok] = np.nan
+        return p
 
-        cands = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
-        best = float(cands[int(np.argmin([_fit_objects(screen_at(o), targets, srange)[0] for o in cands]))])
+    if srange is None:
+        best, miss, at_window_end = _coarse_search(med)
+    else:
+        best, miss, at_window_end = _coarse_search(lambda o: _fit_objects(screen_at(o), targets, srange)[0])
+    if at_window_end:
+        return _window_end_failure(rough, best, miss, srange)
+    if srange is not None:
         _, pf = _fit_objects(screen_at(best), targets, srange)
-        if pf is None:
-            return rough
         if abs(pf.scale / rough.pf.scale - 1.0) <= SNAP_SCALE:
             pf = replace(pf, scale=rough.pf.scale)
             p = screen_at(best)
@@ -198,15 +222,11 @@ def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tu
             d = p[ok] - targets[ok] * pf.scale
             pf = replace(pf, x0=float(np.median(d[:, 0])), y0=float(np.median(d[:, 1])))
         rough = replace(rough, pf=pf)
-        steps = ((0.006, 0.0005),)
-    else:
-        steps = ((SEARCH_S, 0.005), (0.006, 0.0005))
-    for half, step in steps:
-        cands = np.arange(best - half, best + half + step / 2, step)
-        best = float(cands[int(np.argmin([med(o) for o in cands]))])
+    cands = np.arange(best - 0.006, best + 0.006 + 0.00025, 0.0005)
+    best = float(cands[int(np.argmin([med(o) for o in cands]))])
     s = replace(rough, offset_s=best)
     s.residual_osupx = med(best)
     s.ok = bool(s.residual_osupx <= OK_MEDIAN_RADII * bm.radius_osupx)
     if not s.ok:
-        s.reason = mismatch_reason(s.residual_osupx, s.pf, srange or (s.pf.scale, s.pf.scale))
+        s.reason = mismatch_reason(s.residual_osupx, s.pf, srange)
     return s

@@ -10,8 +10,10 @@ internal static class PluginShared
 {
     public static readonly IClock Clock = new SystemClock();
 
-    // The logger beats on every report; the filter logs its output only while the logger is alive.
+    // The logger beats on every report; the filter logs only while the logger is alive.
     public static readonly LoggerHeartbeat LoggerHeartbeat = new();
+
+    public static readonly RawPenWriterChoice RawPenWriter = new(LoggerHeartbeat);
 
     // Logs only while osu! runs: process names are checked every 2 s, osu!'s memory is never read.
     private static readonly OsuGate Gate = new(OsuProcess.ForThisOs());

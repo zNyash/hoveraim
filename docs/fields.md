@@ -58,6 +58,9 @@ it.
 This also saves what the filter sent to the cursor into the log, so the tool can compare it with your raw pen. It
 only works if **HoverAim Logger** is on too, otherwise it does nothing. Just leave it on.
 
+Your raw pen gets saved either way: while the filter is running, it writes down what comes into it, so the order of
+the two in OTD's list doesn't matter.
+
 ### Frequency
 
 How many times per second the filter sends a cursor position. This one's OTD's own setting. 1000 Hz is a good value.

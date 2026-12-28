@@ -56,6 +56,9 @@ def tune(args) -> int:
         print(explain_no_plays(res))
         cli._open_report(args, write_report(res, args.out))
         return 1
+    if res.untrusted_logs:
+        progress.finish()  # so the notice gets a line of its own
+        cli._print_untrusted_notice(res)
     import json
 
     from ..analysis_cache import code_version

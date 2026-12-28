@@ -10,7 +10,7 @@ import numpy as np
 
 from .analysis_cache import AnalysisCache, play_cache_key
 from .beatmap import Beatmap, apply_mods, parse_osu
-from .haimlog import HaimLog, join_tracks, read_haim
+from .haimlog import HaimLog, join_tracks, raw_pen_is_the_tablets, read_haim
 from .mapping import Playfield, area_from_header, osu_resolution, playfield_guess
 from .metrics import MovementTable, hover_profile, ideal_area, movements, shake, shake_parts
 from .numeric import finite_median
@@ -62,6 +62,7 @@ class AnalysisResult:
     found: dict = field(default_factory=dict)  # what was on disk, for explain_no_plays
     why: Counter = field(default_factory=Counter)  # skipped plays by reason (not_logged, no_beatmap, sync, ...)
     unused_logs: list[Path] = field(default_factory=list)  # logs/ files checked and found to hold no play
+    untrusted_logs: list[Path] = field(default_factory=list)  # left out: their raw pen is the filter's output
 
     def skip(self, kind: str, text: str) -> None:
         self.skipped.append(text)
@@ -170,6 +171,9 @@ def _analyze_pass(osu_dir: Path, logs_dir: Path, plays_dir: Path | None = None, 
         except (ValueError, OSError) as e:
             res.skip("unreadable", f"{lp.name}: unreadable log ({e})")
             unreadable = True
+            continue
+        if not raw_pen_is_the_tablets(log):
+            res.untrusted_logs.append(lp)  # not in read_ok either: never marked unused, so never deleted for this
             continue
         read_ok.append(log)
         if len(log.raw) >= 2:
@@ -315,6 +319,16 @@ def _count(folder, pattern: str) -> int:
         return 0
 
 
+def untrusted_notice(res: AnalysisResult) -> str:
+    """What to tell the player about the logs left out for their raw pen; "" when there are none."""
+    n = len(res.untrusted_logs)
+    if n == 0:
+        return ""
+    noun, their, them = ("log", "its", "it") if n == 1 else ("logs", "their", "them")
+    return (f"Skipped {n} {noun} recorded before the 0.2.6 plugin fix: {their} raw pen is the filter's output, "
+            f"so tuning on {them} would be wrong.")
+
+
 def explain_no_plays(res: AnalysisResult, cached_failed: int = 0) -> str:
     """Why no play could be used: what was found where, and the most likely reason, in words for the player."""
     f = res.found
@@ -332,7 +346,14 @@ def explain_no_plays(res: AnalysisResult, cached_failed: int = 0) -> str:
     failed = len(flagged) + res.why["sync"] + cached_failed
     lines.append(f"  Plays recorded while a pen log was running: {f['overlapped'] + cached_failed}, "
                  f"of which {failed} could not be synced")
-    lines.append("Why: " + _dominant_reason(res, flagged, failed))
+    notice = untrusted_notice(res)
+    every_log_untrusted = bool(notice) and len(res.untrusted_logs) == f["logs"]
+    if every_log_untrusted:
+        lines.append("Why: " + notice)
+    else:
+        lines.append("Why: " + _dominant_reason(res, flagged, failed))
+        if notice:
+            lines.append(notice)
     return "\n".join(lines)
 
 
@@ -348,7 +369,8 @@ def _dominant_reason(res: AnalysisResult, flagged: list, failed: int) -> str:
                 "saves failed and quit plays too. Check that this is the osu! folder you play from.")
     if failed:
         reasons = Counter(p.sync.reason for p in flagged if p.sync.reason)
-        res_ = [p.sync.residual_osupx for p in flagged if np.isfinite(p.sync.residual_osupx)]
+        res_ = [p.sync.residual_osupx for p in flagged
+                if "line up" in p.sync.reason and np.isfinite(p.sync.residual_osupx)]
         if reasons:
             top = reasons.most_common(1)[0][0]
             if res_ and "line up" in top:
