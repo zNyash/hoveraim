@@ -3,11 +3,18 @@ import json
 import numpy as np
 import pytest
 
-from hoveraim.tosu import fine_sync_objects, read_tosu_plays, tosu_sync
 from hoveraim.beatmap import Beatmap, HitObject
+from hoveraim.mapping import Playfield
+from hoveraim.sync import mismatch_reason
+from hoveraim.tosu import fine_sync_objects, read_tosu_plays, tosu_sync
 from synth import START, make_play, osu_path
 
 HITS = np.arange(2000, 58000, 400.0)
+TRUE_OFFSET_S = 0.137
+OUTSIDE_WINDOW_REASON = ("tosu's start time for this play looks more than 0.4 s off, so the pen couldn't be lined "
+                         "up with the circles")
+SIZE_CLAUSE = "the playfield size it needed"
+FITTED_AND_NOT = pytest.mark.parametrize("srange", [None, (1.6, 2.9)], ids=["playfield-given", "playfield-fitted"])
 
 
 def _write(path, rows):
@@ -82,3 +89,52 @@ def test_tosu_key_changes_while_the_play_is_still_going(tmp_path):
     (part,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows[:100])])
     (full,) = read_tosu_plays([_write(tmp_path / "a.jsonl", rows)])
     assert part.name == full.name and part.key != full.key and full.key.startswith("tosu:a.jsonl@")
+
+
+def _sync_with_tosu_start_off_by(error_s, srange=None, **play):
+    """(the map, the sync) when tosu's start time is error_s later than the truth, so the true offset is -error_s."""
+    log, _ = make_play(offset_s=TRUE_OFFSET_S, **play)
+    bm = Beatmap([HitObject(t, x, y, "circle") for t, (x, y) in zip(HITS, osu_path(HITS))], 4.0)
+    rough = tosu_sync(START.timestamp() + TRUE_OFFSET_S + error_s, 1.0)
+    return bm, fine_sync_objects(log, bm, rough, (0, 58000), srange)
+
+
+@FITTED_AND_NOT
+@pytest.mark.parametrize("error_s", [0.5, -0.5])
+def test_fine_sync_objects_fails_when_the_start_is_outside_the_window(error_s, srange):
+    _, s = _sync_with_tosu_start_off_by(error_s, srange)
+    assert not s.ok
+    assert s.reason == OUTSIDE_WINDOW_REASON
+    assert s.offset_s == pytest.approx(-0.4 if error_s > 0 else 0.4)  # the window's end, not nudged past it
+    assert np.isfinite(s.residual_osupx) and s.residual_osupx > 0
+
+
+@FITTED_AND_NOT
+@pytest.mark.parametrize("error_s", [0.35, -0.35])
+def test_fine_sync_objects_still_syncs_just_inside_the_window(error_s, srange):
+    _, s = _sync_with_tosu_start_off_by(error_s, srange)
+    assert s.ok and s.reason == ""
+    assert s.offset_s == pytest.approx(-error_s, abs=0.005)
+
+
+@FITTED_AND_NOT
+def test_fine_sync_objects_says_no_pen_when_the_window_end_has_no_data(srange):
+    _, s = _sync_with_tosu_start_off_by(0.0, srange, gaps=[(0, 60_000)])
+    assert not s.ok
+    assert s.reason == "the pen log has too little data during the play"
+
+
+def test_a_failed_sync_with_a_given_playfield_does_not_blame_its_size():
+    elsewhere = Playfield(2.25, 900.0, 130.0)  # osu! drew it far from where the sync assumes: nothing lines up
+    bm, s = _sync_with_tosu_start_off_by(0.0, pf=elsewhere)
+    assert not s.ok and s.residual_osupx > bm.radius_osupx
+    assert s.reason.startswith("the cursor paths didn't line up")
+    assert SIZE_CLAUSE not in s.reason
+
+
+@pytest.mark.parametrize(("srange", "blames_size"), [
+    (None, False), ((2.0, 3.0), True), ((1.0, 2.0), True), ((1.5, 2.5), False)],
+    ids=["no-fit", "at-low-edge", "at-high-edge", "inside"])
+def test_mismatch_reason_blames_the_size_only_when_the_fit_hit_its_limit(srange, blames_size):
+    reason = mismatch_reason(50.0, Playfield(2.0, 0.0, 0.0), srange)
+    assert (SIZE_CLAUSE in reason) == blames_size

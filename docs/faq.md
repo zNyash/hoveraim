@@ -39,6 +39,9 @@ hoveraim lists what it found and tells you the most likely reason on the `Why:` 
 - **The cursor paths didn't line up:** hoveraim reads osu!'s resolution from `osu!.<your name>.cfg` in your osu!
   folder (`hoveraim doctor` shows it). Make sure that's the resolution you actually played at, and that you didn't
   change your tablet area in OTD between playing and running hoveraim.
+- **tosu's start time looks more than 0.4 s off:** this one is for plays `hoveraim record` saved. Without a replay,
+  hoveraim lines your pen up with the circles by looking up to 0.4 s around the start tosu gave. If the best spot is
+  right at the edge, the real one is probably further out, so it skips the play instead of using a wrong timing.
 
 ### It can't find osu!
 
