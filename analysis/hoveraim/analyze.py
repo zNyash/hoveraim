@@ -348,7 +348,8 @@ def _dominant_reason(res: AnalysisResult, flagged: list, failed: int) -> str:
                 "saves failed and quit plays too. Check that this is the osu! folder you play from.")
     if failed:
         reasons = Counter(p.sync.reason for p in flagged if p.sync.reason)
-        res_ = [p.sync.residual_osupx for p in flagged if np.isfinite(p.sync.residual_osupx)]
+        res_ = [p.sync.residual_osupx for p in flagged
+                if "line up" in p.sync.reason and np.isfinite(p.sync.residual_osupx)]
         if reasons:
             top = reasons.most_common(1)[0][0]
             if res_ and "line up" in top:

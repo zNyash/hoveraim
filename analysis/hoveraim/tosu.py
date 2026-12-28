@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -18,6 +19,7 @@ RETRY_JUMP_MS = 1000.0
 GAP_S = 3.0
 SEARCH_S = 0.40
 OK_MEDIAN_RADII = 1.0
+MIN_CIRCLES = 20
 
 
 @dataclass
@@ -162,7 +164,7 @@ def _fit_objects(p: np.ndarray, targets: np.ndarray, srange) -> tuple[float, Pla
     return float(np.median(d)), pf
 
 
-def _coarse_search(miss_at) -> tuple[float, float, bool]:
+def _coarse_search(miss_at: Callable[[float], float]) -> tuple[float, float, bool]:
     """(best offset, its miss, whether it is at the window's end) over ±SEARCH_S. A best at the end means the true
     offset may lie past it."""
     cands = np.arange(-SEARCH_S, SEARCH_S + 0.0025, 0.005)
@@ -188,8 +190,8 @@ def fine_sync_objects(log: HaimLog, bm: Beatmap, rough: PlaySync, song_range: tu
     """Without a replay: find the time offset where the pen sits closest to the circles at their hit times.
     srange given: rough.pf is only a guess, so the playfield is fitted too, its scale kept within srange."""
     objs = [o for o in bm.objects if song_range[0] <= o.time_ms <= song_range[1]]
-    if len(objs) < 20:
-        return rough
+    if len(objs) < MIN_CIRCLES:
+        return replace(rough, reason=f"this play has fewer than {MIN_CIRCLES} circles, too few to line the pen up with")
     times = np.array([o.time_ms for o in objs])
     targets = np.array([[o.x, o.y] for o in objs])
     track = _pen_screen(log)

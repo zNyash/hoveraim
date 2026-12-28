@@ -124,6 +124,7 @@ def test_fine_sync_objects_says_no_pen_when_the_window_end_has_no_data(srange):
     assert s.reason == "the pen log has too little data during the play"
 
 
+# The synthetic data is fixed, and with this playfield the coarse best stays inside the window.
 def test_a_failed_sync_with_a_given_playfield_does_not_blame_its_size():
     elsewhere = Playfield(2.25, 900.0, 130.0)  # osu! drew it far from where the sync assumes: nothing lines up
     bm, s = _sync_with_tosu_start_off_by(0.0, pf=elsewhere)
@@ -138,3 +139,14 @@ def test_a_failed_sync_with_a_given_playfield_does_not_blame_its_size():
 def test_mismatch_reason_blames_the_size_only_when_the_fit_hit_its_limit(srange, blames_size):
     reason = mismatch_reason(50.0, Playfield(2.0, 0.0, 0.0), srange)
     assert (SIZE_CLAUSE in reason) == blames_size
+
+
+@pytest.mark.parametrize(("circles", "searched"), [(19, False), (20, True)])
+def test_fine_sync_objects_needs_twenty_circles(circles, searched):
+    log, _ = make_play(offset_s=TRUE_OFFSET_S)
+    bm = Beatmap([HitObject(t, x, y, "circle") for t, (x, y) in zip(HITS, osu_path(HITS))], 4.0)
+    rough = tosu_sync(START.timestamp() + TRUE_OFFSET_S - 0.080, 1.0)
+    s = fine_sync_objects(log, bm, rough, (0, HITS[circles - 1]))
+    too_few = "this play has fewer than 20 circles, too few to line the pen up with"
+    assert s.ok == searched
+    assert s.reason == ("" if searched else too_few)

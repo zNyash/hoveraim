@@ -42,6 +42,7 @@ hoveraim lists what it found and tells you the most likely reason on the `Why:` 
 - **tosu's start time looks more than 0.4 s off:** this one is for plays `hoveraim record` saved. Without a replay,
   hoveraim lines your pen up with the circles by looking up to 0.4 s around the start tosu gave. If the best spot is
   right at the edge, the real one is probably further out, so it skips the play instead of using a wrong timing.
+  Nothing to fix on your side: a few of these are normal. If most of your plays say it, tell me.
 
 ### It can't find osu!
 
