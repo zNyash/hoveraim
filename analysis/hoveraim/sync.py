@@ -231,10 +231,11 @@ def fine_sync(log: HaimLog, replay: Replay, coarse: float, pf: Playfield | None 
     return sync
 
 
-def mismatch_reason(residual: float, pf: Playfield, srange: tuple[float, float]) -> str:
+def mismatch_reason(residual: float, pf: Playfield, srange: tuple[float, float] | None) -> str:
+    """srange: the scales the fit could use; None when no size was fitted."""
     if not np.isfinite(residual):
         return "the pen log has too little data during the play"
-    at_edge = min(abs(pf.scale - srange[0]), abs(pf.scale - srange[1])) < 1e-6
+    at_edge = srange is not None and min(abs(pf.scale - srange[0]), abs(pf.scale - srange[1])) < 1e-6
     size = ", and the playfield size it needed is far from what osu!'s resolution gives" if at_edge else ""
     return (f"the cursor paths didn't line up (median miss {residual:.0f} osu!px{size}): "
             "check osu!'s resolution and your tablet area")
