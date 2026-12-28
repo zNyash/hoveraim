@@ -4,7 +4,7 @@ using OpenTabletDriver.Plugin.Tablet;
 
 namespace HoverAim.Plugin;
 
-/// <summary>Pass-through: while osu! is running, records every raw report to the HoverAim logs folder (~/.local/share/hoveraim/logs on Linux, %LOCALAPPDATA%\HoverAim\logs on Windows) and emits it unchanged. While a HoverAim Filter is running, the filter records the raw pen instead (see PenLogRules).</summary>
+/// <summary>Pass-through: while osu! is running, records every raw report to the HoverAim logs folder (~/.local/share/hoveraim/logs on Linux, %LOCALAPPDATA%\HoverAim\logs on Windows) and emits it unchanged. While a HoverAim Filter is running, the filter records the raw pen instead (see RawPenWriterChoice).</summary>
 [PluginName("HoverAim Logger")]
 public sealed class HoverAimLogger : IPositionedPipelineElement<IDeviceReport>
 {
@@ -24,7 +24,7 @@ public sealed class HoverAimLogger : IPositionedPipelineElement<IDeviceReport>
             {
                 var ticks = PluginShared.Clock.UtcNowTicks;
                 var session = PluginShared.SessionFor(tablet);
-                if (PluginShared.PenLog.LoggerShouldLogRaw(tablet.Properties.Name ?? "", ticks))
+                if (PluginShared.RawPenWriter.OnLoggerReport(tablet.Properties.Name ?? "", ticks))
                     session.Append(ReportConvert.ToRecord(value, ticks));
             }
         }

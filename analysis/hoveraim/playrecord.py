@@ -330,9 +330,11 @@ class PlayCache:
         d = self._load(key)
         return PlayRecord.from_json(d["record"]) if d is not None and self._fresh(d, missing_ok=True) else None
 
-    def measured_from(self, key: str, names: set[str]) -> bool:
+    def measured_from_any(self, key: str, names: set[str]) -> bool:
         """Whether the cached play was measured from any of these files (by name: logs move to logs/old/)."""
-        d = self._load(key) if names else None
+        if not names:
+            return False
+        d = self._load(key)
         return d is not None and any(Path(s).name in names for s in d.get("sources") or {})
 
     def all(self) -> list[PlayRecord]:

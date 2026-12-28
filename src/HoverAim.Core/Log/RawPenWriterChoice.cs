@@ -7,7 +7,7 @@ namespace HoverAim.Core.Log;
 /// order of the filter list: listed after the filter, the Logger only sees the filter's output. So while a filter is
 /// running for a tablet the Logger writes no raw records for it. Thread-safe: the elements run on different threads.
 /// </summary>
-public sealed class PenLogRules
+public sealed class RawPenWriterChoice
 {
     /// <summary>How long after its last report a filter still counts as running.</summary>
     private static readonly long FilterWindow = TimeSpan.TicksPerSecond;
@@ -18,24 +18,28 @@ public sealed class PenLogRules
     private readonly LoggerHeartbeat _logger;
     private readonly ConcurrentDictionary<string, long> _filterBeats = new();
 
-    public PenLogRules(LoggerHeartbeat logger) => _logger = logger;
+    public RawPenWriterChoice(LoggerHeartbeat logger) => _logger = logger;
 
-    /// <summary>The Logger got a report. True when it is the Logger's to write as raw pen.</summary>
-    public bool LoggerShouldLogRaw(string tablet, long ticks)
+    /// <summary>Notes that the Logger got a report. True when the Logger should write it as raw pen.</summary>
+    public bool OnLoggerReport(string tablet, long ticks)
     {
         _logger.Beat(ticks);
         return !IsFilterRunning(tablet, ticks);
     }
 
-    /// <summary>The filter got a report from the tablet. True when the Logger is on, so it should be written.</summary>
-    public bool FilterShouldLogInput(string tablet, long ticks)
+    /// <summary>Notes that the filter got a report from the tablet. True when the filter should write its input
+    /// (the Logger is on).</summary>
+    public bool OnFilterReport(string tablet, long ticks)
     {
         _filterBeats[tablet] = ticks;
-        return _logger.IsAlive(ticks + ThreadSkew);
+        return IsLoggerAlive(ticks + ThreadSkew);
     }
 
+    /// <summary>Whether the HoverAim Logger is on: the filter logs nothing without it.</summary>
+    public bool IsLoggerAlive(long ticks) => _logger.IsAlive(ticks);
+
     /// <summary>The filter is about to emit: whatever receives it next must not take it for the raw pen.</summary>
-    public void FilterIsEmitting(string tablet, long ticks) => _filterBeats[tablet] = ticks;
+    public void MarkFilterRunning(string tablet, long ticks) => _filterBeats[tablet] = ticks;
 
     /// <summary>The filter was disposed.</summary>
     public void FilterStopped(string tablet) => _filterBeats.TryRemove(tablet, out _);

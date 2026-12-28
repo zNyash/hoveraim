@@ -6,7 +6,7 @@ namespace HoverAim.Core.Tests;
 /// Who writes the raw pen: the plugin classes need OTD's runtime, so this drives the rules they ask, in the order
 /// the two elements run for either order of OTD's filter list.
 /// </summary>
-public class PenLogRulesTests
+public class RawPenWriterChoiceTests
 {
     private const long T0 = 638_000_000_000_000_000;
     private const long Ms = TimeSpan.TicksPerMillisecond;
@@ -16,25 +16,26 @@ public class PenLogRulesTests
     {
         private readonly LoggerHeartbeat _heartbeat = new();
         private readonly RateCap _outputCap = new(250);
-        public PenLogRules Rules { get; }
+        public RawPenWriterChoice Choice { get; }
         public List<LogRecord> Written { get; } = new();
 
-        public Daemon() => Rules = new PenLogRules(_heartbeat);
+        public Daemon() => Choice = new RawPenWriterChoice(_heartbeat);
 
         public void LoggerReceives(long ticks, string tablet = Tablet)
         {
-            if (Rules.LoggerShouldLogRaw(tablet, ticks)) Write(ticks, RecordFlags.None);
+            if (Choice.OnLoggerReport(tablet, ticks)) Write(ticks, RecordFlags.None);
         }
 
         public void FilterReceives(long ticks)
         {
-            if (Rules.FilterShouldLogInput(Tablet, ticks)) Write(ticks, RecordFlags.FilterInput);
+            if (Choice.OnFilterReport(Tablet, ticks)) Write(ticks, RecordFlags.FilterInput);
         }
 
+        // mirrors the filter's UpdateState and LogOutput
         public void FilterEmits(long ticks)
         {
-            Rules.FilterIsEmitting(Tablet, ticks);
-            if (_heartbeat.IsAlive(ticks) && _outputCap.Allows(ticks)) Write(ticks, RecordFlags.FilteredOutput);
+            Choice.MarkFilterRunning(Tablet, ticks);
+            if (Choice.IsLoggerAlive(ticks) && _outputCap.Allows(ticks)) Write(ticks, RecordFlags.FilteredOutput);
         }
 
         private void Write(long ticks, RecordFlags flags) =>
@@ -114,7 +115,7 @@ public class PenLogRulesTests
     {
         var d = new Daemon();
         d.FilterReceives(T0);
-        d.Rules.FilterStopped(Tablet);
+        d.Choice.FilterStopped(Tablet);
         d.LoggerReceives(T0 + 8 * Ms);
         Assert.Equal(1, d.Count(RecordFlags.None));
     }
@@ -153,7 +154,7 @@ public class PenLogRulesTests
     }
 
     [Fact]
-    public void TheNewFlagIsItsOwnBit()
+    public void FilterInputFlagIsBit16()
     {
         Assert.Equal(16, (byte)RecordFlags.FilterInput);
     }

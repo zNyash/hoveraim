@@ -10,7 +10,7 @@ public enum RecordFlags : byte
     Tip = 2,
     Button1 = 4,
     Button2 = 8,
-    /// <summary>Raw pen as the HoverAim filter received it. Raw pen with no flag was written by the Logger.</summary>
+    /// <summary>Raw pen as the HoverAim filter received it. Raw pen without this flag was written by the Logger.</summary>
     FilterInput = 16,
     FilteredOutput = 128,
 }

@@ -17,12 +17,14 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     private AimFilter? _filter;
     private FilterParams? _params;
     private readonly RateCap _outputLogCap = new(250); // 250 Hz is plenty for analysis
-    private string? _tabletName;
+    private string? _reportedTablet;
 
     public override PipelinePosition Position => PipelinePosition.PreTransform;
 
     [TabletReference]
     public TabletReference? TabletReference { get; set; }
+
+    private string TabletName => TabletReference!.Properties.Name ?? "";
 
     [Property("Shake smoothing"), Unit("Hz"), DefaultPropertyValue(6.0f),
      ToolTip("How heavy the cursor feels when you're barely moving. Lower is heavier and steadier but adds lag; higher is lighter and more raw. Hz is the cutoff for the smoothing: movement that wobbles faster than this many times per second gets smoothed out.")]
@@ -71,8 +73,8 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     public new void Dispose() // the base's isn't virtual: re-implementing IDisposable makes OTD's Dispose() call land here
     {
         _publisher.Release();
-        if (_tabletName != null) PluginShared.PenLog.FilterStopped(_tabletName);
-        base.Dispose();
+        base.Dispose(); // stops the timer first, so no tick marks the filter running again
+        if (_reportedTablet != null) PluginShared.RawPenWriter.FilterStopped(_reportedTablet);
     }
 
     private FilterParams Params()
@@ -110,10 +112,10 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
             return;
         }
         // the Logger's header trusts live settings only while this beats
-        _tabletName = TabletReference.Properties.Name ?? "";
+        _reportedTablet = TabletName;
         var ticks = PluginShared.Clock.UtcNowTicks;
-        _publisher.Beat(_tabletName, ticks, Params());
-        LogInput(report, _tabletName, ticks);
+        _publisher.Beat(_reportedTablet, ticks, Params());
+        LogInput(report, _reportedTablet, ticks);
         _filter ??= new AimFilter(Params());
         _filter.Push(Now(), Geometry().ToMm(report.Position));
     }
@@ -126,7 +128,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
         // Log before emitting: downstream OTD turns this same report into screen pixels in place.
         if (LogFilteredOutput) LogOutput(report);
         State = report;
-        PluginShared.PenLog.FilterIsEmitting(TabletReference.Properties.Name ?? "", PluginShared.Clock.UtcNowTicks);
+        PluginShared.RawPenWriter.MarkFilterRunning(TabletName, PluginShared.Clock.UtcNowTicks);
         OnEmit();
     }
 
@@ -135,7 +137,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
     {
         try
         {
-            if (!PluginShared.PenLog.FilterShouldLogInput(tablet, ticks)) return; // HoverAim Logger is off: log nothing
+            if (!PluginShared.RawPenWriter.OnFilterReport(tablet, ticks)) return; // HoverAim Logger is off: log nothing
             PluginShared.Session.Current?.Append(ReportConvert.ToRecord(report, ticks, RecordFlags.FilterInput));
         }
         catch
@@ -149,7 +151,7 @@ public sealed class HoverAimFilter : AsyncPositionedPipelineElement<IDeviceRepor
         try
         {
             var ticks = PluginShared.Clock.UtcNowTicks;
-            if (!PluginShared.LoggerHeartbeat.IsAlive(ticks)) return; // HoverAim Logger is off: log nothing
+            if (!PluginShared.RawPenWriter.IsLoggerAlive(ticks)) return; // HoverAim Logger is off: log nothing
             if (!_outputLogCap.Allows(ticks)) return;
             PluginShared.Session.Current?.Append(ReportConvert.ToRecord(report, ticks, RecordFlags.FilteredOutput));
         }

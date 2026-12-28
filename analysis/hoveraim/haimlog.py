@@ -73,21 +73,20 @@ def raw_pen_is_the_tablets(log: HaimLog) -> bool:
     only that output whenever OTD's filter list had the filter before it."""
     if np.any(log.raw["flags"] & FILTER_INPUT):
         return True
-    return not _filter_listed_before_logger(log.header)
+    return not _filter_runs_before_logger(log.header)
 
 
-def _filter_listed_before_logger(header: dict) -> bool:
+def _filter_runs_before_logger(header: dict) -> bool:
     """Whether the header's OTD settings, in this tablet's profile, run the HoverAim filter before the Logger."""
     try:
         profiles = json.loads(header.get("OtdSettingsJson") or "{}")["Profiles"]
         filters = next(p["Filters"] for p in profiles if p.get("Tablet") == header.get("TabletName"))
-        paths = [f.get("Path") for f in filters]
-        on = [f.get("Path") for f in filters if f.get("Enable")]
+        enabled_paths = [f.get("Path") for f in filters if f.get("Enable")]
     except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
         return False  # no settings to tell by
-    if FILTER_PATH not in on or LOGGER_PATH not in paths:
+    if FILTER_PATH not in enabled_paths or LOGGER_PATH not in enabled_paths:
         return False
-    return paths.index(FILTER_PATH) < paths.index(LOGGER_PATH)
+    return enabled_paths.index(FILTER_PATH) < enabled_paths.index(LOGGER_PATH)
 
 
 def join_tracks(logs: list[HaimLog], max_gap_s: float = 600.0) -> list[HaimLog]:

@@ -324,8 +324,8 @@ def untrusted_notice(res: AnalysisResult) -> str:
     n = len(res.untrusted_logs)
     if n == 0:
         return ""
-    logs, their, them = ("log", "its", "it") if n == 1 else ("logs", "their", "them")
-    return (f"Skipped {n} {logs} recorded before the 0.2.6 plugin fix: {their} raw pen is the filter's output, "
+    noun, their, them = ("log", "its", "it") if n == 1 else ("logs", "their", "them")
+    return (f"Skipped {n} {noun} recorded before the 0.2.6 plugin fix: {their} raw pen is the filter's output, "
             f"so tuning on {them} would be wrong.")
 
 
@@ -347,7 +347,8 @@ def explain_no_plays(res: AnalysisResult, cached_failed: int = 0) -> str:
     lines.append(f"  Plays recorded while a pen log was running: {f['overlapped'] + cached_failed}, "
                  f"of which {failed} could not be synced")
     notice = untrusted_notice(res)
-    if notice and len(res.untrusted_logs) == f["logs"]:  # nothing else to look at
+    every_log_untrusted = bool(notice) and len(res.untrusted_logs) == f["logs"]
+    if every_log_untrusted:
         lines.append("Why: " + notice)
     else:
         lines.append("Why: " + _dominant_reason(res, flagged, failed))

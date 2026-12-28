@@ -58,7 +58,7 @@ def tune(args) -> int:
         return 1
     if res.untrusted_logs:
         progress.finish()  # so the notice gets a line of its own
-        cli._print_untrusted_logs(res)
+        cli._print_untrusted_notice(res)
     import json
 
     from ..analysis_cache import code_version
