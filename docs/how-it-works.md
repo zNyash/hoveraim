@@ -52,8 +52,8 @@ If you want these reports in your own program, you make an OTD plugin. It's a sm
 chain of filters (the pipeline). It works like this:
 
 1. **You tell OTD where in the chain you want to be.** At the very start, before any filter touches the report, or
-   later, after other filters. The HoverAim Logger sits at the very start, so it gets your raw pen. HoverAim Filter
-   sits a bit later.
+   later, after other filters. The HoverAim Logger asks for the very start and HoverAim Filter for a bit later.
+   But careful: on OTD 0.6.8.1 those two spots are the same one, so filters there run in the order of your list.
 2. **OTD hands you every report,** one by one, as they come in from the tablet.
 3. **You check what's in it.** Not every report has every field. Most pen reports have the position, the pressure
    and buttons, and the hover info all together, but you check first.
@@ -287,8 +287,12 @@ two different placements, the report also shows how you aimed on each one, so yo
 
 ## The Logger
 
-The Logger is a separate part from the filter. It sits at the very start of OTD's chain (the Raw position), before
-any filter, so what it saves is **your raw pen**, exactly as the tablet sent it. It passes every report on unchanged.
+The Logger is a separate part from the filter. It saves **your raw pen** and passes every report on unchanged.
+
+Well, when HoverAim Filter is running, the filter is the one that writes your raw pen down, as it comes in, and the
+Logger leaves that part to it. Why? Because if the filter is above the Logger in OTD's list, the Logger only sees what
+the filter already smoothed. Logs from before the 0.2.6 plugin with that order have the filter's output as "raw", so
+the tool skips them (it doesn't delete them).
 
 Some things to know:
 
@@ -349,6 +353,7 @@ The flags byte is a few on/off bits added together:
 | 2     | the pen tip is touching (pressure above 0)                      |
 | 4     | pen button 1 is pressed                                         |
 | 8     | pen button 2 is pressed                                         |
+| 16    | raw pen, written by the filter as it came in                    |
 | 128   | this record is the **filter's output**, not your raw pen        |
 
 Some tips for reading them:
